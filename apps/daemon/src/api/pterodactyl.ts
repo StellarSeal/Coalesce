@@ -88,4 +88,86 @@ export class PterodactylClient {
       return url;
     });
   }
+
+  // --- File operations (audit gap closure, .agents/docs/mcp-audit.md) ---
+
+  renameFiles(uuid: string, root: string, files: { from: string; to: string }[]): Promise<unknown> {
+    return this.req(`/servers/${uuid}/files/rename`, { method: "PUT", body: JSON.stringify({ root, files }) });
+  }
+
+  copyFile(uuid: string, root: string, source: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/files/copy`, { method: "POST", body: JSON.stringify({ root, source }) });
+  }
+
+  compressFiles(uuid: string, root: string, files: string[]): Promise<unknown> {
+    return this.req(`/servers/${uuid}/files/compress`, { method: "POST", body: JSON.stringify({ root, files }) });
+  }
+
+  decompressFile(uuid: string, root: string, file: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/files/decompress`, { method: "POST", body: JSON.stringify({ root, file }) });
+  }
+
+  deleteFiles(uuid: string, root: string, files: string[]): Promise<unknown> {
+    return this.req(`/servers/${uuid}/files/delete`, { method: "POST", body: JSON.stringify({ root, files }) });
+  }
+
+  createFolder(uuid: string, root: string, name: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/files/create-folder`, { method: "POST", body: JSON.stringify({ root, name }) });
+  }
+
+  pullFile(uuid: string, url: string, directory: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/files/pull`, { method: "POST", body: JSON.stringify({ url, directory }) });
+  }
+
+  getActivity(uuid: string, page = 1): Promise<unknown> {
+    return this.req(`/servers/${uuid}/activity?page=${page}`);
+  }
+
+  // --- Backups ---
+
+  listBackups(uuid: string, page = 1): Promise<unknown> {
+    return this.req(`/servers/${uuid}/backups?page=${page}`);
+  }
+
+  createBackup(uuid: string, name?: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/backups`, { method: "POST", body: JSON.stringify(name ? { name } : {}) });
+  }
+
+  getBackup(uuid: string, backupId: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/backups/${backupId}`);
+  }
+
+  backupDownloadUrl(uuid: string, backupId: string): Promise<string> {
+    return this.req<{ attributes?: { url?: string } }>(`/servers/${uuid}/backups/${backupId}/download`)
+      .then((r) => {
+        const url = r.attributes?.url;
+        if (!url) throw new Error(`no signed url for backup ${backupId}`);
+        return url;
+      });
+  }
+
+  toggleBackupLock(uuid: string, backupId: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/backups/${backupId}/lock`, { method: "POST" });
+  }
+
+  restoreBackup(uuid: string, backupId: string, truncate = false): Promise<unknown> {
+    return this.req(`/servers/${uuid}/backups/${backupId}/restore`, {
+      method: "POST",
+      body: JSON.stringify({ truncate }),
+    });
+  }
+
+  deleteBackup(uuid: string, backupId: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/backups/${backupId}`, { method: "DELETE" });
+  }
+
+  // --- Startup variables ---
+
+  listStartupVariables(uuid: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/startup`);
+  }
+
+  updateStartupVariable(uuid: string, key: string, value: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/startup/variable`, { method: "PUT", body: JSON.stringify({ key, value }) });
+  }
 }

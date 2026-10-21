@@ -14,6 +14,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { initDb } from "../db";
 import { PterodactylClient } from "../api/pterodactyl";
+import { ConsoleStream } from "../api/console-ws";
 import { getStoredCredential } from "../security/credentials";
 
 const panelUrl = (process.env.COALESCE_PANEL_URL ?? "").replace(/\/+$/, "");
@@ -60,7 +61,7 @@ const guard = (): string | null =>
 
 const uuid = z.string().describe("Pterodactyl server UUID (short or full)");
 
-tool("list_servers", "List Pterodactyl servers visible to the API key.", {}, async () =>
+tool("list_servers", "List Pterodactyl servers visible to the API key.", { page: z.number().optional() }, async (a) =>
   JSON.stringify(await client.listServers(), null, 2)
 );
 
@@ -153,6 +154,233 @@ tool(
       .query("SELECT kind, content, created_at FROM server_memories WHERE server_uuid = ? ORDER BY id DESC LIMIT 50")
       .all(String(a.uuid));
     return rows.length ? JSON.stringify(rows, null, 2) : "(no memories)";
+  }
+);
+
+// --- Audit gap closure (.agents/docs/mcp-audit.md) ---
+
+tool(
+  "files_rename",
+  "Rename/move files on the server.",
+  { uuid, root: z.string(), files: z.array(z.object({ from: z.string(), to: z.string() })) },
+  async (a) => {
+    const files = a.files as { from: string; to: string }[];
+    await client.renameFiles(String(a.uuid), String(a.root), files);
+    return `renamed ${files.length} entries`;
+  }
+);
+
+tool(
+  "files_copy",
+  "Copy a file on the server.",
+  { uuid, root: z.string(), source: z.string() },
+  async (a) => {
+    await client.copyFile(String(a.uuid), String(a.root), String(a.source));
+    return `copied ${a.source}`;
+  }
+);
+
+tool(
+  "files_compress",
+  "Archive files into a tar.gz on the server.",
+  { uuid, root: z.string(), files: z.array(z.string()) },
+  async (a) => {
+    const files = a.files as string[];
+    await client.compressFiles(String(a.uuid), String(a.root), files);
+    return `compressed ${files.length} files`;
+  }
+);
+
+tool(
+  "files_decompress",
+  "Extract an archive on the server.",
+  { uuid, root: z.string(), file: z.string() },
+  async (a) => {
+    await client.decompressFile(String(a.uuid), String(a.root), String(a.file));
+    return `decompressed ${a.file}`;
+  }
+);
+
+tool(
+  "files_delete",
+  "Delete files on the server. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
+  { uuid, root: z.string(), files: z.array(z.string()) },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    const files = a.files as string[];
+    await client.deleteFiles(String(a.uuid), String(a.root), files);
+    return `deleted ${files.length} files`;
+  }
+);
+
+tool(
+  "files_create_folder",
+  "Create a folder on the server.",
+  { uuid, root: z.string(), name: z.string() },
+  async (a) => {
+    await client.createFolder(String(a.uuid), String(a.root), String(a.name));
+    return `created ${a.name}`;
+  }
+);
+
+tool(
+  "files_pull",
+  "Download a remote URL to a directory on the server. DESTRUCTIVE — gated.",
+  { uuid, url: z.string(), directory: z.string() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.pullFile(String(a.uuid), String(a.url), String(a.directory));
+    return `pulled ${a.url}`;
+  }
+);
+
+tool(
+  "get_activity",
+  "Per-server activity/audit log from the panel.",
+  { uuid, page: z.number().optional() },
+  async (a) =>
+    JSON.stringify(await client.getActivity(String(a.uuid), Number(a.page ?? 1)), null, 2)
+);
+
+tool(
+  "backups_list",
+  "List backups for a server.",
+  { uuid, page: z.number().optional() },
+  async (a) => JSON.stringify(await client.listBackups(String(a.uuid), Number(a.page ?? 1)), null, 2)
+);
+
+tool(
+  "backup_create",
+  "Create a backup. Safety pattern: backup before file_write patches.",
+  { uuid, name: z.string().optional() },
+  async (a) => {
+    await client.createBackup(String(a.uuid), a.name ? String(a.name) : undefined);
+    return "backup started";
+  }
+);
+
+tool(
+  "backup_download_url",
+  "Signed one-time download URL for a backup.",
+  { uuid, backup_id: z.string() },
+  async (a) => await client.backupDownloadUrl(String(a.uuid), String(a.backup_id))
+);
+
+tool(
+  "backup_lock",
+  "Toggle lock on a backup (locked backups survive retention deletion).",
+  { uuid, backup_id: z.string() },
+  async (a) => {
+    await client.toggleBackupLock(String(a.uuid), String(a.backup_id));
+    return "lock toggled";
+  }
+);
+
+tool(
+  "backup_restore",
+  "Restore a backup. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
+  { uuid, backup_id: z.string(), truncate: z.boolean().optional() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.restoreBackup(String(a.uuid), String(a.backup_id), a.truncate === true);
+    return "restore started";
+  }
+);
+
+tool(
+  "backup_delete",
+  "Delete a backup. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
+  { uuid, backup_id: z.string() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.deleteBackup(String(a.uuid), String(a.backup_id));
+    return "backup deleted";
+  }
+);
+
+tool(
+  "startup_variables_list",
+  "List egg startup variables (server config env).",
+  { uuid },
+  async (a) => JSON.stringify(await client.listStartupVariables(String(a.uuid)), null, 2)
+);
+
+tool(
+  "startup_variable_update",
+  "Update a startup variable (e.g. JVM flags, memory).",
+  { uuid, key: z.string(), value: z.string() },
+  async (a) => {
+    await client.updateStartupVariable(String(a.uuid), String(a.key), String(a.value));
+    return `${a.key} updated`;
+  }
+);
+
+// --- Console (wings WebSocket via ring buffer) ---
+
+const consoles = new Map<string, { stream: ConsoleStream; buffer: { ts: number; line: string }[] }>();
+const MAX_BUFFER = 2000;
+
+tool(
+  "console_connect",
+  "Attach live console stream for a server (wings WS). Replays recent logs.",
+  { uuid },
+  async (a) => {
+    const uuid = String(a.uuid);
+    if (consoles.has(uuid)) return "already connected";
+    const entry = { stream: null as unknown as ConsoleStream, buffer: [] as { ts: number; line: string }[] };
+    entry.stream = new ConsoleStream(client, uuid, {
+      onLine: (line) => {
+        entry.buffer.push({ ts: Date.now(), line });
+        if (entry.buffer.length > MAX_BUFFER) entry.buffer.shift();
+      },
+    });
+    await entry.stream.start();
+    entry.stream.requestLogs();
+    consoles.set(uuid, entry);
+    return "connected";
+  }
+);
+
+tool(
+  "console_read",
+  "Read buffered console lines. Params: since (ms epoch), max_lines (default 200).",
+  { uuid, since: z.number().optional(), max_lines: z.number().optional() },
+  async (a) => {
+    const entry = consoles.get(String(a.uuid));
+    if (!entry) return "not connected — call console_connect first";
+    const since = Number(a.since ?? 0);
+    const max = Math.min(Number(a.max_lines ?? 200), MAX_BUFFER);
+    const lines = entry.buffer.filter((e) => e.ts > since).slice(-max);
+    return lines.length ? lines.map((e) => e.line).join("\n") : "(no new lines)";
+  }
+);
+
+tool(
+  "console_send",
+  "Send a console command to the live stream (server must be running).",
+  { uuid, command: z.string() },
+  async (a) => {
+    const entry = consoles.get(String(a.uuid));
+    if (!entry) return "not connected — call console_connect first";
+    entry.stream.sendCommand(String(a.command));
+    return `sent: ${a.command}`;
+  }
+);
+
+tool(
+  "console_disconnect",
+  "Detach the console stream for a server.",
+  { uuid },
+  async (a) => {
+    const entry = consoles.get(String(a.uuid));
+    if (!entry) return "not connected";
+    entry.stream.stop();
+    consoles.delete(String(a.uuid));
+    return "disconnected";
   }
 );
 
