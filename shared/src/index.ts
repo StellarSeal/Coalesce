@@ -34,5 +34,7 @@ export interface AgentTask {
   id: string;
   serverUuid: string;
   prompt: string;
+  /** Guardrail: must be true for the loop to execute destructive tools (write_file, power). */
+  confirmDestructive?: boolean;
   createdAt: string;
 }

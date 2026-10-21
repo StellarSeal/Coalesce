@@ -1,0 +1,133 @@
+// Agent tool registry. Each tool: OpenAI function schema + runner against Pterodactyl/SQLite.
+// Destructive tools (write_file, power) are gated by ctx.confirmDestructive.
+
+import type OpenAI from "openai";
+import type { Db } from "../db";
+import type { PterodactylClient } from "../api/pterodactyl";
+import type { MemoryKind } from "@coalesce/shared";
+
+export interface ToolCtx {
+  client: PterodactylClient;
+  db: Db;
+  uuid: string;
+  confirmDestructive: boolean;
+}
+
+export interface ToolDef {
+  schema: OpenAI.Chat.Completions.ChatCompletionFunctionTool;
+  destructive?: boolean;
+  run: (args: Record<string, unknown>, ctx: ToolCtx) => Promise<string>;
+}
+
+const fn = (name: string, description: string, parameters: Record<string, unknown>): ToolDef["schema"] => ({
+  type: "function" as const,
+  function: { name, description, parameters },
+});
+
+const str = (v: unknown, fallback?: string): string =>
+  typeof v === "string" ? v : (fallback ?? "");
+
+export const TOOLS: ToolDef[] = [
+  {
+    schema: fn("read_logs", "Read the tail of a server log file (default logs/latest.log).", {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "File path relative to server root" },
+        tail: { type: "number", description: "Number of trailing lines to return (default 200)" },
+      },
+    }),
+    async run(args, ctx) {
+      const path = str(args.path, "logs/latest.log");
+      const tail = typeof args.tail === "number" ? Math.min(Math.trunc(args.tail), 2000) : 200;
+      const content = await ctx.client.readFile(ctx.uuid, path);
+      const lines = content.split(/\r?\n/);
+      return lines.slice(-tail).join("\n") || "(empty file)";
+    },
+  },
+  {
+    schema: fn("read_file", "Read a file from the server (config, plugin config, source).", {
+      type: "object",
+      properties: { path: { type: "string" } },
+      required: ["path"],
+    }),
+    async run(args, ctx) {
+      return ctx.client.readFile(ctx.uuid, str(args.path));
+    },
+  },
+  {
+    schema: fn("write_file", "Write/overwrite a file on the server. DESTRUCTIVE.", {
+      type: "object",
+      properties: { path: { type: "string" }, content: { type: "string" } },
+      required: ["path", "content"],
+    }),
+    destructive: true,
+    async run(args, ctx) {
+      await ctx.client.writeFile(ctx.uuid, str(args.path), str(args.content));
+      return `wrote ${str(args.path)}`;
+    },
+  },
+  {
+    schema: fn("send_command", "Send a console command to the running server (e.g. /reload confirm).", {
+      type: "object",
+      properties: { command: { type: "string" } },
+      required: ["command"],
+    }),
+    async run(args, ctx) {
+      await ctx.client.sendCommand(ctx.uuid, str(args.command));
+      return `sent: ${str(args.command)}`;
+    },
+  },
+  {
+    schema: fn("power", "Power action: start | stop | restart | kill. DESTRUCTIVE.", {
+      type: "object",
+      properties: { signal: { type: "string", enum: ["start", "stop", "restart", "kill"] } },
+      required: ["signal"],
+    }),
+    destructive: true,
+    async run(args, ctx) {
+      const signal = str(args.signal) as "start" | "stop" | "restart" | "kill";
+      if (!["start", "stop", "restart", "kill"].includes(signal)) return "invalid signal";
+      await ctx.client.power(ctx.uuid, signal);
+      return `power: ${signal}`;
+    },
+  },
+  {
+    schema: fn("memory_write", "Persist a note to server memory for future sessions.", {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["bugfix", "anomaly", "context"] },
+        content: { type: "string" },
+      },
+      required: ["kind", "content"],
+    }),
+    async run(args, ctx) {
+      const kind = str(args.kind) as MemoryKind;
+      if (!["bugfix", "anomaly", "context"].includes(kind)) return "invalid kind";
+      ctx.db
+        .query("INSERT INTO server_memories (server_uuid, kind, content, created_at) VALUES (?, ?, ?, ?)")
+        .run(ctx.uuid, kind, str(args.content), new Date().toISOString());
+      return `memory saved (${kind})`;
+    },
+  },
+];
+
+export function toolSchemas(): OpenAI.Chat.Completions.ChatCompletionTool[] {
+  return TOOLS.map((t) => t.schema);
+}
+
+export async function runTool(
+  name: string,
+  args: Record<string, unknown>,
+  ctx: ToolCtx
+): Promise<string> {
+  const tool = TOOLS.find((t) => t.schema.function.name === name);
+  if (!tool) return `unknown tool: ${name}`;
+  if (tool.destructive && !ctx.confirmDestructive) {
+    return "BLOCKED: destructive operation requires task.confirmDestructive=true from the operator.";
+  }
+  try {
+    return await tool.run(args, ctx);
+  } catch (err) {
+    return `tool error: ${err instanceof Error ? err.message : String(err)}`;
+  }
+}
