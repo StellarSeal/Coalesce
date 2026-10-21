@@ -33,5 +33,32 @@ export function initDb(path: string): Db {
     CREATE INDEX IF NOT EXISTS idx_memories_server ON server_memories(server_uuid);
     CREATE INDEX IF NOT EXISTS idx_execlogs_server ON execution_logs(server_uuid);
   `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS chat_sessions (
+      id TEXT PRIMARY KEY,
+      server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+      title TEXT NOT NULL DEFAULT 'New session',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      compacted_at TEXT,
+      context_tokens INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL REFERENCES chat_sessions(id),
+      role TEXT NOT NULL CHECK (role IN ('system','user','assistant','tool')),
+      content TEXT NOT NULL,
+      agent_visible INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS server_workspaces (
+      server_uuid TEXT PRIMARY KEY REFERENCES servers(uuid),
+      path TEXT NOT NULL,
+      setup_done INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_server ON chat_sessions(server_uuid);
+    CREATE INDEX IF NOT EXISTS idx_messages_session ON chat_messages(session_id);
+  `);
   return db;
 }

@@ -3,6 +3,11 @@
 Status: DRAFT v1 (2026-10-21). Orchestrator planning for the chat/workspace/UI phase.
 Design language: **Codex/Antigravity-esque** — dark, near-black, mono accents, minimal chrome, keyboard-first, zero visual noise.
 
+> **REVISIT 2026-10-21 15:25:** Pterodactyl client now full client-scope (53 MCP tools, `.agents/docs/mcp-audit.md`).
+> Inc 8 agent toolset must mirror the high-value subset: `backup_create` before `file_write` (safety order enforced in prompt),
+> `get_activity`, `startup_variable_update`, `files_*` ops. `server_reinstall` excluded by directive.
+> Inc 6 schema lands in `db/index.ts initDb` (idempotent CREATE IF NOT EXISTS — no versioned runner, embedded single-app DB).
+
 ---
 
 ## 1. Feature map (requirement → component)
@@ -132,7 +137,7 @@ WS /agent                                agent event stream
 
 | Inc | Scope | Files | Depends | Verify |
 |---|---|---|---|---|
-| **6** | DB v2: sessions/messages/workspace tables + migration runner | `src/db/migrations.ts`, `queries.ts` | — | tsc + boot smoke |
+| **6** | DB v2: sessions/messages/workspace tables (idempotent, in `initDb`) + session/message/workspace queries | `src/db/index.ts`, `queries.ts`, `shared` types | — | tsc + boot smoke |
 | **7** | Workspace manager: `ensureWorkspace`, slug, `setup.json`, `files_tree` + `fetch_files` tools (path-preserving) | `src/workspace/`, `src/agent/tools.ts` | 6 | tsc + fs smoke |
 | **8** | Session service: history CRUD, token budget, **compact port**, docs-lookup injection into agent loop | `src/session/`, `src/agent/loop.ts` | 6, 7 | tsc + compact unit smoke |
 | **9** | Skills loader: scan, frontmatter, catalog injection, caveman compress | `src/skills/` | 8 (loop hook) | tsc + loader smoke |

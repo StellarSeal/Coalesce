@@ -56,3 +56,159 @@ export function upsertServer(db: Db, input: UpsertServerInput): ServerProfile {
 export function deleteServer(db: Db, uuid: string): boolean {
   return db.query("DELETE FROM servers WHERE uuid = ?").run(uuid).changes > 0;
 }
+
+// --- Inc 6: sessions, messages, workspaces ---
+
+import type { ChatSession, ChatMessage, ChatRole, ServerWorkspace } from "@coalesce/shared";
+
+interface SessionRow {
+  id: string;
+  server_uuid: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  compacted_at: string | null;
+  context_tokens: number;
+}
+
+function toSession(r: SessionRow): ChatSession {
+  return {
+    id: r.id,
+    serverUuid: r.server_uuid,
+    title: r.title,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    compactedAt: r.compacted_at,
+    contextTokens: r.context_tokens,
+  };
+}
+
+export function createSession(db: Db, serverUuid: string, title = "New session"): ChatSession {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.query(
+    "INSERT INTO chat_sessions (id, server_uuid, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
+  ).run(id, serverUuid, title, now, now);
+  return { id, serverUuid, title, createdAt: now, updatedAt: now, compactedAt: null, contextTokens: 0 };
+}
+
+export function listSessions(db: Db, serverUuid: string): ChatSession[] {
+  return (db
+    .query("SELECT * FROM chat_sessions WHERE server_uuid = ? ORDER BY updated_at DESC")
+    .all(serverUuid) as SessionRow[]).map(toSession);
+}
+
+export function touchSession(db: Db, id: string): void {
+  db.query("UPDATE chat_sessions SET updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+}
+
+export function setSessionTitle(db: Db, id: string, title: string): void {
+  db.query("UPDATE chat_sessions SET title = ? WHERE id = ?").run(title, id);
+}
+
+export function markCompacted(db: Db, id: string, contextTokens: number): void {
+  db.query("UPDATE chat_sessions SET compacted_at = ?, context_tokens = ? WHERE id = ?")
+    .run(new Date().toISOString(), contextTokens, id);
+}
+
+export function setContextTokens(db: Db, id: string, contextTokens: number): void {
+  db.query("UPDATE chat_sessions SET context_tokens = ? WHERE id = ?").run(contextTokens, id);
+}
+
+/** Multi-delete. Returns deleted count. */
+export function deleteSessions(db: Db, ids: string[]): number {
+  if (!ids.length) return 0;
+  const placeholders = ids.map(() => "?").join(",");
+  return db.query(`DELETE FROM chat_messages WHERE session_id IN (${placeholders})`).run(...ids).changes +
+    db.query(`DELETE FROM chat_sessions WHERE id IN (${placeholders})`).run(...ids).changes;
+}
+
+interface MessageRow {
+  id: number;
+  session_id: string;
+  role: string;
+  content: string;
+  agent_visible: number;
+  created_at: string;
+}
+
+function toMessage(r: MessageRow): ChatMessage {
+  return {
+    id: r.id,
+    sessionId: r.session_id,
+    role: r.role as ChatRole,
+    content: r.content,
+    agentVisible: r.agent_visible === 1,
+    createdAt: r.created_at,
+  };
+}
+
+export function addMessage(
+  db: Db,
+  sessionId: string,
+  role: ChatRole,
+  content: string,
+  agentVisible = true
+): ChatMessage {
+  const res = db
+    .query(
+      "INSERT INTO chat_messages (session_id, role, content, agent_visible, created_at) VALUES (?, ?, ?, ?, ?)"
+    )
+    .run(sessionId, role, content, agentVisible ? 1 : 0, new Date().toISOString());
+  return {
+    id: Number(res.lastInsertRowid),
+    sessionId,
+    role,
+    content,
+    agentVisible,
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export function listMessages(db: Db, sessionId: string, agentVisibleOnly = false): ChatMessage[] {
+  const sql = agentVisibleOnly
+    ? "SELECT * FROM chat_messages WHERE session_id = ? AND agent_visible = 1 ORDER BY id"
+    : "SELECT * FROM chat_messages WHERE session_id = ? ORDER BY id";
+  return (db.query(sql).all(sessionId) as MessageRow[]).map(toMessage);
+}
+
+/** Compact support: hide messages up to (excluding) a message id from the agent. */
+export function markMessagesInvisible(db: Db, sessionId: string, upToExclusive: number): void {
+  db.query(
+    "UPDATE chat_messages SET agent_visible = 0 WHERE session_id = ? AND id < ?"
+  ).run(sessionId, upToExclusive);
+}
+
+interface WorkspaceRow {
+  server_uuid: string;
+  path: string;
+  setup_done: number;
+  created_at: string;
+}
+
+function toWorkspace(r: WorkspaceRow): ServerWorkspace {
+  return {
+    serverUuid: r.server_uuid,
+    path: r.path,
+    setupDone: r.setup_done === 1,
+    createdAt: r.created_at,
+  };
+}
+
+export function ensureWorkspace(db: Db, serverUuid: string, path: string): ServerWorkspace {
+  db.query(
+    "INSERT OR IGNORE INTO server_workspaces (server_uuid, path, created_at) VALUES (?, ?, ?)"
+  ).run(serverUuid, path, new Date().toISOString());
+  return getWorkspace(db, serverUuid)!;
+}
+
+export function getWorkspace(db: Db, serverUuid: string): ServerWorkspace | null {
+  const row = db
+    .query("SELECT * FROM server_workspaces WHERE server_uuid = ?")
+    .get(serverUuid) as WorkspaceRow | null;
+  return row ? toWorkspace(row) : null;
+}
+
+export function setSetupDone(db: Db, serverUuid: string): void {
+  db.query("UPDATE server_workspaces SET setup_done = 1 WHERE server_uuid = ?").run(serverUuid);
+}

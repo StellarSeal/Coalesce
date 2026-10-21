@@ -38,3 +38,31 @@ export interface AgentTask {
   confirmDestructive?: boolean;
   createdAt: string;
 }
+
+export interface ChatSession {
+  id: string;
+  serverUuid: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  compactedAt: string | null;
+  contextTokens: number;
+}
+
+export type ChatRole = "system" | "user" | "assistant" | "tool";
+
+export interface ChatMessage {
+  id: number;
+  sessionId: string;
+  role: ChatRole;
+  content: string;
+  agentVisible: boolean;
+  createdAt: string;
+}
+
+export interface ServerWorkspace {
+  serverUuid: string;
+  path: string;
+  setupDone: boolean;
+  createdAt: string;
+}
