@@ -1,10 +1,262 @@
-// Placeholder dashboard. Tauri IPC + server list land with src-tauri scaffold.
+import { useState, useEffect, useCallback } from "react";
+import type { ServerProfile, ChatSession, ChatMessage } from "@coalesce/shared";
+import {
+  listServers,
+  upsertServer,
+  listSessions,
+  createSession,
+  listMessages,
+  sendMessage,
+  compactSession,
+  daemonHealth,
+  connectLogs,
+  connectAgentEvents,
+  type AgentEventPayload,
+} from "./lib/ipc";
+import { Sidebar } from "./components/Sidebar";
+import { Transcript } from "./components/Transcript";
+import { Composer } from "./components/Composer";
+import { ConsoleDrawer } from "./components/ConsoleDrawer";
 
 export default function App() {
+  const [servers, setServers] = useState<ServerProfile[]>([]);
+  const [activeServer, setActiveServer] = useState<ServerProfile | null>(null);
+
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [daemonOnline, setDaemonOnline] = useState(false);
+
+  const [logs, setLogs] = useState<string[]>([]);
+  const [agentEvents, setAgentEvents] = useState<AgentEventPayload[]>([]);
+
+  // Check daemon health
+  const checkHealth = useCallback(async () => {
+    try {
+      const res = await daemonHealth();
+      setDaemonOnline(res.ok);
+    } catch {
+      setDaemonOnline(false);
+    }
+  }, []);
+
+  // Fetch servers
+  const refreshServers = useCallback(async () => {
+    try {
+      const s = await listServers();
+      setServers(s);
+      if (s.length > 0 && !activeServer) {
+        setActiveServer(s[0]);
+      }
+    } catch {
+      // daemon might be booting
+    }
+  }, [activeServer]);
+
+  // Fetch sessions for active server
+  const refreshSessions = useCallback(async (serverUuid: string) => {
+    try {
+      const sess = await listSessions(serverUuid);
+      setSessions(sess);
+      if (sess.length > 0) {
+        setActiveSession(sess[0]);
+      } else {
+        setActiveSession(null);
+        setMessages([]);
+      }
+    } catch {
+      setSessions([]);
+      setActiveSession(null);
+      setMessages([]);
+    }
+  }, []);
+
+  // Fetch messages for active session
+  const refreshMessages = useCallback(async (sessionId: string) => {
+    try {
+      const msgs = await listMessages(sessionId);
+      setMessages(msgs);
+    } catch {
+      setMessages([]);
+    }
+  }, []);
+
+  // Init
+  useEffect(() => {
+    checkHealth();
+    refreshServers();
+
+    const healthInterval = setInterval(checkHealth, 5000);
+
+    // Attach WS streams
+    const unLog = connectLogs((line) => {
+      setLogs((prev) => [...prev.slice(-300), line]);
+    });
+
+    const unAgent = connectAgentEvents((ev) => {
+      setAgentEvents((prev) => [...prev.slice(-300), ev]);
+    });
+
+    return () => {
+      clearInterval(healthInterval);
+      unLog();
+      unAgent();
+    };
+  }, [checkHealth, refreshServers]);
+
+  // Server switch
+  useEffect(() => {
+    if (activeServer) {
+      refreshSessions(activeServer.uuid);
+    } else {
+      setSessions([]);
+      setActiveSession(null);
+    }
+  }, [activeServer, refreshSessions]);
+
+  // Session switch
+  useEffect(() => {
+    if (activeSession) {
+      refreshMessages(activeSession.id);
+    } else {
+      setMessages([]);
+    }
+  }, [activeSession, refreshMessages]);
+
+  const handleAddServer = async (
+    name: string,
+    panelUrl: string,
+    uuid: string,
+    credentialsRef: string
+  ) => {
+    try {
+      const created = await upsertServer({ name, panelUrl, uuid, credentialsRef });
+      setServers((prev) => [...prev.filter((s) => s.uuid !== created.uuid), created]);
+      setActiveServer(created);
+    } catch (err) {
+      alert(`Failed to add server: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleCreateSession = async () => {
+    if (!activeServer) return;
+    try {
+      const sess = await createSession(activeServer.uuid, "Investigation");
+      setSessions((prev) => [sess, ...prev]);
+      setActiveSession(sess);
+      setMessages([]);
+    } catch (err) {
+      alert(`Failed to create session: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleSendMessage = async (content: string, confirmDestructive: boolean) => {
+    if (!activeSession) return;
+    setLoading(true);
+
+    // Optimistic user bubble
+    const tempUserMsg: ChatMessage = {
+      id: Date.now(),
+      sessionId: activeSession.id,
+      role: "user",
+      content,
+      agentVisible: true,
+      createdAt: new Date().toISOString(),
+    };
+    setMessages((prev) => [...prev, tempUserMsg]);
+
+    try {
+      await sendMessage(activeSession.id, content, confirmDestructive);
+      await refreshMessages(activeSession.id);
+      if (activeServer) await refreshSessions(activeServer.uuid);
+    } catch (err) {
+      const errMsg: ChatMessage = {
+        id: Date.now() + 1,
+        sessionId: activeSession.id,
+        role: "assistant",
+        content: `Error: ${err instanceof Error ? err.message : String(err)}`,
+        agentVisible: true,
+        createdAt: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, errMsg]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCompact = async () => {
+    if (!activeSession) return;
+    setLoading(true);
+    try {
+      await compactSession(activeSession.id);
+      await refreshMessages(activeSession.id);
+      if (activeServer) await refreshSessions(activeServer.uuid);
+    } catch (err) {
+      alert(`Compaction failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
-    <main>
-      <h1>Coalesce</h1>
-      <p>Server dashboard &amp; agent chat — scaffold only.</p>
-    </main>
+    <div className="app-container">
+      <Sidebar
+        servers={servers}
+        activeServer={activeServer}
+        onSelectServer={setActiveServer}
+        onAddServer={handleAddServer}
+        sessions={sessions}
+        activeSession={activeSession}
+        onSelectSession={setActiveSession}
+        onCreateSession={handleCreateSession}
+      />
+
+      <main className="main-stage">
+        <header className="stage-header">
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <span className="stage-title">
+              {activeServer ? activeServer.name : "No server selected"}
+            </span>
+            {activeSession && (
+              <span style={{ color: "var(--text-dim)", fontSize: "12px" }}>
+                / {activeSession.title}
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <span
+              className="badge"
+              style={{
+                borderColor: daemonOnline ? "var(--success)" : "var(--danger)",
+                color: daemonOnline ? "var(--success)" : "var(--danger)",
+              }}
+            >
+              {daemonOnline ? "Daemon Online" : "Daemon Offline"}
+            </span>
+          </div>
+        </header>
+
+        <Transcript messages={messages} loading={loading} />
+
+        <Composer
+          onSend={handleSendMessage}
+          onCompact={handleCompact}
+          disabled={!activeSession || loading}
+          contextTokens={activeSession?.contextTokens ?? 0}
+        />
+
+        <ConsoleDrawer
+          logs={logs}
+          events={agentEvents}
+          onClear={() => {
+            setLogs([]);
+            setAgentEvents([]);
+          }}
+        />
+      </main>
+    </div>
   );
 }
