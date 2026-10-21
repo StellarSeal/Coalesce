@@ -142,8 +142,8 @@ WS /agent                                agent event stream
 | **8** | Session service: history CRUD, token budget, **compact port**, docs-lookup injection into agent loop | `src/session/`, `src/agent/loop.ts` | 6, 7 | tsc + compact unit smoke |
 | **9** | Skills loader: scan, frontmatter, catalog injection, caveman compress | `src/skills/` | 8 (loop hook) | tsc + loader smoke |
 | **10** | Agent event bus: typed events → WS `/agent` channel | `src/agent/events.ts`, `src/ipc/server.ts` | 8 | tsc + WS smoke |
-| **11** | Desktop UI shell: sidebar, chat, composer, console drawer, CSS tokens | `apps/desktop/src/**` | 8, 10 (IPC contract) | tsc + vite build |
-| **12** | Setup modal, history multi-select, workspace/docs viewers, polish | `apps/desktop/src/**` | 11 | tsc + vite build |
+| **11** | Desktop UI shell: sidebar, chat, composer, console drawer, CSS tokens | `apps/desktop/src/**` | 8, 10 (IPC contract) | DONE (commit cd0d0eb) |
+| **12** | Setup modal, history multi-select, workspace/docs viewers, polish | `apps/desktop/src/**` | 11 | DONE (commit 87acc99) |
 
 Parallelism: 9 can run alongside 8 (both touch loop.ts — coordinate). 11 starts once IPC contract (8+10) is frozen.
 
