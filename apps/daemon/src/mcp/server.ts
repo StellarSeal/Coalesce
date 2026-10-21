@@ -319,6 +319,257 @@ tool(
   }
 );
 
+tool(
+  "startup_variable_update",
+  "Update a startup variable (e.g. JVM flags, memory).",
+  { uuid, key: z.string(), value: z.string() },
+  async (a) => {
+    await client.updateStartupVariable(String(a.uuid), String(a.key), String(a.value));
+    return `${a.key} updated`;
+  }
+);
+
+// --- Full client-scope coverage (admin excluded) ---
+
+tool(
+  "files_chmod",
+  "Change file permissions. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
+  { uuid, root: z.string(), files: z.array(z.object({ file: z.string(), mode: z.string() })) },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    const files = a.files as { file: string; mode: string }[];
+    await client.chmodFiles(String(a.uuid), String(a.root), files);
+    return `chmod applied to ${files.length} files`;
+  }
+);
+
+const cronFields = {
+  name: z.string(),
+  minute: z.string(),
+  hour: z.string(),
+  day_of_month: z.string(),
+  month: z.string(),
+  day_of_week: z.string(),
+  is_active: z.boolean().optional(),
+  only_when_online: z.boolean().optional(),
+};
+
+tool("schedules_list", "List power/backup schedules for a server.", { uuid }, async (a) =>
+  JSON.stringify(await client.listSchedules(String(a.uuid)), null, 2)
+);
+
+tool(
+  "schedule_get",
+  "Get one schedule with its tasks.",
+  { uuid, schedule_id: z.number() },
+  async (a) => JSON.stringify(await client.getSchedule(String(a.uuid), Number(a.schedule_id)), null, 2)
+);
+
+tool(
+  "schedule_create",
+  "Create a schedule (cron fields; tasks added separately).",
+  { uuid, ...cronFields },
+  async (a) => {
+    const { uuid: _u, ...body } = a as Record<string, unknown>;
+    return JSON.stringify(await client.createSchedule(String(a.uuid), body), null, 2);
+  }
+);
+
+tool(
+  "schedule_update",
+  "Update a schedule's cron fields/flags.",
+  { uuid, schedule_id: z.number(), ...cronFields },
+  async (a) => {
+    const { uuid: _u, schedule_id, ...body } = a as Record<string, unknown>;
+    return JSON.stringify(await client.updateSchedule(String(a.uuid), Number(schedule_id), body), null, 2);
+  }
+);
+
+tool(
+  "schedule_execute",
+  "Run a schedule's tasks now. DESTRUCTIVE — gated.",
+  { uuid, schedule_id: z.number() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.executeSchedule(String(a.uuid), Number(a.schedule_id));
+    return "schedule executing";
+  }
+);
+
+tool(
+  "schedule_delete",
+  "Delete a schedule. DESTRUCTIVE — gated.",
+  { uuid, schedule_id: z.number() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.deleteSchedule(String(a.uuid), Number(a.schedule_id));
+    return "schedule deleted";
+  }
+);
+
+tool(
+  "schedule_task_create",
+  "Add a task to a schedule. action: command | power | backup; payload = command or power signal.",
+  {
+    uuid,
+    schedule_id: z.number(),
+    action: z.enum(["command", "power", "backup"]),
+    payload: z.string(),
+    time_offset: z.number().optional(),
+  },
+  async (a) => {
+    await client.createScheduleTask(String(a.uuid), Number(a.schedule_id), {
+      action: a.action,
+      payload: String(a.payload),
+      ...(a.time_offset !== undefined ? { time_offset: a.time_offset } : {}),
+    });
+    return "task created";
+  }
+);
+
+tool(
+  "schedule_task_delete",
+  "Delete a schedule task. DESTRUCTIVE — gated.",
+  { uuid, schedule_id: z.number(), task_id: z.number() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.deleteScheduleTask(String(a.uuid), Number(a.schedule_id), Number(a.task_id));
+    return "task deleted";
+  }
+);
+
+tool("allocations_list", "List network allocations (IP:port bindings).", { uuid }, async (a) =>
+  JSON.stringify(await client.listAllocations(String(a.uuid)), null, 2)
+);
+
+tool(
+  "allocation_set_primary",
+  "Set the primary allocation (changes connect IP:port). DESTRUCTIVE — gated.",
+  { uuid, allocation_id: z.number() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.setPrimaryAllocation(String(a.uuid), Number(a.allocation_id));
+    return "primary allocation set";
+  }
+);
+
+tool("databases_list", "List server databases.", { uuid }, async (a) =>
+  JSON.stringify(await client.listDatabases(String(a.uuid)), null, 2)
+);
+
+tool(
+  "database_create",
+  "Create a database on the server.",
+  { uuid, database: z.string(), remote: z.string().default("%") },
+  async (a) => {
+    await client.createDatabase(String(a.uuid), String(a.database), String(a.remote ?? "%"));
+    return `database ${a.database} created`;
+  }
+);
+
+tool(
+  "database_rotate_password",
+  "Rotate a database's password (breaks existing connections). DESTRUCTIVE — gated.",
+  { uuid, database_id: z.number() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.rotateDatabasePassword(String(a.uuid), Number(a.database_id));
+    return "password rotated";
+  }
+);
+
+tool(
+  "database_delete",
+  "Delete a database. DESTRUCTIVE — gated.",
+  { uuid, database_id: z.number() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.deleteDatabase(String(a.uuid), Number(a.database_id));
+    return "database deleted";
+  }
+);
+
+tool("subusers_list", "List subusers with their permissions.", { uuid }, async (a) =>
+  JSON.stringify(await client.listSubusers(String(a.uuid)), null, 2)
+);
+
+tool(
+  "subuser_create",
+  "Invite a subuser with permissions (privilege grant). DESTRUCTIVE — gated.",
+  { uuid, email: z.string(), permissions: z.array(z.string()) },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.createSubuser(String(a.uuid), String(a.email), a.permissions as string[]);
+    return `invite sent to ${a.email}`;
+  }
+);
+
+tool(
+  "subuser_update",
+  "Update a subuser's permissions (privilege change). DESTRUCTIVE — gated.",
+  { uuid, user_uuid: z.string(), permissions: z.array(z.string()) },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.updateSubuser(String(a.uuid), String(a.user_uuid), a.permissions as string[]);
+    return "permissions updated";
+  }
+);
+
+tool(
+  "subuser_delete",
+  "Remove a subuser's access. DESTRUCTIVE — gated.",
+  { uuid, user_uuid: z.string() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.deleteSubuser(String(a.uuid), String(a.user_uuid));
+    return "subuser removed";
+  }
+);
+
+tool(
+  "server_rename",
+  "Rename the server (panel display name).",
+  { uuid, name: z.string() },
+  async (a) => {
+    await client.renameServer(String(a.uuid), String(a.name));
+    return `renamed to ${a.name}`;
+  }
+);
+
+tool(
+  "server_reinstall",
+  "Reinstall the server from its egg (WIPES server data). DESTRUCTIVE — gated.",
+  { uuid },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.reinstallServer(String(a.uuid));
+    return "reinstall started";
+  }
+);
+
+tool(
+  "server_set_docker_image",
+  "Change the server's docker image (changes runtime). DESTRUCTIVE — gated.",
+  { uuid, docker_image: z.string() },
+  async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
+    await client.setDockerImage(String(a.uuid), String(a.docker_image));
+    return `docker image set: ${a.docker_image}`;
+  }
+);
+
 // --- Console (wings WebSocket via ring buffer) ---
 
 const consoles = new Map<string, { stream: ConsoleStream; buffer: { ts: number; line: string }[] }>();

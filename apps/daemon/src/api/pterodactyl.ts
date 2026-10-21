@@ -170,4 +170,99 @@ export class PterodactylClient {
   updateStartupVariable(uuid: string, key: string, value: string): Promise<unknown> {
     return this.req(`/servers/${uuid}/startup/variable`, { method: "PUT", body: JSON.stringify({ key, value }) });
   }
+
+  // --- Full client-scope coverage (admin/ptla_ excluded by design) ---
+
+  chmodFiles(uuid: string, root: string, files: { file: string; mode: string }[]): Promise<unknown> {
+    // ponytail: body shape from panel source conventions — verify against live panel on first use.
+    return this.req(`/servers/${uuid}/files/chmod`, { method: "POST", body: JSON.stringify({ root, files }) });
+  }
+
+  listSchedules(uuid: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/schedules`);
+  }
+
+  createSchedule(uuid: string, data: Record<string, unknown>): Promise<unknown> {
+    return this.req(`/servers/${uuid}/schedules`, { method: "POST", body: JSON.stringify(data) });
+  }
+
+  getSchedule(uuid: string, scheduleId: number): Promise<unknown> {
+    return this.req(`/servers/${uuid}/schedules/${scheduleId}`);
+  }
+
+  updateSchedule(uuid: string, scheduleId: number, data: Record<string, unknown>): Promise<unknown> {
+    return this.req(`/servers/${uuid}/schedules/${scheduleId}`, { method: "POST", body: JSON.stringify(data) });
+  }
+
+  executeSchedule(uuid: string, scheduleId: number): Promise<unknown> {
+    return this.req(`/servers/${uuid}/schedules/${scheduleId}/execute`, { method: "POST" });
+  }
+
+  deleteSchedule(uuid: string, scheduleId: number): Promise<unknown> {
+    return this.req(`/servers/${uuid}/schedules/${scheduleId}`, { method: "DELETE" });
+  }
+
+  listScheduleTasks(uuid: string, scheduleId: number): Promise<unknown> {
+    return this.req(`/servers/${uuid}/schedules/${scheduleId}/tasks`);
+  }
+
+  createScheduleTask(uuid: string, scheduleId: number, data: Record<string, unknown>): Promise<unknown> {
+    return this.req(`/servers/${uuid}/schedules/${scheduleId}/tasks`, { method: "POST", body: JSON.stringify(data) });
+  }
+
+  deleteScheduleTask(uuid: string, scheduleId: number, taskId: number): Promise<unknown> {
+    return this.req(`/servers/${uuid}/schedules/${scheduleId}/tasks/${taskId}`, { method: "DELETE" });
+  }
+
+  listAllocations(uuid: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/network/allocations`);
+  }
+
+  setPrimaryAllocation(uuid: string, allocationId: number): Promise<unknown> {
+    return this.req(`/servers/${uuid}/network/allocations/${allocationId}/primary`, { method: "POST" });
+  }
+
+  listDatabases(uuid: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/databases`);
+  }
+
+  createDatabase(uuid: string, database: string, remote: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/databases`, { method: "POST", body: JSON.stringify({ database, remote }) });
+  }
+
+  rotateDatabasePassword(uuid: string, databaseId: number): Promise<unknown> {
+    return this.req(`/servers/${uuid}/databases/${databaseId}/rotate-password`, { method: "POST" });
+  }
+
+  deleteDatabase(uuid: string, databaseId: number): Promise<unknown> {
+    return this.req(`/servers/${uuid}/databases/${databaseId}`, { method: "DELETE" });
+  }
+
+  listSubusers(uuid: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/users`);
+  }
+
+  createSubuser(uuid: string, email: string, permissions: string[]): Promise<unknown> {
+    return this.req(`/servers/${uuid}/users`, { method: "POST", body: JSON.stringify({ email, permissions }) });
+  }
+
+  updateSubuser(uuid: string, userUuid: string, permissions: string[]): Promise<unknown> {
+    return this.req(`/servers/${uuid}/users/${userUuid}`, { method: "POST", body: JSON.stringify({ permissions }) });
+  }
+
+  deleteSubuser(uuid: string, userUuid: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/users/${userUuid}`, { method: "DELETE" });
+  }
+
+  renameServer(uuid: string, name: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/settings/rename`, { method: "POST", body: JSON.stringify({ name }) });
+  }
+
+  reinstallServer(uuid: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/settings/reinstall`, { method: "POST" });
+  }
+
+  setDockerImage(uuid: string, dockerImage: string): Promise<unknown> {
+    return this.req(`/servers/${uuid}/settings/docker-image`, { method: "PUT", body: JSON.stringify({ docker_image: dockerImage }) });
+  }
 }
