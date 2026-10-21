@@ -6,6 +6,7 @@ import type { Db } from "../db";
 import type { PterodactylClient } from "../api/pterodactyl";
 import type { MemoryKind } from "@coalesce/shared";
 import { filesTree, fetchFiles, writeDoc, type Workspace } from "../workspace";
+import { scanSkills, loadSkillBody } from "../skills";
 
 export interface ToolCtx {
   client: PterodactylClient;
@@ -156,6 +157,24 @@ export const TOOLS: ToolDef[] = [
     async run(args, ctx) {
       const name = writeDoc(ctx.ws, str(args.name), str(args.content));
       return `doc written: ${name}`;
+    },
+  },
+  {
+    schema: fn("load_skill", "Load full instructions of a skill by name (see Skills catalog in system prompt).", {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        arguments: { type: "string", description: "Optional $ARGUMENTS substitution" },
+      },
+      required: ["name"],
+    }),
+    async run(args) {
+      const body = loadSkillBody(
+        scanSkills(),
+        str(args.name),
+        typeof args.arguments === "string" ? str(args.arguments) : undefined
+      );
+      return body ?? `unknown skill: ${args.name}`;
     },
   },
 ];

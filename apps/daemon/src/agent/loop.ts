@@ -5,6 +5,8 @@ import type { AgentTask, ExecutionStatus } from "@coalesce/shared";
 import type { Provider } from "./provider";
 import type { ToolCtx } from "./tools";
 import { runTool, toolSchemas } from "./tools";
+import { emitAgentEvent } from "./events";
+import { scanSkills, skillsCatalog } from "../skills";
 
 const MAX_ITERATIONS = 12;
 
@@ -20,12 +22,14 @@ export async function runToolLoop(
   provider: Provider,
   ctx: ToolCtx,
   messages: LoopMessage[],
-  maxIter = MAX_ITERATIONS
+  maxIter = MAX_ITERATIONS,
+  taskId?: string
 ): Promise<{ finalContent: string; newMessages: LoopMessage[]; hitLimit: boolean }> {
   const newMessages: LoopMessage[] = [];
   let finalContent = "";
   let hitLimit = true;
   for (let i = 0; i < maxIter; i++) {
+    if (taskId) emitAgentEvent({ type: "agent:iteration", taskId, n: i });
     const msg = (await provider.chat(messages as never, toolSchemas())) as unknown as LoopMessage;
     messages.push(msg);
     newMessages.push(msg);
@@ -42,7 +46,23 @@ export async function runToolLoop(
       } catch {
         // empty args
       }
+      if (taskId) {
+        emitAgentEvent({
+          type: "agent:tool",
+          taskId,
+          tool: tc.function.name,
+          argsPreview: JSON.stringify(args).slice(0, 200),
+        });
+      }
       const result = await runTool(tc.function.name, args, ctx);
+      if (taskId) {
+        emitAgentEvent({
+          type: "agent:tool_result",
+          taskId,
+          tool: tc.function.name,
+          ok: !result.startsWith("tool error") && !result.startsWith("BLOCKED"),
+        });
+      }
       const toolMsg: LoopMessage = { role: "tool", content: result, tool_call_id: tc.id };
       messages.push(toolMsg);
       newMessages.push(toolMsg);
@@ -80,6 +100,7 @@ function buildSystemPrompt(db: Db, uuid: string): string {
     `Server UUID: ${uuid}`,
     "Prior server memories:",
     memoryBlock,
+    skillsCatalog(scanSkills()),
   ].join("\n");
 }
 

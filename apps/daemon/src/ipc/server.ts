@@ -4,6 +4,7 @@
 import type { Config } from "../config";
 import type { Db } from "../db";
 import { logger, onLog } from "../log";
+import { onAgentEvent } from "../agent/events";
 import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from "../db/queries";
 import { listSessions, createSession, deleteSessions, getSession, listMessages } from "../db/queries";
 import { runAgent, buildAgentContext } from "../agent";
@@ -179,12 +180,14 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         return new Response(null, { status: 202 });
       }
       if (path === "/logs" && srv.upgrade(req)) return; // 101 sent
+      if (path === "/agent" && srv.upgrade(req, { data: { channel: "agent" } as never })) return; // 101 sent
       return new Response("not found", { status: 404 });
     },
     websocket: {
       open(ws) {
-        ws.subscribe("logs");
-        ws.send(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: "log stream attached" }));
+        const channel = (ws.data as unknown as { channel?: string }).channel === "agent" ? "agent" : "logs";
+        ws.subscribe(channel);
+        ws.send(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: `${channel} stream attached` }));
       },
       message(ws, msg) {
         // ponytail: inbound WS commands (task dispatch) land with Increment 3 agent loop.
@@ -194,6 +197,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
   });
 
   onLog((line) => server.publish("logs", line));
+  onAgentEvent((e) => server.publish("agent", JSON.stringify(e)));
   logger.info("ipc server listening", { port: server.port });
   return server;
 }

@@ -16,6 +16,8 @@ import {
   touchSession,
 } from "../db/queries";
 import { readSetup, listDocs, readDoc, type Workspace } from "../workspace";
+import { scanSkills, skillsCatalog } from "../skills";
+import { emitAgentEvent } from "../agent/events";
 
 export interface SessionDeps {
   db: Db;
@@ -97,6 +99,7 @@ export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string): s
       ? "Prior memories:\n" + memories.map((m) => `- [${m.kind}] ${m.content}`).join("\n")
       : "",
     docs ? "Workspace docs (discovery notes from previous sessions):\n" + docs : "",
+    skillsCatalog(scanSkills()),
   ]
     .filter(Boolean)
     .join("\n");
@@ -152,11 +155,12 @@ export async function runSessionTurn(
     compacted = true;
   }
   addMessage(db, sessionId, "user", userMessage);
+  emitAgentEvent({ type: "agent:task_start", taskId: sessionId, serverUuid: ctx.uuid, prompt: userMessage });
   const messages: LoopMessage[] = [
     { role: "system", content: buildSessionSystemPrompt(db, ctx.ws, ctx.uuid) },
     ...historyToProviderMessages(db, sessionId),
   ];
-  const { finalContent, newMessages, hitLimit } = await runToolLoop(provider, ctx, messages);
+  const { finalContent, newMessages, hitLimit } = await runToolLoop(provider, ctx, messages, 12, sessionId);
   for (const m of newMessages) {
     if (m.role === "assistant") {
       addMessage(db, sessionId, "assistant", packAssistant(String(m.content ?? ""), (m.tool_calls as unknown[] | undefined) ?? []));
@@ -173,6 +177,7 @@ export async function runSessionTurn(
   if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []));
   setContextTokens(db, sessionId, sessionTokens(db, sessionId));
   touchSession(db, sessionId);
+  emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: reply.slice(0, 500) });
   return { reply, compacted };
 }
 
