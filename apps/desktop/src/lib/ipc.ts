@@ -1,0 +1,234 @@
+import type {
+  ServerProfile,
+  ChatSession,
+  ChatMessage,
+  AgentTask,
+} from "@coalesce/shared";
+
+// Check if running inside Tauri webview
+export const isTauri = (): boolean =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+// Native commands via @tauri-apps/api/core
+export async function nativePing(name: string): Promise<string> {
+  if (!isTauri()) return `web-fallback: pong ${name}`;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string>("ping", { name });
+}
+
+export async function getSecret(key: string): Promise<string | null> {
+  if (!isTauri()) return null;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string | null>("get_secret", { key });
+}
+
+export async function setSecret(key: string, secret: string): Promise<void> {
+  if (!isTauri()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke<void>("set_secret", { key, secret });
+}
+
+// Daemon client (HTTP + WebSocket IPC)
+const DAEMON_PORT = 8787;
+const BASE_URL = `http://localhost:${DAEMON_PORT}`;
+const WS_BASE_URL = `ws://localhost:${DAEMON_PORT}`;
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...init?.headers,
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Daemon IPC ${path}: ${res.status} ${await res.text()}`);
+  }
+  return (await res.json()) as T;
+}
+
+// Health & System
+export async function daemonHealth(): Promise<{ ok: boolean }> {
+  return req<{ ok: boolean }>("/health");
+}
+
+export async function daemonShutdown(): Promise<void> {
+  await fetch(`${BASE_URL}/shutdown`, { method: "POST" });
+}
+
+// Server Profiles
+export async function listServers(): Promise<ServerProfile[]> {
+  const res = await req<{ data: ServerProfile[] }>("/servers");
+  return res.data;
+}
+
+export async function getServer(uuid: string): Promise<ServerProfile | null> {
+  try {
+    const res = await req<{ data: ServerProfile }>(`/servers/${uuid}`);
+    return res.data;
+  } catch {
+    return null;
+  }
+}
+
+export interface UpsertServerInput {
+  name: string;
+  panelUrl: string;
+  nodeId?: number | null;
+  uuid: string;
+  credentialsRef: string;
+}
+
+export async function upsertServer(input: UpsertServerInput): Promise<ServerProfile> {
+  const res = await req<{ data: ServerProfile }>("/servers", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+export async function deleteServer(uuid: string): Promise<boolean> {
+  const res = await fetch(`${BASE_URL}/servers/${uuid}`, { method: "DELETE" });
+  return res.status === 204;
+}
+
+// Chat Sessions
+export async function listSessions(serverUuid: string): Promise<ChatSession[]> {
+  const res = await req<{ data: ChatSession[] }>(`/sessions?server=${encodeURIComponent(serverUuid)}`);
+  return res.data;
+}
+
+export async function createSession(serverUuid: string, title?: string): Promise<ChatSession> {
+  const res = await req<{ data: ChatSession }>("/sessions", {
+    method: "POST",
+    body: JSON.stringify({ serverUuid, title }),
+  });
+  return res.data;
+}
+
+export async function deleteSessions(ids: string[]): Promise<number> {
+  const res = await req<{ data: { deleted: number } }>("/sessions", {
+    method: "DELETE",
+    body: JSON.stringify({ ids }),
+  });
+  return res.data.deleted;
+}
+
+// Chat Messages & Turn Execution
+export async function listMessages(sessionId: string): Promise<ChatMessage[]> {
+  const res = await req<{ data: ChatMessage[] }>(`/sessions/${sessionId}/messages`);
+  return res.data;
+}
+
+export async function sendMessage(
+  sessionId: string,
+  content: string,
+  confirmDestructive = false
+): Promise<{ reply: string; compacted: boolean }> {
+  const res = await req<{ data: { reply: string; compacted: boolean } }>(
+    `/sessions/${sessionId}/messages`,
+    {
+      method: "POST",
+      body: JSON.stringify({ content, confirmDestructive }),
+    }
+  );
+  return res.data;
+}
+
+export async function compactSession(sessionId: string): Promise<string> {
+  const res = await req<{ data: { summary: string } }>(`/sessions/${sessionId}/compact`, {
+    method: "POST",
+  });
+  return res.data.summary;
+}
+
+// Workspace & Docs
+export interface WorkspaceInfo {
+  setup_done: boolean;
+  setup: {
+    description?: string;
+    context?: string;
+    conventions?: string;
+  };
+  docs: string[];
+}
+
+export async function getWorkspace(serverUuid: string): Promise<WorkspaceInfo> {
+  const res = await req<{ data: WorkspaceInfo }>(`/workspace/${serverUuid}`);
+  return res.data;
+}
+
+export async function saveWorkspaceSetup(
+  serverUuid: string,
+  setup: { description?: string; context?: string; conventions?: string }
+): Promise<void> {
+  await req(`/workspace/${serverUuid}`, {
+    method: "POST",
+    body: JSON.stringify(setup),
+  });
+}
+
+export async function readDoc(serverUuid: string, name: string): Promise<string | null> {
+  try {
+    const res = await req<{ data: { content: string } }>(
+      `/workspace/${serverUuid}/docs?name=${encodeURIComponent(name)}`
+    );
+    return res.data.content;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeDoc(serverUuid: string, name: string, content: string): Promise<string> {
+  const res = await req<{ data: { name: string } }>(`/workspace/${serverUuid}/docs`, {
+    method: "POST",
+    body: JSON.stringify({ name, content }),
+  });
+  return res.data.name;
+}
+
+// CLI Task Dispatch
+export async function dispatchTask(task: {
+  serverUuid: string;
+  prompt: string;
+  confirmDestructive?: boolean;
+}): Promise<string> {
+  const res = await req<{ data: { id: string } }>("/tasks", {
+    method: "POST",
+    body: JSON.stringify(task),
+  });
+  return res.data.id;
+}
+
+// WebSockets
+export function connectLogs(onLine: (line: string) => void): () => void {
+  const ws = new WebSocket(`${WS_BASE_URL}/logs`);
+  ws.onmessage = (ev) => onLine(String(ev.data));
+  return () => ws.close();
+}
+
+export interface AgentEventPayload {
+  type: string;
+  taskId?: string;
+  serverUuid?: string;
+  prompt?: string;
+  n?: number;
+  tool?: string;
+  argsPreview?: string;
+  ok?: boolean;
+  status?: string;
+  summary?: string;
+}
+
+export function connectAgentEvents(onEvent: (event: AgentEventPayload) => void): () => void {
+  const ws = new WebSocket(`${WS_BASE_URL}/agent`);
+  ws.onmessage = (ev) => {
+    try {
+      const data = JSON.parse(String(ev.data));
+      onEvent(data);
+    } catch {
+      // ignore malformed frame
+    }
+  };
+  return () => ws.close();
+}

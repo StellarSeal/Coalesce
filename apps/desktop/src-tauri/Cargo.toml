@@ -1,0 +1,21 @@
+[package]
+name = "coalesce"
+version = "2026.10-alpha"
+description = "Coalesce Desktop Client"
+authors = ["LUCKYVN-NETWORK"]
+edition = "2021"
+
+[lib]
+name = "coalesce_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-log = "2"
+keyring = { version = "3", features = ["windows-native"] }
