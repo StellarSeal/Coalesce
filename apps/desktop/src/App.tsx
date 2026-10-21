@@ -5,18 +5,24 @@ import {
   upsertServer,
   listSessions,
   createSession,
+  deleteSessions,
   listMessages,
   sendMessage,
   compactSession,
   daemonHealth,
   connectLogs,
   connectAgentEvents,
+  getWorkspace,
+  saveWorkspaceSetup,
   type AgentEventPayload,
+  type WorkspaceInfo,
 } from "./lib/ipc";
 import { Sidebar } from "./components/Sidebar";
 import { Transcript } from "./components/Transcript";
 import { Composer } from "./components/Composer";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
+import { SetupModal } from "./components/SetupModal";
+import { DocsViewerModal } from "./components/DocsViewerModal";
 
 export default function App() {
   const [servers, setServers] = useState<ServerProfile[]>([]);
@@ -31,6 +37,11 @@ export default function App() {
 
   const [logs, setLogs] = useState<string[]>([]);
   const [agentEvents, setAgentEvents] = useState<AgentEventPayload[]>([]);
+
+  // Workspace & Setup state
+  const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null);
+  const [showSetupModal, setShowSetupModal] = useState(false);
+  const [showDocsModal, setShowDocsModal] = useState(false);
 
   // Check daemon health
   const checkHealth = useCallback(async () => {
@@ -54,6 +65,19 @@ export default function App() {
       // daemon might be booting
     }
   }, [activeServer]);
+
+  // Fetch workspace info
+  const refreshWorkspace = useCallback(async (serverUuid: string) => {
+    try {
+      const ws = await getWorkspace(serverUuid);
+      setWorkspaceInfo(ws);
+      if (!ws.setup_done) {
+        setShowSetupModal(true);
+      }
+    } catch {
+      setWorkspaceInfo(null);
+    }
+  }, []);
 
   // Fetch sessions for active server
   const refreshSessions = useCallback(async (serverUuid: string) => {
@@ -90,7 +114,6 @@ export default function App() {
 
     const healthInterval = setInterval(checkHealth, 5000);
 
-    // Attach WS streams
     const unLog = connectLogs((line) => {
       setLogs((prev) => [...prev.slice(-300), line]);
     });
@@ -110,11 +133,13 @@ export default function App() {
   useEffect(() => {
     if (activeServer) {
       refreshSessions(activeServer.uuid);
+      refreshWorkspace(activeServer.uuid);
     } else {
       setSessions([]);
       setActiveSession(null);
+      setWorkspaceInfo(null);
     }
-  }, [activeServer, refreshSessions]);
+  }, [activeServer, refreshSessions, refreshWorkspace]);
 
   // Session switch
   useEffect(() => {
@@ -152,11 +177,31 @@ export default function App() {
     }
   };
 
+  const handleDeleteSessions = async (ids: string[]) => {
+    if (!activeServer || ids.length === 0) return;
+    try {
+      await deleteSessions(ids);
+      await refreshSessions(activeServer.uuid);
+    } catch (err) {
+      alert(`Failed to delete sessions: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleSaveSetup = async (setup: { description?: string; context?: string; conventions?: string }) => {
+    if (!activeServer) return;
+    try {
+      await saveWorkspaceSetup(activeServer.uuid, setup);
+      setShowSetupModal(false);
+      await refreshWorkspace(activeServer.uuid);
+    } catch (err) {
+      alert(`Failed to save setup: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   const handleSendMessage = async (content: string, confirmDestructive: boolean) => {
     if (!activeSession) return;
     setLoading(true);
 
-    // Optimistic user bubble
     const tempUserMsg: ChatMessage = {
       id: Date.now(),
       sessionId: activeSession.id,
@@ -170,7 +215,10 @@ export default function App() {
     try {
       await sendMessage(activeSession.id, content, confirmDestructive);
       await refreshMessages(activeSession.id);
-      if (activeServer) await refreshSessions(activeServer.uuid);
+      if (activeServer) {
+        await refreshSessions(activeServer.uuid);
+        await refreshWorkspace(activeServer.uuid);
+      }
     } catch (err) {
       const errMsg: ChatMessage = {
         id: Date.now() + 1,
@@ -211,6 +259,9 @@ export default function App() {
         activeSession={activeSession}
         onSelectSession={setActiveSession}
         onCreateSession={handleCreateSession}
+        onDeleteSessions={handleDeleteSessions}
+        onOpenDocs={() => setShowDocsModal(true)}
+        onOpenSetup={() => setShowSetupModal(true)}
       />
 
       <main className="main-stage">
@@ -227,6 +278,11 @@ export default function App() {
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            {workspaceInfo?.setup_done && (
+              <span className="badge" style={{ color: "var(--text-muted)" }}>
+                Setup Configured
+              </span>
+            )}
             <span
               className="badge"
               style={{
@@ -257,6 +313,24 @@ export default function App() {
           }}
         />
       </main>
+
+      {showSetupModal && activeServer && (
+        <SetupModal
+          server={activeServer}
+          initialSetup={workspaceInfo?.setup}
+          onSave={handleSaveSetup}
+          onCancel={() => setShowSetupModal(false)}
+        />
+      )}
+
+      {showDocsModal && activeServer && (
+        <DocsViewerModal
+          server={activeServer}
+          docs={workspaceInfo?.docs || []}
+          onClose={() => setShowDocsModal(false)}
+          onDocUpdated={() => refreshWorkspace(activeServer.uuid)}
+        />
+      )}
     </div>
   );
 }

@@ -11,6 +11,10 @@ interface SidebarProps {
   activeSession: ChatSession | null;
   onSelectSession: (session: ChatSession) => void;
   onCreateSession: () => void;
+  onDeleteSessions: (ids: string[]) => void;
+
+  onOpenDocs: () => void;
+  onOpenSetup: () => void;
 }
 
 export function Sidebar({
@@ -22,12 +26,19 @@ export function Sidebar({
   activeSession,
   onSelectSession,
   onCreateSession,
+  onDeleteSessions,
+  onOpenDocs,
+  onOpenSetup,
 }: SidebarProps) {
   const [showAddServer, setShowAddServer] = useState(false);
   const [name, setName] = useState("");
   const [panelUrl, setPanelUrl] = useState("");
   const [uuid, setUuid] = useState("");
   const [credRef, setCredRef] = useState("");
+
+  // Multi-select sessions state
+  const [multiSelectMode, setMultiSelectMode] = useState(false);
+  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set());
 
   const handleSubmitServer = (e: React.FormEvent) => {
     e.preventDefault();
@@ -40,12 +51,57 @@ export function Sidebar({
     setShowAddServer(false);
   };
 
+  const toggleSelectSession = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setSelectedSessionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectAll = () => {
+    if (selectedSessionIds.size === sessions.length) {
+      setSelectedSessionIds(new Set());
+    } else {
+      setSelectedSessionIds(new Set(sessions.map((s) => s.id)));
+    }
+  };
+
+  const handleDeleteSelected = () => {
+    if (selectedSessionIds.size === 0) return;
+    if (confirm(`Delete ${selectedSessionIds.size} selected session(s)?`)) {
+      onDeleteSessions(Array.from(selectedSessionIds));
+      setSelectedSessionIds(new Set());
+      setMultiSelectMode(false);
+    }
+  };
+
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
         <div className="sidebar-title">
           <span>●</span> Coalesce
         </div>
+        {activeServer && (
+          <div style={{ display: "flex", gap: "8px" }}>
+            <button
+              onClick={onOpenSetup}
+              title="Edit server setup context"
+              style={{ fontSize: "11px", color: "var(--text-dim)" }}
+            >
+              Setup
+            </button>
+            <button
+              onClick={onOpenDocs}
+              title="View workspace discovery docs"
+              style={{ fontSize: "11px", color: "var(--accent)" }}
+            >
+              Docs
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="sidebar-section-title">
@@ -131,27 +187,87 @@ export function Sidebar({
       </div>
 
       <div className="sidebar-section-title" style={{ marginTop: "8px" }}>
-        <span>Sessions</span>
+        <span>Sessions ({sessions.length})</span>
         {activeServer && (
-          <button
-            onClick={onCreateSession}
-            style={{ color: "var(--accent)", fontSize: "12px" }}
-          >
-            + New
-          </button>
+          <div style={{ display: "flex", gap: "8px" }}>
+            {sessions.length > 0 && (
+              <button
+                onClick={() => {
+                  setMultiSelectMode(!multiSelectMode);
+                  setSelectedSessionIds(new Set());
+                }}
+                style={{
+                  fontSize: "10px",
+                  color: multiSelectMode ? "var(--warning)" : "var(--text-dim)",
+                }}
+              >
+                {multiSelectMode ? "Cancel" : "Manage"}
+              </button>
+            )}
+            <button
+              onClick={onCreateSession}
+              style={{ color: "var(--accent)", fontSize: "12px" }}
+            >
+              + New
+            </button>
+          </div>
         )}
       </div>
+
+      {multiSelectMode && (
+        <div
+          style={{
+            padding: "4px 10px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            background: "var(--bg-card)",
+            fontSize: "11px",
+            margin: "0 8px 4px",
+            borderRadius: "4px",
+          }}
+        >
+          <button onClick={handleSelectAll} style={{ color: "var(--text-muted)" }}>
+            {selectedSessionIds.size === sessions.length ? "Deselect All" : "Select All"}
+          </button>
+          {selectedSessionIds.size > 0 && (
+            <button
+              onClick={handleDeleteSelected}
+              style={{ color: "var(--danger)", fontWeight: 600 }}
+            >
+              Delete ({selectedSessionIds.size})
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="sidebar-list">
         {sessions.map((sess) => (
           <div
             key={sess.id}
             className={`sidebar-item ${activeSession?.id === sess.id ? "active" : ""}`}
-            onClick={() => onSelectSession(sess)}
+            onClick={() => {
+              if (multiSelectMode) {
+                toggleSelectSession(sess.id, {} as React.MouseEvent);
+              } else {
+                onSelectSession(sess);
+              }
+            }}
           >
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {sess.title}
-            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", overflow: "hidden" }}>
+              {multiSelectMode && (
+                <input
+                  type="checkbox"
+                  checked={selectedSessionIds.has(sess.id)}
+                  onChange={() => {}}
+                  onClick={(e) => toggleSelectSession(sess.id, e)}
+                  style={{ cursor: "pointer" }}
+                />
+              )}
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {sess.title}
+              </span>
+            </div>
             <span style={{ fontSize: "10px", color: "var(--text-dim)" }}>
               {sess.contextTokens ? `${Math.round(sess.contextTokens / 1000)}k` : ""}
             </span>
