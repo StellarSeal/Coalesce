@@ -4,6 +4,7 @@
 import type { Config } from "../config";
 import type { Db } from "../db";
 import { logger, onLog } from "../log";
+import { listServers, getServer, upsertServer, deleteServer } from "../db/queries";
 
 export interface IpcDeps {
   db: Db;
@@ -16,6 +17,34 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
     idleTimeout: 0, // default 10s would kill idle desktop connections
     routes: {
       "/health": () => Response.json({ ok: true }),
+      "/servers": {
+        GET: () => Response.json({ data: listServers(deps.db) }),
+        POST: async (req) => {
+          const body = await req.json().catch(() => null);
+          const bad = (msg: string) => Response.json({ error: msg }, { status: 400 });
+          if (!body || typeof body !== "object") return bad("body must be JSON object");
+          const { name, panelUrl, uuid, credentialsRef } = body as Record<string, unknown>;
+          if (typeof name !== "string" || !name) return bad("name required");
+          if (typeof panelUrl !== "string" || !/^https?:\/\//.test(panelUrl)) return bad("panelUrl must be http(s)");
+          if (typeof uuid !== "string" || !uuid) return bad("uuid required");
+          if (typeof credentialsRef !== "string" || !credentialsRef) return bad("credentialsRef required");
+          const profile = upsertServer(deps.db, {
+            name, panelUrl, uuid, credentialsRef,
+            nodeId: typeof body.nodeId === "number" ? body.nodeId : null,
+          });
+          return Response.json({ data: profile }, { status: 201 });
+        },
+      },
+      "/servers/:uuid": {
+        GET: (req) => {
+          const profile = getServer(deps.db, req.params.uuid);
+          return profile ? Response.json({ data: profile }) : new Response(null, { status: 404 });
+        },
+        DELETE: (req) =>
+          deleteServer(deps.db, req.params.uuid)
+            ? new Response(null, { status: 204 })
+            : new Response(null, { status: 404 }),
+      },
     },
     async fetch(req, srv) {
       const path = new URL(req.url).pathname;
