@@ -1,0 +1,10 @@
+{
+  "name": "coalesce",
+  "version": "2026.10-alpha",
+  "private": true,
+  "workspaces": ["shared", "apps/*"],
+  "scripts": {
+    "daemon": "npm run dev -w apps/daemon",
+    "desktop": "npm run dev -w apps/desktop"
+  }
+}
