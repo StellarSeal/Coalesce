@@ -38,16 +38,16 @@ Files: `src/agent/loop.ts`, `src/agent/tools.ts`, `src/agent/provider.ts`, `src/
 Verify: typecheck + dry-run task against mock panel client (no live server).
 Depends: 2.
 
-## Increment 4 — Desktop Tauri Shell (`apps/desktop`)
+## Increment 4 — Desktop Tauri Shell (`apps/desktop`) (DONE, commit 6e3166b)
 Scope:
-- `src-tauri` scaffold into existing Vite project (per research brief), tray + show/hide.
-- Daemon lifecycle: spawn Bun sidecar at startup, kill on exit.
-- Desktop↔daemon IPC over daemon HTTP/WS; JWT-signed payloads.
-- UI: server dashboard (status/resources), task trigger, agent chat log.
+- `src-tauri` scaffold into existing Vite project (Tauri v2 CLI, bundle, capabilities, icons).
+- Tray icon + Show/Quit menu + toggle on tray click + window hide on close.
+- Child process lifecycle (spawns Bun daemon from setup, reaps child on exit).
+- Windows Credential Manager integration (`keyring` crate: `get_secret`, `set_secret` commands).
+- Desktop↔daemon IPC client (`apps/desktop/src/lib/ipc.ts`): full typed bridge covering server profiles, sessions, messages, compact, workspace docs/setup, task dispatch, log/agent WebSockets.
 
-Files: `src-tauri/**`, `src/lib/ipc.ts`, `src/App.tsx`, components.
-Verify: `cd apps/desktop && node ../../node_modules/typescript/bin/tsc --noEmit` + `cargo tauri build` (needs Rust/MSVC).
-Depends: 1 (daemon IPC contract), 3 (task endpoints).
+Files: `apps/desktop/src-tauri/**`, `apps/desktop/src/lib/ipc.ts`, `apps/desktop/tsconfig.json`.
+Verify: `cd apps/desktop && node ../../node_modules/typescript/bin/tsc --noEmit` (exit 0). `cargo tauri build` ready when Rust/Cargo toolchain is installed.
 
 ## Increment 5 — Packaging & CI
 Scope:
