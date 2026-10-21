@@ -18,18 +18,23 @@ function llmConfig(): LlmConfig {
   return { apiKey, model, baseUrl: process.env.COALESCE_LLM_BASE_URL };
 }
 
-export async function runAgent(db: Db, task: AgentTask): Promise<{ summary: string; status: string }> {
-  const profile = getServer(db, task.serverUuid);
-  if (!profile) throw new Error(`no server profile for uuid ${task.serverUuid}`);
-
+/** Build provider + tool context for a server. Shared by CLI tasks, /tasks route, and chat sessions. */
+export function buildAgentContext(db: Db, serverUuid: string, confirmDestructive: boolean) {
+  const profile = getServer(db, serverUuid);
+  if (!profile) throw new Error(`no server profile for uuid ${serverUuid}`);
   const panelToken = getStoredCredential(profile.credentialsRef);
   const client = new PterodactylClient(profile.panelUrl, panelToken);
   const provider = createProvider(llmConfig());
-  const ws = ensureWorkspace(db, task.serverUuid);
+  const ws = ensureWorkspace(db, serverUuid);
+  return { provider, ctx: { client, db, uuid: serverUuid, ws, confirmDestructive } };
+}
+
+export async function runAgent(db: Db, task: AgentTask): Promise<{ summary: string; status: string }> {
+  const { provider, ctx } = buildAgentContext(db, task.serverUuid, task.confirmDestructive === true);
 
   logger.info("agent task start", { task: task.prompt, server: task.serverUuid });
   const result = await runTask(
-    { db, provider, ctx: { client, db, uuid: task.serverUuid, ws, confirmDestructive: task.confirmDestructive === true } },
+    { db, provider, ctx },
     task
   );
   logger.info("agent task done", { status: result.status });

@@ -98,6 +98,11 @@ export function listSessions(db: Db, serverUuid: string): ChatSession[] {
     .all(serverUuid) as SessionRow[]).map(toSession);
 }
 
+export function getSession(db: Db, id: string): ChatSession | null {
+  const row = db.query("SELECT * FROM chat_sessions WHERE id = ?").get(id) as SessionRow | null;
+  return row ? toSession(row) : null;
+}
+
 export function touchSession(db: Db, id: string): void {
   db.query("UPDATE chat_sessions SET updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
 }

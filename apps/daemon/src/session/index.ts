@@ -1,0 +1,179 @@
+// Chat session service: history, token budget, compact (goose port — .agents/docs/goose-compact-skills.md).
+// Summary = user-role message; originals flipped agent_invisible; most recent user message preserved.
+
+import type { Db } from "../db";
+import type { ChatMessage } from "@coalesce/shared";
+import type { Provider } from "../agent/provider";
+import type { LoopMessage, } from "../agent/loop";
+import { runToolLoop } from "../agent/loop";
+import type { ToolCtx } from "../agent/tools";
+import {
+  addMessage,
+  listMessages,
+  markMessagesInvisible,
+  markCompacted,
+  setContextTokens,
+  touchSession,
+} from "../db/queries";
+import { readSetup, listDocs, readDoc, type Workspace } from "../workspace";
+
+export interface SessionDeps {
+  db: Db;
+  provider: Provider;
+  ctx: ToolCtx;
+  sessionId: string;
+}
+
+export const contextLimit = (): number =>
+  Math.trunc(Number(process.env.COALESCE_CONTEXT_LIMIT ?? 32000)) || 32000;
+
+// ponytail: chars/4 estimate — no tokenizer dep; swap if estimates misbehave.
+export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
+
+export function sessionTokens(db: Db, sessionId: string): number {
+  return listMessages(db, sessionId, true).reduce((n, m) => n + estimateTokens(m.content), 0);
+}
+
+// --- message packing (assistant tool_calls + tool results survive the DB round-trip) ---
+
+function packAssistant(text: string | null, toolCalls: unknown[]): string {
+  return JSON.stringify({ text, tool_calls: toolCalls });
+}
+
+function unpackAssistant(content: string): { text: string | null; toolCalls: unknown[] } {
+  try {
+    const p = JSON.parse(content) as { text?: string | null; tool_calls?: unknown[] };
+    return { text: p.text ?? null, toolCalls: p.tool_calls ?? [] };
+  } catch {
+    return { text: content, toolCalls: [] };
+  }
+}
+
+function historyToProviderMessages(db: Db, sessionId: string): LoopMessage[] {
+  return listMessages(db, sessionId, true).map((m) => {
+    if (m.role === "assistant") {
+      const { text, toolCalls } = unpackAssistant(m.content);
+      return {
+        role: "assistant",
+        content: text,
+        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+      } as LoopMessage;
+    }
+    if (m.role === "tool") {
+      try {
+        const p = JSON.parse(m.content) as { tool_call_id?: string; content?: string };
+        return { role: "tool", content: p.content ?? "", tool_call_id: p.tool_call_id ?? "" } as LoopMessage;
+      } catch {
+        return { role: "tool", content: m.content, tool_call_id: "" } as LoopMessage;
+      }
+    }
+    return { role: m.role, content: m.content } as LoopMessage;
+  });
+}
+
+// --- system prompt: setup + docs lookup + memories ("always look-up before performing a task") ---
+
+export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string): string {
+  const setup = readSetup(ws);
+  const docs = listDocs(ws)
+    .slice(0, 20)
+    .map((d) => `# ${d}\n${readDoc(ws, d) ?? ""}`)
+    .join("\n\n")
+    .slice(0, 8000);
+  const memories = db
+    .query("SELECT kind, content FROM server_memories WHERE server_uuid = ? ORDER BY id DESC LIMIT 30")
+    .all(uuid) as { kind: string; content: string }[];
+  return [
+    "You are Coalesce, an autonomous Minecraft server operations agent in a chat session.",
+    "Workflow: inspect (files_tree) → fetch only relevant files (fetch_files) → diagnose → backup_create before write_file → verify (send_command/read_logs) → persist learnings (docs_write, memory_write).",
+    "Destructive tools are blocked unless the operator confirmed. If blocked, explain what needs confirmation.",
+    "ALREADY-KNOWN context (setup, docs, memories) is provided below — consult it before investigating from scratch.",
+    "",
+    `Server UUID: ${uuid}`,
+    setup.description ? `Server description: ${setup.description}` : "",
+    setup.context ? `Operator context: ${setup.context}` : "",
+    setup.conventions ? `Conventions: ${setup.conventions}` : "",
+    memories.length
+      ? "Prior memories:\n" + memories.map((m) => `- [${m.kind}] ${m.content}`).join("\n")
+      : "",
+    docs ? "Workspace docs (discovery notes from previous sessions):\n" + docs : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+// --- compact (goose port) ---
+
+export async function compactSession(deps: SessionDeps, manual: boolean): Promise<string> {
+  const { db, provider, sessionId } = deps;
+  const visible = listMessages(db, sessionId, true);
+  if (visible.length < 2) return "nothing to compact";
+  const formatted = visible.map((m) => `${m.role}: ${m.content}`).join("\n\n");
+  const summaryMsg = await provider.chat([
+    {
+      role: "system",
+      content: `Conversation history to summarize:\n\n${formatted.slice(0, 60000)}`,
+    },
+    {
+      role: "user",
+      content:
+        "Summarize this conversation for continuation. Cover, as markdown sections: user_intent, technical_concepts, files (path + what was learned), errors_and_fixes (quote key errors verbatim), pending_tasks, current_work, next_step. Self-contained, importance-ordered, quote liberally, invent nothing.",
+    },
+  ]);
+  const summaryText = String((summaryMsg as { content?: unknown }).content ?? "").trim();
+  if (!summaryText) throw new Error("compaction produced empty summary");
+
+  // Hide everything before the most recent user message (current prompt survives — goose behavior).
+  const lastUser = [...visible].reverse().find((m) => m.role === "user");
+  const cutoff = manual || !lastUser ? visible[visible.length - 1].id + 1 : lastUser.id;
+  markMessagesInvisible(db, sessionId, cutoff);
+
+  addMessage(db, sessionId, "user", `# Conversation Summary\n\n${summaryText}`);
+  addMessage(
+    db,
+    sessionId,
+    "assistant",
+    "Your context was compacted. The previous message contains a summary of the conversation so far. Continue from it; do not mention that you read a summary."
+  );
+  markCompacted(db, sessionId, sessionTokens(db, sessionId));
+  return summaryText;
+}
+
+// --- session turn ---
+
+export async function runSessionTurn(
+  deps: SessionDeps,
+  userMessage: string
+): Promise<{ reply: string; compacted: boolean }> {
+  const { db, provider, ctx, sessionId } = deps;
+  let compacted = false;
+  if (sessionTokens(db, sessionId) >= 0.8 * contextLimit()) {
+    await compactSession(deps, false);
+    compacted = true;
+  }
+  addMessage(db, sessionId, "user", userMessage);
+  const messages: LoopMessage[] = [
+    { role: "system", content: buildSessionSystemPrompt(db, ctx.ws, ctx.uuid) },
+    ...historyToProviderMessages(db, sessionId),
+  ];
+  const { finalContent, newMessages, hitLimit } = await runToolLoop(provider, ctx, messages);
+  for (const m of newMessages) {
+    if (m.role === "assistant") {
+      addMessage(db, sessionId, "assistant", packAssistant(String(m.content ?? ""), (m.tool_calls as unknown[] | undefined) ?? []));
+    } else if (m.role === "tool") {
+      addMessage(
+        db,
+        sessionId,
+        "tool",
+        JSON.stringify({ tool_call_id: m.tool_call_id, content: String(m.content ?? "") })
+      );
+    }
+  }
+  const reply = hitLimit ? "(stopped: tool iteration limit reached — try a narrower request)" : finalContent;
+  if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []));
+  setContextTokens(db, sessionId, sessionTokens(db, sessionId));
+  touchSession(db, sessionId);
+  return { reply, compacted };
+}
+
+export type { ChatMessage };

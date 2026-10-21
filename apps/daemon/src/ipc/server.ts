@@ -4,11 +4,12 @@
 import type { Config } from "../config";
 import type { Db } from "../db";
 import { logger, onLog } from "../log";
-import { listServers, getServer, upsertServer, deleteServer } from "../db/queries";
-import { runAgent } from "../agent";
+import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from "../db/queries";
+import { listSessions, createSession, deleteSessions, getSession, listMessages } from "../db/queries";
+import { runAgent, buildAgentContext } from "../agent";
+import { runSessionTurn, compactSession } from "../session";
 import type { AgentTask } from "@coalesce/shared";
 import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
-import { getWorkspace } from "../db/queries";
 
 export interface IpcDeps {
   db: Db;
@@ -57,6 +58,60 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             logger.error("agent task failed", { id: task.id, error: String(e) })
           );
           return Response.json({ data: { id: task.id } }, { status: 202 });
+        },
+      },
+      "/sessions": {
+        GET: (req) => {
+          const server = new URL(req.url).searchParams.get("server");
+          return Response.json({ data: server ? listSessions(deps.db, server) : [] });
+        },
+        POST: async (req) => {
+          const body = await req.json().catch(() => null);
+          if (!body || typeof body.serverUuid !== "string" || !body.serverUuid) {
+            return Response.json({ error: "serverUuid required" }, { status: 400 });
+          }
+          const s = createSession(deps.db, body.serverUuid, typeof body.title === "string" ? body.title : undefined);
+          return Response.json({ data: s }, { status: 201 });
+        },
+        DELETE: async (req) => {
+          const body = await req.json().catch(() => null);
+          const ids = Array.isArray(body?.ids)
+            ? (body.ids as unknown[]).filter((x): x is string => typeof x === "string")
+            : [];
+          return Response.json({ data: { deleted: deleteSessions(deps.db, ids) } });
+        },
+      },
+      "/sessions/:id/messages": {
+        GET: (req) => Response.json({ data: listMessages(deps.db, req.params.id) }),
+        POST: async (req) => {
+          const body = await req.json().catch(() => null);
+          if (!body || typeof body.content !== "string" || !body.content) {
+            return Response.json({ error: "content required" }, { status: 400 });
+          }
+          const session = getSession(deps.db, req.params.id);
+          if (!session) return new Response(null, { status: 404 });
+          const { provider, ctx } = buildAgentContext(
+            deps.db,
+            session.serverUuid,
+            body.confirmDestructive === true
+          );
+          const result = await runSessionTurn(
+            { db: deps.db, provider, ctx, sessionId: session.id },
+            body.content
+          );
+          return Response.json({ data: result });
+        },
+      },
+      "/sessions/:id/compact": {
+        POST: async (req) => {
+          const session = getSession(deps.db, req.params.id);
+          if (!session) return new Response(null, { status: 404 });
+          const { provider, ctx } = buildAgentContext(deps.db, session.serverUuid, false);
+          const summary = await compactSession(
+            { db: deps.db, provider, ctx, sessionId: session.id },
+            true
+          );
+          return Response.json({ data: { summary } });
         },
       },
       "/workspace/:uuid": {
