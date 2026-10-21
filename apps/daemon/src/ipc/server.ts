@@ -5,6 +5,8 @@ import type { Config } from "../config";
 import type { Db } from "../db";
 import { logger, onLog } from "../log";
 import { listServers, getServer, upsertServer, deleteServer } from "../db/queries";
+import { runAgent } from "../agent";
+import type { AgentTask } from "@coalesce/shared";
 
 export interface IpcDeps {
   db: Db;
@@ -33,6 +35,26 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             nodeId: typeof body.nodeId === "number" ? body.nodeId : null,
           });
           return Response.json({ data: profile }, { status: 201 });
+        },
+      },
+      "/tasks": {
+        POST: async (req) => {
+          const body = await req.json().catch(() => null);
+          if (!body || typeof body.prompt !== "string" || !body.prompt) {
+            return Response.json({ error: "prompt required" }, { status: 400 });
+          }
+          const task: AgentTask = {
+            id: crypto.randomUUID(),
+            serverUuid: typeof body.serverUuid === "string" ? body.serverUuid : config.serverUuid,
+            prompt: body.prompt,
+            confirmDestructive: body.confirmDestructive === true,
+            createdAt: new Date().toISOString(),
+          };
+          // Fire-and-forget; progress via /logs WS stream, outcome via execution_logs.
+          void runAgent(deps.db, task).catch((e) =>
+            logger.error("agent task failed", { id: task.id, error: String(e) })
+          );
+          return Response.json({ data: { id: task.id } }, { status: 202 });
         },
       },
       "/servers/:uuid": {
