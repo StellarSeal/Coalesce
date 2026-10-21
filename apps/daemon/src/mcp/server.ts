@@ -547,18 +547,6 @@ tool(
 );
 
 tool(
-  "server_reinstall",
-  "Reinstall the server from its egg (WIPES server data). DESTRUCTIVE — gated.",
-  { uuid },
-  async (a) => {
-    const blocked = guard();
-    if (blocked) return blocked;
-    await client.reinstallServer(String(a.uuid));
-    return "reinstall started";
-  }
-);
-
-tool(
   "server_set_docker_image",
   "Change the server's docker image (changes runtime). DESTRUCTIVE — gated.",
   { uuid, docker_image: z.string() },

@@ -258,10 +258,6 @@ export class PterodactylClient {
     return this.req(`/servers/${uuid}/settings/rename`, { method: "POST", body: JSON.stringify({ name }) });
   }
 
-  reinstallServer(uuid: string): Promise<unknown> {
-    return this.req(`/servers/${uuid}/settings/reinstall`, { method: "POST" });
-  }
-
   setDockerImage(uuid: string, dockerImage: string): Promise<unknown> {
     return this.req(`/servers/${uuid}/settings/docker-image`, { method: "PUT", body: JSON.stringify({ docker_image: dockerImage }) });
   }
