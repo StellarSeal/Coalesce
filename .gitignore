@@ -6,3 +6,4 @@ target/
 *.sqlite
 .env
 .env.*
+.agents/cache/
