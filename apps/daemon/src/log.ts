@@ -3,6 +3,15 @@
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
 export type LogLevel = keyof typeof LEVELS;
 
+export type LogListener = (line: string) => void;
+const listeners = new Set<LogListener>();
+
+/** Subscribe to every emitted log line (IPC log tail). Returns unsubscribe. */
+export function onLog(cb: LogListener): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
 let threshold: LogLevel = "info";
 export function setLogLevel(level: LogLevel): void {
   threshold = level;
@@ -16,6 +25,7 @@ export function log(level: LogLevel, msg: string, data?: Record<string, unknown>
     msg,
     ...(data ?? {}),
   });
+  for (const cb of listeners) cb(line);
   if (level === "error") console.error(line);
   else console.log(line);
 }
