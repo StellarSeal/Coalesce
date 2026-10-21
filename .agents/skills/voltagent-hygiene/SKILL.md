@@ -1,0 +1,57 @@
+---
+name: voltagent-hygiene
+description: VoltAgent hygiene standards for commit messages, artifact isolation, and staging verification.
+---
+
+# VoltAgent Hygiene Guidelines
+
+Enforces repository cleanliness and standards across autonomous agent operations.
+
+## 1. Commit Message Standard
+
+All commits must match the following Conventional Commit specification:
+
+```text
+<type>(<scope>): <description>
+```
+
+### Constraints:
+- **Scope is Mandatory:** Non-empty, alphanumeric kebab-case (e.g. `daemon`, `desktop`, `shared`, `agent`, `api`, `db`, `security`, `docs`, `config`, `rules`).
+- **Allowed Types:**
+  - `feat`: New feature or user-facing capability.
+  - `fix`: Bug fix.
+  - `docs`: Documentation updates.
+  - `style`: Formatting, missing semicolons, no code logic changes.
+  - `refactor`: Code restructuring without bug fix or feature addition.
+  - `perf`: Performance optimization.
+  - `test`: Adding or correcting tests.
+  - `build`: Build system or external dependency updates.
+  - `ci`: CI configuration changes.
+  - `chore`: Miscellaneous housekeeping tasks.
+  - `revert`: Reverting prior commits.
+  - `security`: Vulnerability fixes, hardening, secret management.
+- **Imperative Voice:** Begin with an active imperative verb (e.g. `add`, `fix`, `update`, `remove`).
+- **No Trailing Dot:** Never end the subject line with a period.
+- **Length Limit:** 50 characters maximum for the subject line.
+
+## 2. Allowed vs Prohibited Artifacts
+
+### Allowed:
+- Product source code in `apps/` and `shared/`
+- Requested integration tests and unit tests
+- Official project documentation (`README.md`, `LICENSE`, etc.)
+- Structured agent skills, rules, and configuration stored under `.agents/`
+
+### Prohibited:
+- Ephemeral agent scratchpads, prompt logs, or debug dumps in source directories
+- Agent test scripts or temp files in project root
+- Plaintext API tokens, private keys, or credentials anywhere in git history
+
+## 3. Staging & Verification Workflow
+
+1. **Targeted Staging:** Explicitly stage intended files with `git add <path/to/file>`. Do not use `git add .` or `git add -A`.
+2. **Diff Inspection:** Run `git diff --cached` to verify changes and ensure zero secrets or unintended files are staged.
+3. **Pre-Commit Verification:** Run the relevant TypeScript typecheck:
+   - Desktop: `cd apps/desktop && node ../../node_modules/typescript/bin/tsc --noEmit`
+   - Daemon: `cd apps/daemon && node ../../node_modules/typescript/bin/tsc --noEmit`
+4. **Post-Commit Audit:** Verify subject format via `git log -1 --format=%s`.
