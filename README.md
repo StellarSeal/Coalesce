@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="public/images/logo.png" alt="Coalesce Logo" width="180" />
+  <img src="public/images/logo.png" alt="Coalesce Logo" width="460" />
   <h1>Coalesce</h1>
   <p><strong>Autonomous AI Minecraft Server Engineering &amp; Operations Agent</strong></p>
 
