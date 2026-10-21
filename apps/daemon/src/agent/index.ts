@@ -5,6 +5,7 @@ import type { AgentTask } from "@coalesce/shared";
 import { getServer } from "../db/queries";
 import { getStoredCredential } from "../security/credentials";
 import { PterodactylClient } from "../api/pterodactyl";
+import { ensureWorkspace } from "../workspace";
 import { createProvider, type LlmConfig } from "./provider";
 import { runTask } from "./loop";
 import { logger } from "../log";
@@ -24,10 +25,11 @@ export async function runAgent(db: Db, task: AgentTask): Promise<{ summary: stri
   const panelToken = getStoredCredential(profile.credentialsRef);
   const client = new PterodactylClient(profile.panelUrl, panelToken);
   const provider = createProvider(llmConfig());
+  const ws = ensureWorkspace(db, task.serverUuid);
 
   logger.info("agent task start", { task: task.prompt, server: task.serverUuid });
   const result = await runTask(
-    { db, provider, ctx: { client, db, uuid: task.serverUuid, confirmDestructive: task.confirmDestructive === true } },
+    { db, provider, ctx: { client, db, uuid: task.serverUuid, ws, confirmDestructive: task.confirmDestructive === true } },
     task
   );
   logger.info("agent task done", { status: result.status });

@@ -7,6 +7,8 @@ import { logger, onLog } from "../log";
 import { listServers, getServer, upsertServer, deleteServer } from "../db/queries";
 import { runAgent } from "../agent";
 import type { AgentTask } from "@coalesce/shared";
+import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
+import { getWorkspace } from "../db/queries";
 
 export interface IpcDeps {
   db: Db;
@@ -55,6 +57,53 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             logger.error("agent task failed", { id: task.id, error: String(e) })
           );
           return Response.json({ data: { id: task.id } }, { status: 202 });
+        },
+      },
+      "/workspace/:uuid": {
+        GET: (req) => {
+          const row = getWorkspace(deps.db, req.params.uuid);
+          if (!row) return Response.json({ data: { setup_done: false, setup: {}, docs: [] } });
+          const ws = openWorkspace(row.path);
+          return Response.json({
+            data: { setup_done: row.setupDone, setup: readSetup(ws), docs: listDocs(ws) },
+          });
+        },
+        POST: async (req) => {
+          const body = await req.json().catch(() => null);
+          if (!body || typeof body !== "object") return Response.json({ error: "body required" }, { status: 400 });
+          const setup: Record<string, string> = {};
+          for (const k of ["description", "context", "conventions"]) {
+            const v = (body as Record<string, unknown>)[k];
+            if (typeof v === "string") setup[k] = v;
+          }
+          const ws = ensureWorkspace(deps.db, req.params.uuid);
+          writeSetup(ws, setup);
+          setSetupDone(deps.db, req.params.uuid);
+          return Response.json({ data: { ok: true } });
+        },
+      },
+      "/workspace/:uuid/docs": {
+        GET: (req) => {
+          const row = getWorkspace(deps.db, req.params.uuid);
+          if (!row) return new Response(null, { status: 404 });
+          const ws = openWorkspace(row.path);
+          const name = new URL(req.url).searchParams.get("name");
+          if (name) {
+            const content = readDoc(ws, name);
+            return content ? Response.json({ data: { name, content } }) : new Response(null, { status: 404 });
+          }
+          return Response.json({ data: { docs: listDocs(ws) } });
+        },
+        POST: async (req) => {
+          const body = await req.json().catch(() => null);
+          if (!body || typeof body.name !== "string" || typeof body.content !== "string") {
+            return Response.json({ error: "name and content required" }, { status: 400 });
+          }
+          const row = getWorkspace(deps.db, req.params.uuid);
+          if (!row) return new Response(null, { status: 404 });
+          const ws = openWorkspace(row.path);
+          const name = writeDoc(ws, body.name, body.content);
+          return Response.json({ data: { name } }, { status: 201 });
         },
       },
       "/servers/:uuid": {

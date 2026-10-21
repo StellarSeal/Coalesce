@@ -5,11 +5,13 @@ import type OpenAI from "openai";
 import type { Db } from "../db";
 import type { PterodactylClient } from "../api/pterodactyl";
 import type { MemoryKind } from "@coalesce/shared";
+import { filesTree, fetchFiles, writeDoc, type Workspace } from "../workspace";
 
 export interface ToolCtx {
   client: PterodactylClient;
   db: Db;
   uuid: string;
+  ws: Workspace;
   confirmDestructive: boolean;
 }
 
@@ -107,6 +109,53 @@ export const TOOLS: ToolDef[] = [
         .query("INSERT INTO server_memories (server_uuid, kind, content, created_at) VALUES (?, ?, ?, ?)")
         .run(ctx.uuid, kind, str(args.content), new Date().toISOString());
       return `memory saved (${kind})`;
+    },
+  },
+  {
+    schema: fn("files_tree", "Inspect the remote directory tree BEFORE fetching files. Depth-capped, budget-capped.", {
+      type: "object",
+      properties: {
+        directory: { type: "string", description: "Root relative to server root (default /)" },
+        depth: { type: "number", description: "Recursion depth, default 3, max 5" },
+      },
+    }),
+    async run(args, ctx) {
+      const tree = await filesTree(
+        ctx.client,
+        ctx.uuid,
+        str(args.directory, "/"),
+        Math.min(Math.trunc(Number(args.depth ?? 3)) || 3, 5)
+      );
+      return JSON.stringify(tree, null, 2);
+    },
+  },
+  {
+    schema: fn("fetch_files", "Fetch specific remote files into the local workspace, preserving relative paths.", {
+      type: "object",
+      properties: {
+        paths: { type: "array", items: { type: "string" }, description: "File paths relative to server root" },
+      },
+      required: ["paths"],
+    }),
+    async run(args, ctx) {
+      const paths = (args.paths as string[]) ?? [];
+      if (!paths.length) return "no paths given";
+      const written = await fetchFiles(ctx.client, ctx.uuid, ctx.ws, paths);
+      return written.length ? `fetched: ${written.join(", ")}` : "nothing fetched (invalid paths?)";
+    },
+  },
+  {
+    schema: fn("docs_write", "Write a markdown doc into the server workspace (discovery notes, learnings). Read before future tasks.", {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "kebab-case name, .md appended" },
+        content: { type: "string" },
+      },
+      required: ["name", "content"],
+    }),
+    async run(args, ctx) {
+      const name = writeDoc(ctx.ws, str(args.name), str(args.content));
+      return `doc written: ${name}`;
     },
   },
 ];
