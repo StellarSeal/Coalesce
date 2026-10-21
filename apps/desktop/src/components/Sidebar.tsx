@@ -82,7 +82,12 @@ export function Sidebar({
     <aside className="sidebar">
       <div className="sidebar-header">
         <div className="sidebar-title">
-          <span>●</span> Coalesce
+          <img
+            src="/favicon.png"
+            alt="Coalesce"
+            style={{ width: "18px", height: "18px", borderRadius: "3px", objectFit: "contain" }}
+          />
+          <span>Coalesce</span>
         </div>
         {activeServer && (
           <div style={{ display: "flex", gap: "8px" }}>
