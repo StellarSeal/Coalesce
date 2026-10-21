@@ -67,6 +67,16 @@ All core planned increments for backend daemon operations, full Pterodactyl agen
 - **Setup Modal (`src/components/SetupModal.tsx`):** First-conversation modal prompting for server description, operating context, and agent boundaries.
 - **Docs Viewer (`src/components/DocsViewerModal.tsx`):** Explorer and editor for workspace discovery documentation.
 
+### Increment 13: High-Fidelity Vector Branding & Logo Retracing
+- **Vector Contour Extraction:** Extracted subpixel floating-point vector contours from brand ribbon icon using `contourpy`.
+- **Periodic Gaussian Smoothing:** Convolved closed contour polygons to eliminate discrete pixel staircases into fluid continuous curves.
+- **Thin Vector Stroke Rendering:** Retraced outer perimeters and interior ribbon holes with 1.8px anti-aliased vector stroke mapped to the 4-stop brand gradient (`#FF5E97` -> `#FF2A4B` -> `#E024C3` -> `#8A2BE2`).
+- **Asset Harmonization:**
+  - Exported pure vector SVG asset `public/images/logo_app.svg` and aligned `public/images/logo.svg`.
+  - Rerendered high-res brand composite `public/images/logo.png` (1117x498).
+  - Synchronized desktop public icons (`logo_app.png`, `favicon.png`).
+- **Reproducible Script:** Documented vector tracing pipeline in `.agents/tools/retrace_vector.py`.
+
 ---
 
 ## 3. Verification & Build Health
