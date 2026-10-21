@@ -1,7 +1,7 @@
 <svg viewBox="0 0 540 220" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <!-- Dynamic Ribbon Linear Gradient -->
-    <linearGradient id="coalesceGrad" x1="10" y1="100" x2="190" y2="100" gradientUnits="userSpaceOnUse">
+    <linearGradient id="coalesceGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#FF5E97" />
       <stop offset="33%" stop-color="#FF2A4B" />
       <stop offset="66%" stop-color="#E024C3" />
@@ -17,21 +17,9 @@
     </style>
   </defs>
 
-  <!-- Interwoven Coalescing Lines (Scaled to 220x220) -->
-  <g transform="translate(10, 10) scale(1.0)">
-    <g stroke="url(#coalesceGrad)" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round" fill="none">
-      <!-- Parallel Line 1 -> Outer Loop -->
-      <path d="M 15 70 L 45 70 C 70 70, 95 125, 120 125 C 150 125, 185 85, 160 55 C 135 30, 95 125, 130 160 C 160 185, 185 140, 160 110 C 140 85, 95 110, 70 110 L 15 110" opacity="0.95" />
-      
-      <!-- Parallel Line 2 -> Mid-High Ribbon -->
-      <path d="M 15 90 L 45 90 C 70 90, 95 145, 120 145 C 155 145, 185 105, 165 75 C 140 45, 105 130, 135 150 C 155 165, 175 130, 155 100 C 135 75, 95 90, 70 90 L 15 90" opacity="0.9" />
-
-      <!-- Parallel Line 3 -> Mid-Low Ribbon -->
-      <path d="M 15 110 L 45 110 C 70 110, 95 55, 120 55 C 155 55, 185 95, 165 125 C 140 155, 105 70, 135 50 C 155 35, 175 70, 155 100 C 135 125, 95 110, 70 110 L 15 110" opacity="0.85" />
-
-      <!-- Parallel Line 4 -> Lower Loop -->
-      <path d="M 15 130 L 45 130 C 70 130, 95 75, 120 75 C 150 75, 185 115, 160 145 C 135 170, 95 75, 130 40 C 160 15, 185 60, 160 90 C 140 115, 95 90, 70 90 L 15 90" opacity="1.0" />
-    </g>
+  <!-- Vector-traced icon (scaled to fit 200px height) -->
+  <g transform="translate(10, 10) scale(0.823)">
+    <path d="coalesceGrad" fill="url(#coalesceGrad)" fill-rule="evenodd" stroke="url(#coalesceGrad)" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" />
   </g>
 
   <!-- "Coalesce" Text Display -->
