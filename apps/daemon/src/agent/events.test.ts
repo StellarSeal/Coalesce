@@ -3,7 +3,7 @@
 // boundaries carry the durable run id.
 
 import { test, expect } from "bun:test";
-import { onAgentEvent, emitAgentEvent } from "./events";
+import { onAgentEvent, emitAgentEvent, replaySince } from "./events";
 import { runToolLoop } from "./loop";
 
 test("events are stamped with unique monotonic seq, timestamp, identity fields", () => {
@@ -48,4 +48,24 @@ test("loop tool events carry the provider tool call id", async () => {
   } finally {
     un();
   }
+});
+
+test("replay buffer is bounded and keeps the newest events", () => {
+  let maxSeq = 0;
+  const un = onAgentEvent((e) => {
+    maxSeq = e.seq;
+  });
+  try {
+    for (let i = 0; i < 300; i++) emitAgentEvent({ type: "agent:status", taskId: "bulk", status: "x" });
+  } finally {
+    un();
+  }
+  const buf = replaySince(0);
+  expect(buf.length).toBe(256);
+  expect(buf[buf.length - 1].seq).toBe(maxSeq);
+  expect(buf[0].seq).toBe(maxSeq - 255);
+  // watermark filter: only events strictly after it
+  expect(replaySince(maxSeq - 3).map((e) => e.seq)).toEqual([maxSeq - 2, maxSeq - 1, maxSeq]);
+  // stale watermark (>= current seq, e.g. from a previous daemon process) → full buffer
+  expect(replaySince(maxSeq + 1000).length).toBe(256);
 });

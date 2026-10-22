@@ -19,6 +19,16 @@ const listeners = new Set<Listener>();
 // Monotonic per-process sequence — lets clients dedupe/order after reconnect.
 let seq = 0;
 
+/** Process identity for the attach ack: a client seeing a new epoch knows the
+ * daemon restarted, its watermark is stale, and canonical state must be refetched. */
+export const eventEpoch = Date.now();
+
+// Bounded replay buffer: a reconnecting client resumes from its watermark
+// (last seen seq) instead of losing the turn's live events. Overflow drops the
+// oldest events — the client refetches canonical state on reconnect anyway.
+const BUFFER_LIMIT = 256;
+const buffer: StampedEvent[] = [];
+
 export function onAgentEvent(cb: Listener): () => void {
   listeners.add(cb);
   return () => listeners.delete(cb);
@@ -26,5 +36,15 @@ export function onAgentEvent(cb: Listener): () => void {
 
 export function emitAgentEvent(e: AgentEvent): void {
   const stamped: StampedEvent = { ...e, seq: ++seq, ts: new Date().toISOString() };
+  buffer.push(stamped);
+  if (buffer.length > BUFFER_LIMIT) buffer.shift();
   for (const cb of listeners) cb(stamped);
+}
+
+/** Buffered events after a watermark, for WS resume. A watermark at/ahead of
+ * the current seq means the client knew a previous daemon process — replay the
+ * whole buffer so the fresh sequence space is not silently skipped. */
+export function replaySince(watermark: number): StampedEvent[] {
+  const from = watermark >= seq ? 0 : watermark;
+  return buffer.filter((e) => e.seq > from);
 }

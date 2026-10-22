@@ -151,6 +151,13 @@ export default function App() {
     }
   }, []);
 
+  // WS resync (daemon restart / reconnect): refetch canonical transcript state.
+  // Skipped mid-turn — the send path refetches on completion anyway.
+  const resyncRef = useRef<() => void>(() => {});
+  resyncRef.current = () => {
+    if (activeSession && !loading) refreshMessages(activeSession.id);
+  };
+
   // Init
   useEffect(() => {
     checkHealth();
@@ -162,9 +169,12 @@ export default function App() {
       setLogs((prev) => [...prev.slice(-300), line]);
     });
 
-    const unAgent = connectAgentEvents((ev) => {
-      setAgentEvents((prev) => [...prev.slice(-300), ev]);
-    });
+    const unAgent = connectAgentEvents(
+      (ev) => {
+        setAgentEvents((prev) => [...prev.slice(-300), ev]);
+      },
+      () => resyncRef.current()
+    );
 
     return () => {
       clearInterval(healthInterval);

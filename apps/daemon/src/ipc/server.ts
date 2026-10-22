@@ -4,7 +4,7 @@
 import type { Config } from "../config";
 import type { Db } from "../db";
 import { logger, onLog } from "../log";
-import { onAgentEvent } from "../agent/events";
+import { onAgentEvent, replaySince, eventEpoch } from "../agent/events";
 import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from "../db/queries";
 import { listSessions, createSession, deleteSessions, getSession, listMessages, addMessage, touchSession } from "../db/queries";
 import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
@@ -61,7 +61,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
   }): void => {
     const channel = (ws.data as unknown as { channel?: string }).channel === "agent" ? "agent" : "logs";
     ws.subscribe(channel);
-    ws.send(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: `${channel} stream attached` }));
+    ws.send(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: `${channel} stream attached`, epoch: eventEpoch }));
   };
 
   // --- IPC authentication: app-owned bearer token from the Tauri bootstrap ---
@@ -478,9 +478,11 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         if (data.authTimer !== undefined) {
           const raw = typeof msg === "string" ? msg : String((msg as unknown as { data?: unknown }).data ?? msg);
           let ok = false;
+          let lastSeq: number | undefined;
           try {
-            const p = JSON.parse(raw) as { type?: string; token?: string };
+            const p = JSON.parse(raw) as { type?: string; token?: string; lastSeq?: number };
             ok = p.type === "auth" && p.token === config.ipcToken;
+            if (ok) lastSeq = p.lastSeq;
           } catch {
             ok = raw === config.ipcToken;
           }
@@ -491,6 +493,12 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           clearTimeout(data.authTimer);
           data.authTimer = undefined;
           attachStream(ws);
+          // Resume: replay what the client missed since its watermark. Overlap
+          // with the already-attached live stream is expected — the client
+          // dedupes by seq and refetches canonical state on epoch change.
+          if (data.channel === "agent" && typeof lastSeq === "number") {
+            for (const e of replaySince(lastSeq)) ws.send(JSON.stringify(e));
+          }
           return;
         }
         // ponytail: inbound WS commands (task dispatch) land with a later agent-loop change.
@@ -503,8 +511,16 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
     },
   });
 
-  onLog((line) => server.publish("logs", line));
-  onAgentEvent((e) => server.publish("agent", JSON.stringify(e)));
+  const unsubLog = onLog((line) => server.publish("logs", line));
+  const unsubAgent = onAgentEvent((e) => server.publish("agent", JSON.stringify(e)));
   logger.info("ipc server listening", { port: server.port });
+  // Drop the stream publishers on stop — test suites start many short-lived
+  // servers; a leaked listener would publish into a stopped server forever.
+  const stopServer = server.stop.bind(server);
+  server.stop = (...args: Parameters<typeof stopServer>) => {
+    unsubLog();
+    unsubAgent();
+    return stopServer(...args);
+  };
   return server;
 }

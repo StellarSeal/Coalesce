@@ -257,22 +257,72 @@ export interface AgentEventPayload {
   ts?: string;
 }
 
-export function connectAgentEvents(onEvent: (event: AgentEventPayload) => void): () => void {
-  const ws = new WebSocket(`${WS_BASE_URL}/agent`);
-  ws.onopen = () => {
-    void ipcToken().then((t) => {
-      if (t) ws.send(JSON.stringify({ type: "auth", token: t }));
-    });
+export function connectAgentEvents(
+  onEvent: (event: AgentEventPayload) => void,
+  /** Fired when the subscription is (re)established against a daemon process
+   * the client may have missed events from — refetch canonical state. */
+  onResync?: () => void
+): () => void {
+  let lastSeq = 0; // watermark: highest seq delivered to the app
+  let epoch = 0; // daemon process identity from the attach ack
+  let closed = false;
+  let ws: WebSocket | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let attempts = 0;
+
+  const connect = () => {
+    const sock = new WebSocket(`${WS_BASE_URL}/agent`);
+    ws = sock;
+    sock.onopen = () => {
+      attempts = 0;
+      void ipcToken().then((t) => {
+        // Guard: token fetch can resolve after this socket closed/reconnected.
+        if (t && !closed && sock.readyState === WebSocket.OPEN) {
+          sock.send(JSON.stringify({ type: "auth", token: t, lastSeq }));
+        }
+      });
+    };
+    sock.onmessage = (ev) => {
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(String(ev.data));
+      } catch {
+        return; // ignore malformed frame
+      }
+      if (typeof data.seq !== "number") {
+        // Attach ack — carries the daemon process epoch. A new epoch means the
+        // daemon restarted: the watermark refers to a dead sequence space.
+        if (typeof data.epoch === "number" && data.epoch !== epoch) {
+          epoch = data.epoch as number;
+          lastSeq = 0;
+          onResync?.();
+        }
+        return;
+      }
+      if ((data.seq as number) > lastSeq + 1) {
+        // Gap: events between the watermark and this frame were missed
+        // (buffer overflow on reconnect) — refetch canonical state.
+        onResync?.();
+      }
+      if ((data.seq as number) <= lastSeq) return; // replay/live overlap — dedupe
+      lastSeq = data.seq as number;
+      onEvent(data as unknown as AgentEventPayload);
+    };
+    sock.onclose = () => {
+      if (closed) return;
+      // Daemon down or restarting — retry with capped backoff. Missed events
+      // are recovered via the watermark replay on the next successful auth.
+      attempts += 1;
+      retryTimer = setTimeout(connect, Math.min(1000 * attempts, 5000));
+    };
   };
-  ws.onmessage = (ev) => {
-    try {
-      const data = JSON.parse(String(ev.data));
-      onEvent(data);
-    } catch {
-      // ignore malformed frame
-    }
+  connect();
+
+  return () => {
+    closed = true;
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    ws?.close();
   };
-  return () => ws.close();
 }
 
 // --- Onboarding (Act 2) ---
