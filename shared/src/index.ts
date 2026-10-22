@@ -103,3 +103,8 @@ export interface AgentCliInfo {
   version: string | null;
   path: string | null;
 }
+
+export interface AgentCurrent {
+  id: string | null;
+  model: string | null;
+}
