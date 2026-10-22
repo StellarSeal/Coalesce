@@ -897,6 +897,39 @@ button {
 
 /* --- Reduced motion: respect the OS setting --- */
 
+/* Sliding wizard steps (Agent -> Pterodactyl) */
+.wizard-viewport {
+  overflow: hidden;
+}
+
+.wizard-track {
+  display: flex;
+  width: 200%;
+  transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.wizard-pane {
+  flex: 0 0 50%;
+  min-width: 0;
+}
+
+/* Generic entrance for pop-in UIs */
+.anim-in {
+  animation: msg-in 0.18s ease-out both;
+}
+
+.wstep {
+  transition: color 0.25s ease;
+}
+
+.tab-bar {
+  animation: msg-in 0.2s ease-out both;
+}
+
+.ap-row {
+  animation: msg-in 0.15s ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -120,6 +120,7 @@ export function Sidebar({
       {showAddServer && (
         <form
           onSubmit={handleSubmitPanel}
+          className="anim-in"
           style={{
             padding: "8px 12px",
             background: "var(--bg-card)",

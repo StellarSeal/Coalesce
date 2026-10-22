@@ -154,8 +154,13 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
           <span className={`wstep${step === 1 ? " active" : ""}`}>2 · Pterodactyl Panel</span>
         </div>
 
-        {step === 0 && (
-          <div className="wizard-body">
+        <div className="wizard-viewport">
+          <div
+            className="wizard-track"
+            style={{ transform: step === 0 ? "translateX(0)" : "translateX(-50%)" }}
+          >
+            <div className="wizard-pane">
+              <div className="wizard-body">
             <p className="wizard-hint">
               Coalesce drives an agent CLI already installed on this machine — it uses the agent's
               own provider keys and tool loop (no duplicate API setup). Pterodactyl access flows
@@ -163,12 +168,13 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
             </p>
 
             <div className="preset-grid">
-              {agents.map((a) => (
+              {agents.map((a, i) => (
                 <div
                   key={a.id}
                   className={`preset-card${selectedId === a.id ? " selected" : ""}${
                     a.installed ? "" : " preset-missing"
-                  }`}
+                  } anim-in`}
+                  style={{ animationDelay: `${i * 0.04}s` }}
                   onClick={() => a.installed && setSelectedId(a.id)}
                   title={a.path ?? "not found on PATH"}
                 >
@@ -224,11 +230,11 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                 Select &amp; Continue
               </button>
             </div>
-          </div>
-        )}
+              </div>
+            </div>
 
-        {step === 1 && (
-          <form
+            <div className="wizard-pane">
+              <form
             className="wizard-body"
             onSubmit={(e) => {
               e.preventDefault();
@@ -341,8 +347,10 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                 Finish
               </button>
             </div>
-          </form>
-        )}
+              </form>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -28,7 +28,7 @@ export function Transcript({ messages, loading }: TranscriptProps) {
   return (
     <div className="transcript">
       {messages.length === 0 && !loading && (
-        <div style={{ color: "var(--text-dim)", textAlign: "center", marginTop: "40px" }}>
+        <div className="anim-in" style={{ color: "var(--text-dim)", textAlign: "center", marginTop: "40px" }}>
           Start a conversation or trigger an autonomous server investigation.
         </div>
       )}
