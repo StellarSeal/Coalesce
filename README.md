@@ -32,7 +32,7 @@
 
 ## Architecture At A Glance
 
-![Coalesce System Architecture](public/images/architecture.png)
+![Coalesce System Architecture](public/images/architecture.gif)
 
 **Interactive version:** open [`public/images/architecture.html`](public/images/architecture.html) — click through four animated flows (**First Boot** · **Panel Onboarding** · **Session Turn** · **Agent Tool Call via MCP**) with per-step payloads and chips in the side panel. Companion notes live in [`public/images/architecture.md`](public/images/architecture.md).
 
