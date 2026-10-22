@@ -32,26 +32,9 @@
 
 ## Architecture At A Glance
 
-```mermaid
-flowchart LR
-    subgraph Host["Windows Host Environment"]
-        UI["Tauri v2 Desktop App<br/>(React + TypeScript)"]
-        Daemon["Agent Core Daemon<br/>(Bun + TypeScript)"]
-        DB[("Embedded SQLite<br/>(WAL Mode)")]
-        Sec["Windows Credential<br/>Manager + jose JWT"]
-    end
+![Coalesce System Architecture](public/images/architecture.png)
 
-    subgraph Remote["Remote Infrastructure"]
-        Panel["Pterodactyl Panel API<br/>(REST & WebSocket)"]
-        Node["Minecraft Server Node<br/>(Logs, Files, Power)"]
-    end
-
-    UI <-->|"IPC / Local Protocol"| Daemon
-    Daemon <-->|"Sync Queries"| DB
-    Daemon <-->|"Key Resolution"| Sec
-    Daemon <-->|"Authenticated REST"| Panel
-    Panel <-->|"Pufferd / Wings Protocol"| Node
-```
+**Interactive version:** open [`public/images/architecture.html`](public/images/architecture.html) — click through four animated flows (**First Boot** · **Panel Onboarding** · **Session Turn** · **Agent Tool Call via MCP**) with per-step payloads and chips in the side panel. Companion notes live in [`public/images/architecture.md`](public/images/architecture.md).
 
 | Workspace Package | Role | Technology Stack |
 | :--- | :--- | :--- |
@@ -63,31 +46,7 @@ flowchart LR
 
 ## Agent Task Pipeline & Remediation Workflow
 
-```mermaid
-sequenceDiagram
-    participant Op as Server Operator
-    participant UI as Desktop UI (Tauri)
-    participant Agent as Agent Daemon (Bun)
-    participant DB as SQLite Memory Store
-    participant Ptero as Pterodactyl Panel API
-    participant MC as Minecraft Server Node
-
-    Op->>UI: Submit task ("Investigate TPS drops and patch offending plugin")
-    UI->>Agent: Dispatch AgentTask payload
-    Agent->>DB: Query server-specific memories & historical fixes
-    DB-->>Agent: Return persistent context & past anomaly notes
-    Agent->>Ptero: Read server logs & configuration files
-    Ptero-->>Agent: Return log lines, stack traces, and configs
-    Agent->>Agent: Reasoning loop: diagnose root cause & synthesize fix
-    Agent->>Ptero: Stage file update / upload patch payload
-    Agent->>Ptero: Issue verification command (/reload or restart)
-    Ptero->>MC: Apply modification & reboot/reload
-    MC-->>Ptero: Emit post-patch runtime logs
-    Ptero-->>Agent: Stream verification output
-    Agent->>DB: Record ExecutionLog & persist new anomaly memory
-    Agent-->>UI: Publish completion status & audit summary
-    UI-->>Op: Display task results & resolution report
-```
+The pipeline is best explored interactively: open [`public/images/architecture.html`](public/images/architecture.html) and step through **Session Turn** and **Agent Tool Call (MCP)** — animated packets trace the operator → UI → daemon → agent CLI → Pterodactyl round trip, including credential unwrapping (JWT → DPAPI), headless CLI dispatch, and SQLite persistence. The stage table below maps each animated step to its implementation.
 
 | Execution Stage | Pipeline Action | Implementation Detail |
 | :---: | :--- | :--- |
