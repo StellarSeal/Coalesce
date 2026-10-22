@@ -153,9 +153,6 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
       <div className="modal-card" style={{ width: "600px" }}>
         <div className="modal-header">
           <div className="modal-title">First-Time Setup</div>
-          <button onClick={finish} style={{ color: "var(--text-dim)", fontSize: "16px" }}>
-            ✕
-          </button>
         </div>
 
         <div className="wizard-steps">
@@ -222,9 +219,6 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
             </div>
 
             <div className="modal-actions">
-              <button type="button" style={btnGhost} onClick={finish}>
-                Skip
-              </button>
               <button type="button" style={btnGhost} onClick={refreshAgents} disabled={busy}>
                 Rescan
               </button>
@@ -349,9 +343,6 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
             <div className="modal-actions">
               <button type="button" style={btnGhost} onClick={() => setStep(0)}>
                 Back
-              </button>
-              <button type="button" style={btnGhost} onClick={finish}>
-                Skip for now
               </button>
               <button type="button" style={btnPrimary} onClick={finish}>
                 Finish
