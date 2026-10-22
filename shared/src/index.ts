@@ -93,3 +93,13 @@ export interface ProviderStatus {
   baseUrl: string | null;
   source: ProviderSource;
 }
+
+// --- Act 2b: local agent CLI detection (OpenCode / Claude Code / Codex / Crush / Goose) ---
+
+export interface AgentCliInfo {
+  id: string;
+  name: string;
+  installed: boolean;
+  version: string | null;
+  path: string | null;
+}
