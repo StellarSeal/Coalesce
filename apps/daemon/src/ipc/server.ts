@@ -36,6 +36,7 @@ export interface IpcDeps {
 
 export function startIpcServer(config: Config, deps: IpcDeps) {
   const server = Bun.serve({
+    hostname: "127.0.0.1", // loopback only — desktop/Tauri is local; no unauthenticated LAN exposure
     port: config.ipcPort,
     idleTimeout: 0, // default 10s would kill idle desktop connections
     routes: {
