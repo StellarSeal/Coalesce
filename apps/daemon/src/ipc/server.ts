@@ -6,11 +6,12 @@ import type { Db } from "../db";
 import { logger, onLog } from "../log";
 import { onAgentEvent } from "../agent/events";
 import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from "../db/queries";
-import { listSessions, createSession, deleteSessions, getSession, listMessages } from "../db/queries";
-import { listAccessPoints, addAccessPoint, deleteAccessPoint, setSetting } from "../db/queries";
+import { listSessions, createSession, deleteSessions, getSession, listMessages, addMessage, touchSession } from "../db/queries";
+import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
 import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
+import { detectAgents, runCliAgent, AGENT_CLIS } from "../agent/detect";
 import { runSessionTurn, compactSession } from "../session";
 import type { AgentTask } from "@coalesce/shared";
 import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
@@ -65,6 +66,20 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         },
       },
       // --- Act 2: onboarding — provider, credentials, Pterodactyl, access points ---
+      "/agents/detect": {
+        GET: () => Response.json({ data: detectAgents() }),
+      },
+      "/agents/select": {
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const id = typeof body?.id === "string" ? body.id : "";
+          if (!AGENT_CLIS.some((a) => a.id === id)) {
+            return Response.json({ error: `unknown agent cli: ${id}` }, { status: 400 });
+          }
+          setSetting(deps.db, "agent.cli", id);
+          return Response.json({ data: { ok: true } }, { status: 201 });
+        },
+      },
       "/provider/status": {
         GET: async () => Response.json({ data: await providerStatus(deps.db) }),
       },
@@ -199,6 +214,28 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           }
           const session = getSession(deps.db, req.params.id);
           if (!session) return new Response(null, { status: 404 });
+          const cli = getSetting(deps.db, "agent.cli");
+          if (cli) {
+            // CLI agent mode: the installed agent (own keys, own tool loop, coalesce
+            // MCP for Pterodactyl) executes the turn; we mirror prompt + reply.
+            const wsRow = getWorkspace(deps.db, session.serverUuid);
+            const setup = wsRow ? readSetup(openWorkspace(wsRow.path)) : {};
+            const prefix = [
+              setup.description && `Server: ${setup.description}`,
+              setup.context && `Known context: ${setup.context}`,
+              setup.conventions && `Conventions: ${setup.conventions}`,
+            ]
+              .filter(Boolean)
+              .join("\n");
+            const prompt = prefix
+              ? `[Coalesce server context]\n${prefix}\n\n[Task]\n${body.content}`
+              : body.content;
+            addMessage(deps.db, session.id, "user", body.content);
+            const reply = await runCliAgent(cli, prompt);
+            addMessage(deps.db, session.id, "assistant", reply);
+            touchSession(deps.db, session.id);
+            return Response.json({ data: { reply, compacted: false } });
+          }
           const { provider, ctx } = await buildAgentContext(
             deps.db,
             session.serverUuid,
@@ -293,7 +330,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
     },
     websocket: {
       open(ws) {
-        const channel = (ws.data as unknown as { channel?: string }).channel === "agent" ? "agent" : "logs";
+        const channel = (ws.data as unknown as { channel?: string } | undefined)?.channel === "agent" ? "agent" : "logs";
         ws.subscribe(channel);
         ws.send(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: `${channel} stream attached` }));
       },
