@@ -18,6 +18,11 @@ import {
   currentAgent,
   agentModels,
   selectAgent,
+  storeCredential,
+  pteroConnect,
+  addAccessPoint,
+  listAccessPoints,
+  panelSlug,
   type AgentEventPayload,
   type WorkspaceInfo,
 } from "./lib/ipc";
@@ -192,7 +197,13 @@ export default function App() {
   // Boot animation done → first-time check
   const handleBootDone = useCallback(() => {
     setBooting(false);
-    if (localStorage.getItem("coalesce.onboarded") !== "1") setShowWizard(true);
+    // No Pterodactyl panel setup = mandatory wizard (checked from daemon state,
+    // not localStorage — survives reloads until a panel is connected).
+    listAccessPoints()
+      .then((aps) => {
+        if (aps.length === 0) setShowWizard(true);
+      })
+      .catch(() => setShowWizard(true)); // daemon down -> wizard is the safe default
   }, []);
 
   // Agent CLI + model pickers
@@ -208,7 +219,6 @@ export default function App() {
   }, []);
 
   const handleWizardDone = useCallback(() => {
-    localStorage.setItem("coalesce.onboarded", "1");
     setShowWizard(false);
     refreshServers();
     refreshAgentSel();
@@ -264,18 +274,31 @@ export default function App() {
     setTile({ sessionId: activeSession.id, side: tile.side });
   }, [tile, activeSession, tiledSession]);
 
-  const handleAddServer = async (
-    name: string,
-    panelUrl: string,
-    uuid: string,
-    credentialsRef: string
-  ) => {
+  // Connect a Pterodactyl panel: JWT-wrap keys, verify, auto-import every server.
+  const handleAddPanel = async (panelUrl: string, clientKey: string, appKey: string) => {
     try {
-      const created = await upsertServer({ name, panelUrl, uuid, credentialsRef });
-      setServers((prev) => [...prev.filter((s) => s.uuid !== created.uuid), created]);
-      setActiveServer(created);
+      const url = panelUrl.trim().replace(/\/+$/, "");
+      if (!/^https?:\/\//.test(url)) throw new Error("Panel URL must be http(s)");
+      if (!clientKey.trim()) throw new Error("Client API key (ptlc_) required");
+      const s = panelSlug(url);
+      const clientKeyRef = `ptero/${s}/client`;
+      const appKeyRef = appKey.trim() ? `ptero/${s}/app` : null;
+      await storeCredential(clientKeyRef, clientKey.trim());
+      if (appKeyRef) await storeCredential(appKeyRef, appKey.trim());
+      const r = await pteroConnect({ panelUrl: url, clientKeyRef, appKeyRef });
+      for (const srv of r.servers) {
+        await upsertServer({
+          name: srv.name,
+          panelUrl: url,
+          uuid: srv.uuid,
+          credentialsRef: clientKeyRef,
+          nodeId: srv.nodeId,
+        });
+      }
+      await addAccessPoint({ name: s, panelUrl: url, clientKeyRef, appKeyRef });
+      await refreshServers();
     } catch (err) {
-      alert(`Failed to add server: ${err instanceof Error ? err.message : String(err)}`);
+      alert(`Panel connect failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -368,7 +391,7 @@ export default function App() {
         servers={servers}
         activeServer={activeServer}
         onSelectServer={setActiveServer}
-        onAddServer={handleAddServer}
+        onAddPanel={handleAddPanel}
         sessions={sessions}
         activeSession={activeSession}
         onSelectSession={setActiveSession}

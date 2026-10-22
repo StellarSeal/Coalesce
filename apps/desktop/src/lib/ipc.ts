@@ -327,6 +327,15 @@ export async function deleteAccessPoint(id: number): Promise<boolean> {
   return res.status === 204;
 }
 
+/** Credential-ref slug for a panel URL (hostname, sanitized). */
+export const panelSlug = (url: string): string => {
+  try {
+    return new URL(url).hostname.replace(/[^a-z0-9.-]/gi, "") || "panel";
+  } catch {
+    return "panel";
+  }
+};
+
 // --- Act 2b: local agent CLI detection ---
 
 export async function detectAgents(): Promise<AgentCliInfo[]> {

@@ -9,6 +9,7 @@ import {
   addAccessPoint,
   deleteAccessPoint,
   upsertServer,
+  panelSlug,
 } from "../lib/ipc";
 
 type CheckState = { status: "idle" | "checking" | "ok" | "fail"; detail: string };
@@ -87,14 +88,6 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const slug = (url: string): string => {
-    try {
-      return new URL(url).hostname.replace(/[^a-z0-9.-]/gi, "") || "panel";
-    } catch {
-      return "panel";
-    }
-  };
-
   // Connect → JWT-wrap keys into Credential Manager → verify via daemon → auto-import all servers.
   const handleConnect = async () => {
     setBusy(true);
@@ -105,7 +98,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
       const url = panelUrl.trim().replace(/\/+$/, "");
       if (!/^https?:\/\//.test(url)) throw new Error("Panel URL must be http(s)");
       if (!clientKey.trim()) throw new Error("Client API key (ptlc_) required");
-      const s = slug(url);
+      const s = panelSlug(url);
       const clientKeyRef = `ptero/${s}/client`;
       const appKeyRef = appKey.trim() ? `ptero/${s}/app` : null;
       await storeCredential(clientKeyRef, clientKey.trim());

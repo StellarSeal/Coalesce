@@ -5,7 +5,7 @@ interface SidebarProps {
   servers: ServerProfile[];
   activeServer: ServerProfile | null;
   onSelectServer: (server: ServerProfile) => void;
-  onAddServer: (name: string, panelUrl: string, uuid: string, credentialsRef: string) => void;
+  onAddPanel: (panelUrl: string, clientKey: string, appKey: string) => void;
 
   sessions: ChatSession[];
   activeSession: ChatSession | null;
@@ -21,7 +21,7 @@ export function Sidebar({
   servers,
   activeServer,
   onSelectServer,
-  onAddServer,
+  onAddPanel,
   sessions,
   activeSession,
   onSelectSession,
@@ -31,23 +31,21 @@ export function Sidebar({
   onOpenSetup,
 }: SidebarProps) {
   const [showAddServer, setShowAddServer] = useState(false);
-  const [name, setName] = useState("");
   const [panelUrl, setPanelUrl] = useState("");
-  const [uuid, setUuid] = useState("");
-  const [credRef, setCredRef] = useState("");
+  const [clientKey, setClientKey] = useState("");
+  const [appKey, setAppKey] = useState("");
 
   // Multi-select sessions state
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set());
 
-  const handleSubmitServer = (e: React.FormEvent) => {
+  const handleSubmitPanel = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !panelUrl || !uuid || !credRef) return;
-    onAddServer(name, panelUrl, uuid, credRef);
-    setName("");
+    if (!panelUrl || !clientKey) return;
+    onAddPanel(panelUrl, clientKey, appKey);
     setPanelUrl("");
-    setUuid("");
-    setCredRef("");
+    setClientKey("");
+    setAppKey("");
     setShowAddServer(false);
   };
 
@@ -115,13 +113,13 @@ export function Sidebar({
           onClick={() => setShowAddServer(!showAddServer)}
           style={{ color: "var(--accent)", fontSize: "12px" }}
         >
-          {showAddServer ? "Cancel" : "+ Add"}
+          {showAddServer ? "Cancel" : "+ Add Panel"}
         </button>
       </div>
 
       {showAddServer && (
         <form
-          onSubmit={handleSubmitServer}
+          onSubmit={handleSubmitPanel}
           style={{
             padding: "8px 12px",
             background: "var(--bg-card)",
@@ -133,27 +131,23 @@ export function Sidebar({
           }}
         >
           <input
-            placeholder="Server Name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            style={{ padding: "4px 8px", background: "var(--bg-input)" }}
-          />
-          <input
             placeholder="Panel URL (https://...)"
             value={panelUrl}
             onChange={(e) => setPanelUrl(e.target.value)}
             style={{ padding: "4px 8px", background: "var(--bg-input)" }}
           />
           <input
-            placeholder="Server UUID"
-            value={uuid}
-            onChange={(e) => setUuid(e.target.value)}
+            placeholder="Client API Key (ptlc_...)"
+            type="password"
+            value={clientKey}
+            onChange={(e) => setClientKey(e.target.value)}
             style={{ padding: "4px 8px", background: "var(--bg-input)" }}
           />
           <input
-            placeholder="Credential Ref (Keyring/Target)"
-            value={credRef}
-            onChange={(e) => setCredRef(e.target.value)}
+            placeholder="Application API Key (ptla_, optional)"
+            type="password"
+            value={appKey}
+            onChange={(e) => setAppKey(e.target.value)}
             style={{ padding: "4px 8px", background: "var(--bg-input)" }}
           />
           <button
@@ -166,7 +160,7 @@ export function Sidebar({
               borderRadius: "3px",
             }}
           >
-            Save Server
+            Connect Panel
           </button>
         </form>
       )}
