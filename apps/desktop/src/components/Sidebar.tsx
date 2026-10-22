@@ -142,6 +142,9 @@ export function Sidebar({
             type="password"
             value={clientKey}
             onChange={(e) => setClientKey(e.target.value)}
+            onCopy={(e) => e.preventDefault()}
+            onCut={(e) => e.preventDefault()}
+            onContextMenu={(e) => e.preventDefault()}
             style={{ padding: "4px 8px", background: "var(--bg-input)" }}
           />
           <input
@@ -149,6 +152,9 @@ export function Sidebar({
             type="password"
             value={appKey}
             onChange={(e) => setAppKey(e.target.value)}
+            onCopy={(e) => e.preventDefault()}
+            onCut={(e) => e.preventDefault()}
+            onContextMenu={(e) => e.preventDefault()}
             style={{ padding: "4px 8px", background: "var(--bg-input)" }}
           />
           <button

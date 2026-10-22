@@ -102,7 +102,12 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
   }, []);
 
   useEffect(() => {
-    if (step === 1) listAccessPoints().then(setAccessPoints).catch(() => setAccessPoints([]));
+    if (step === 1) {
+      listAccessPoints().then(setAccessPoints).catch(() => setAccessPoints([]));
+      // stale errors from an earlier visit must not greet the user on entry
+      setConnectMsg("");
+      setConnectOk(null);
+    }
   }, [step]);
 
   const handleSelectAgent = async () => {
@@ -298,6 +303,9 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                 placeholder="ptlc_..."
                 value={clientKey}
                 onChange={(e) => setClientKey(e.target.value)}
+                onCopy={(e) => e.preventDefault()}
+                onCut={(e) => e.preventDefault()}
+                onContextMenu={(e) => e.preventDefault()}
               />
             </div>
 
@@ -309,6 +317,9 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                 placeholder="ptla_..."
                 value={appKey}
                 onChange={(e) => setAppKey(e.target.value)}
+                onCopy={(e) => e.preventDefault()}
+                onCut={(e) => e.preventDefault()}
+                onContextMenu={(e) => e.preventDefault()}
               />
             </div>
 

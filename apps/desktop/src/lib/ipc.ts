@@ -49,7 +49,9 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     throw new Error(`Daemon IPC ${path}: ${res.status} ${await res.text()}`);
   }
-  return (await res.json()) as T;
+  // 201/204 routes (e.g. POST /credentials) return an empty body — not JSON.
+  const text = await res.text();
+  return (text ? JSON.parse(text) : null) as T;
 }
 
 // Health & System
