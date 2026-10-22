@@ -1,7 +1,6 @@
 // Windows Credential Manager bridge via PowerShell CredentialManager module.
 // See .agents/docs/bun-daemon-stack.md §4. Requires: Install-Module CredentialManager -Scope CurrentUser
-// ponytail: secret transits child-process stdout — acceptable for local single-user daemon;
-// upgrade to DPAPI-encrypted file if multi-user.
+// Raw sync primitives only — JWT wrapping lives in security/secrets.ts.
 
 const TARGET_RE = /^[A-Za-z0-9/_.-]+$/; // blocks PS injection via target/username
 
@@ -10,7 +9,7 @@ function ps(script: string) {
 }
 
 /** Read a generic credential's password. Throws if missing or module absent. */
-export function getStoredCredential(target: string): string {
+export function readRawCredential(target: string): string {
   if (!TARGET_RE.test(target)) throw new Error(`invalid credential target: ${target}`);
   const r = ps(`(Get-StoredCredential -Target '${target}').GetNetworkCredential().Password`);
   if (r.exitCode !== 0) {
@@ -21,8 +20,8 @@ export function getStoredCredential(target: string): string {
   return secret;
 }
 
-/** Store (or overwrite) a generic credential. One-time setup step. */
-export function storeCredential(target: string, username: string, secret: string): void {
+/** Store (or overwrite) a generic credential. */
+export function storeRawCredential(target: string, username: string, secret: string): void {
   if (!TARGET_RE.test(target) || !TARGET_RE.test(username)) {
     throw new Error("invalid credential target/username");
   }

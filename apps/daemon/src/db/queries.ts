@@ -217,3 +217,69 @@ export function getWorkspace(db: Db, serverUuid: string): ServerWorkspace | null
 export function setSetupDone(db: Db, serverUuid: string): void {
   db.query("UPDATE server_workspaces SET setup_done = 1 WHERE server_uuid = ?").run(serverUuid);
 }
+
+// --- Act 2: onboarding settings & panel access points ---
+
+import type { PteroAccessPoint } from "@coalesce/shared";
+
+export function getSetting(db: Db, key: string): string | null {
+  const row = db.query("SELECT value FROM app_settings WHERE key = ?").get(key) as
+    | { value: string }
+    | null;
+  return row?.value ?? null;
+}
+
+export function setSetting(db: Db, key: string, value: string): void {
+  db.query(
+    "INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+  ).run(key, value);
+}
+
+interface AccessPointRow {
+  id: number;
+  name: string;
+  panel_url: string;
+  client_key_ref: string;
+  app_key_ref: string | null;
+  created_at: string;
+}
+
+function toAccessPoint(r: AccessPointRow): PteroAccessPoint {
+  return {
+    id: r.id,
+    name: r.name,
+    panelUrl: r.panel_url,
+    clientKeyRef: r.client_key_ref,
+    appKeyRef: r.app_key_ref,
+    createdAt: r.created_at,
+  };
+}
+
+export function listAccessPoints(db: Db): PteroAccessPoint[] {
+  return (db.query("SELECT * FROM ptero_access_points ORDER BY id").all() as AccessPointRow[]).map(
+    toAccessPoint
+  );
+}
+
+export interface AddAccessPointInput {
+  name: string;
+  panelUrl: string;
+  clientKeyRef: string;
+  appKeyRef?: string | null;
+}
+
+export function addAccessPoint(db: Db, input: AddAccessPointInput): PteroAccessPoint {
+  const res = db
+    .query(
+      "INSERT INTO ptero_access_points (name, panel_url, client_key_ref, app_key_ref, created_at) VALUES (?, ?, ?, ?, ?)"
+    )
+    .run(input.name, input.panelUrl, input.clientKeyRef, input.appKeyRef ?? null, new Date().toISOString());
+  const row = db
+    .query("SELECT * FROM ptero_access_points WHERE id = ?")
+    .get(Number(res.lastInsertRowid)) as AccessPointRow;
+  return toAccessPoint(row);
+}
+
+export function deleteAccessPoint(db: Db, id: number): boolean {
+  return db.query("DELETE FROM ptero_access_points WHERE id = ?").run(id).changes > 0;
+}

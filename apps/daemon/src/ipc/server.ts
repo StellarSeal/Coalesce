@@ -7,7 +7,10 @@ import { logger, onLog } from "../log";
 import { onAgentEvent } from "../agent/events";
 import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from "../db/queries";
 import { listSessions, createSession, deleteSessions, getSession, listMessages } from "../db/queries";
-import { runAgent, buildAgentContext } from "../agent";
+import { listAccessPoints, addAccessPoint, deleteAccessPoint, setSetting } from "../db/queries";
+import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
+import { storeSecret, getSecret } from "../security/secrets";
+import { fetchPanelServers } from "../api/pterodactyl";
 import { runSessionTurn, compactSession } from "../session";
 import type { AgentTask } from "@coalesce/shared";
 import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
@@ -61,6 +64,111 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           return Response.json({ data: { id: task.id } }, { status: 202 });
         },
       },
+      // --- Act 2: onboarding — provider, credentials, Pterodactyl, access points ---
+      "/provider/status": {
+        GET: async () => Response.json({ data: await providerStatus(deps.db) }),
+      },
+      "/provider/check": {
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const r = await checkProviderConnection(deps.db, {
+            apiKey: typeof body?.apiKey === "string" ? body.apiKey : undefined,
+            model: typeof body?.model === "string" ? body.model : undefined,
+            baseUrl: typeof body?.baseUrl === "string" ? body.baseUrl : undefined,
+          });
+          return Response.json({ data: r });
+        },
+      },
+      "/provider/config": {
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const bad = (msg: string) => Response.json({ error: msg }, { status: 400 });
+          if (!body || typeof body.provider !== "string" || !body.provider) return bad("provider required");
+          if (typeof body.apiKey !== "string" || !body.apiKey) return bad("apiKey required");
+          if (typeof body.model !== "string" || !body.model) return bad("model required");
+          await storeSecret("llm/api-key", body.apiKey);
+          setSetting(deps.db, "llm.provider", body.provider);
+          setSetting(deps.db, "llm.model", body.model);
+          setSetting(deps.db, "llm.base-url", typeof body.baseUrl === "string" ? body.baseUrl : "");
+          return Response.json({ data: await providerStatus(deps.db) }, { status: 201 });
+        },
+      },
+      "/credentials": {
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          if (
+            !body ||
+            typeof body.ref !== "string" ||
+            !body.ref ||
+            typeof body.secret !== "string" ||
+            !body.secret
+          ) {
+            return Response.json({ error: "ref and secret required" }, { status: 400 });
+          }
+          try {
+            await storeSecret(body.ref, body.secret);
+            return new Response(null, { status: 201 });
+          } catch (e) {
+            return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 });
+          }
+        },
+      },
+      "/pterodactyl/connect": {
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const panelUrl =
+            typeof body?.panelUrl === "string" ? body.panelUrl.replace(/\/+$/, "") : "";
+          if (!/^https?:\/\//.test(panelUrl)) {
+            return Response.json({ error: "panelUrl must be http(s)" }, { status: 400 });
+          }
+          if (typeof body?.clientKeyRef !== "string" || !body.clientKeyRef) {
+            return Response.json({ error: "clientKeyRef required" }, { status: 400 });
+          }
+          try {
+            const clientKey = await getSecret(body.clientKeyRef);
+            let appKey: string | undefined;
+            if (typeof body.appKeyRef === "string" && body.appKeyRef) {
+              try {
+                appKey = await getSecret(body.appKeyRef);
+              } catch {
+                appKey = undefined; // bad app key must not block client listing
+              }
+            }
+            const r = await fetchPanelServers(panelUrl, clientKey, appKey);
+            return Response.json({ data: r });
+          } catch (e) {
+            return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 });
+          }
+        },
+      },
+      "/access-points": {
+        GET: () => Response.json({ data: listAccessPoints(deps.db) }),
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          const bad = (msg: string) => Response.json({ error: msg }, { status: 400 });
+          if (!body || typeof body.name !== "string" || !body.name) return bad("name required");
+          if (typeof body.panelUrl !== "string" || !/^https?:\/\//.test(body.panelUrl)) {
+            return bad("panelUrl must be http(s)");
+          }
+          if (typeof body.clientKeyRef !== "string" || !body.clientKeyRef) {
+            return bad("clientKeyRef required");
+          }
+          const ap = addAccessPoint(deps.db, {
+            name: body.name,
+            panelUrl: body.panelUrl.replace(/\/+$/, ""),
+            clientKeyRef: body.clientKeyRef,
+            appKeyRef:
+              typeof body.appKeyRef === "string" && body.appKeyRef ? body.appKeyRef : null,
+          });
+          return Response.json({ data: ap }, { status: 201 });
+        },
+      },
+      "/access-points/:id": {
+        DELETE: (req) =>
+          deleteAccessPoint(deps.db, Number(req.params.id))
+            ? new Response(null, { status: 204 })
+            : new Response(null, { status: 404 }),
+      },
       "/sessions": {
         GET: (req) => {
           const server = new URL(req.url).searchParams.get("server");
@@ -91,7 +199,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           }
           const session = getSession(deps.db, req.params.id);
           if (!session) return new Response(null, { status: 404 });
-          const { provider, ctx } = buildAgentContext(
+          const { provider, ctx } = await buildAgentContext(
             deps.db,
             session.serverUuid,
             body.confirmDestructive === true
@@ -107,7 +215,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         POST: async (req) => {
           const session = getSession(deps.db, req.params.id);
           if (!session) return new Response(null, { status: 404 });
-          const { provider, ctx } = buildAgentContext(deps.db, session.serverUuid, false);
+          const { provider, ctx } = await buildAgentContext(deps.db, session.serverUuid, false);
           const summary = await compactSession(
             { db: deps.db, provider, ctx, sessionId: session.id },
             true

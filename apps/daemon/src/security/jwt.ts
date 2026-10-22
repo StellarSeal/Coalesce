@@ -1,23 +1,39 @@
 import { SignJWT, jwtVerify } from "jose";
+import { readRawCredential, storeRawCredential } from "./credentials";
 
-// HS256 with a local secret. Secret lives in Windows Credential Manager;
-// COALESCE_JWT_SECRET is the escape hatch for dev.
+// HS256 with a local secret. Resolution order:
+//   1. COALESCE_JWT_SECRET env (dev escape hatch)
+//   2. random 32-byte secret bootstrapped into Windows Credential Manager on first use
+// Bootstrapping lets the daemon start clean on first run (no env) while keeping
+// wrapped credentials verifiable across restarts.
 
-function secret(): Uint8Array {
-  const s = process.env.COALESCE_JWT_SECRET;
-  if (!s) throw new Error("COALESCE_JWT_SECRET not set");
+const JWT_SECRET_TARGET = "coalesce/jwt-secret";
+
+async function secret(): Promise<Uint8Array> {
+  const env = process.env.COALESCE_JWT_SECRET;
+  if (env && env.length >= 16) return new TextEncoder().encode(env);
+  let s: string;
+  try {
+    s = readRawCredential(JWT_SECRET_TARGET);
+  } catch {
+    s = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
+    storeRawCredential(JWT_SECRET_TARGET, "coalesce", s);
+  }
   return new TextEncoder().encode(s);
 }
 
-export function signPayload(payload: Record<string, unknown>): Promise<string> {
+export async function signPayload(
+  payload: Record<string, unknown>,
+  expires = "1h"
+): Promise<string> {
   return new SignJWT(payload)
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime("1h")
-    .sign(secret());
+    .setExpirationTime(expires)
+    .sign(await secret());
 }
 
 export async function verifyPayload<T = Record<string, unknown>>(token: string): Promise<T> {
-  const { payload } = await jwtVerify(token, secret());
+  const { payload } = await jwtVerify(token, await secret());
   return payload as T;
 }

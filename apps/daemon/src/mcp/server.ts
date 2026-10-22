@@ -15,14 +15,14 @@ import { z } from "zod";
 import { initDb } from "../db";
 import { PterodactylClient } from "../api/pterodactyl";
 import { ConsoleStream } from "../api/console-ws";
-import { getStoredCredential } from "../security/credentials";
+import { getSecret } from "../security/secrets";
 
 const panelUrl = (process.env.COALESCE_PANEL_URL ?? "").replace(/\/+$/, "");
 if (!panelUrl) throw new Error("COALESCE_PANEL_URL required");
 
 const key =
   process.env.COALESCE_PTERO_KEY ??
-  (process.env.COALESCE_CRED_REF ? getStoredCredential(process.env.COALESCE_CRED_REF) : "");
+  (process.env.COALESCE_CRED_REF ? await getSecret(process.env.COALESCE_CRED_REF) : "");
 if (!key) throw new Error("COALESCE_PTERO_KEY or COALESCE_CRED_REF required");
 
 const allowDestructive = process.env.COALESCE_MCP_ALLOW_DESTRUCTIVE === "1";

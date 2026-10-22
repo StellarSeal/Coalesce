@@ -60,5 +60,19 @@ export function initDb(path: string): Db {
     CREATE INDEX IF NOT EXISTS idx_sessions_server ON chat_sessions(server_uuid);
     CREATE INDEX IF NOT EXISTS idx_messages_session ON chat_messages(session_id);
   `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ptero_access_points (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      panel_url TEXT NOT NULL,
+      client_key_ref TEXT NOT NULL,
+      app_key_ref TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
   return db;
 }

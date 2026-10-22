@@ -1,36 +1,91 @@
 // Agent entrypoint: wires config, credentials, Pterodactyl client, provider, and the task loop.
 
 import type { Db } from "../db";
-import type { AgentTask } from "@coalesce/shared";
-import { getServer } from "../db/queries";
-import { getStoredCredential } from "../security/credentials";
+import type { AgentTask, ProviderStatus, ProviderSource } from "@coalesce/shared";
+import { getServer, getSetting } from "../db/queries";
+import { getSecret } from "../security/secrets";
 import { PterodactylClient } from "../api/pterodactyl";
 import { ensureWorkspace } from "../workspace";
-import { createProvider, type LlmConfig } from "./provider";
+import { createProvider, checkProvider, type LlmConfig } from "./provider";
 import { runTask } from "./loop";
 import { logger } from "../log";
 
-// ponytail: LLM key from env only; add Credential Manager ref (COALESCE_LLM_KEYREF) when desktop settings UI lands.
-function llmConfig(): LlmConfig {
-  const apiKey = process.env.COALESCE_LLM_API_KEY;
-  const model = process.env.COALESCE_LLM_MODEL ?? "gpt-4o";
-  if (!apiKey) throw new Error("COALESCE_LLM_API_KEY not set");
-  return { apiKey, model, baseUrl: process.env.COALESCE_LLM_BASE_URL };
+interface StoredLlm extends LlmConfig {
+  provider: string;
+  source: ProviderSource;
+}
+
+/** LLM config resolution: env wins (dev escape hatch), else onboarding-stored settings. */
+async function storedLlm(db: Db): Promise<StoredLlm> {
+  if (process.env.COALESCE_LLM_API_KEY) {
+    return {
+      apiKey: process.env.COALESCE_LLM_API_KEY,
+      model: process.env.COALESCE_LLM_MODEL ?? "gpt-4o",
+      baseUrl: process.env.COALESCE_LLM_BASE_URL,
+      provider: getSetting(db, "llm.provider") ?? "env",
+      source: "env",
+    };
+  }
+  let apiKey = "";
+  try {
+    apiKey = await getSecret("llm/api-key");
+  } catch {
+    // not stored yet — onboarding will add it
+  }
+  return {
+    apiKey,
+    model: getSetting(db, "llm.model") ?? "gpt-4o",
+    baseUrl: getSetting(db, "llm.base-url") || undefined,
+    provider: getSetting(db, "llm.provider") ?? "",
+    source: apiKey ? "store" : "none",
+  };
+}
+
+export async function providerStatus(db: Db): Promise<ProviderStatus> {
+  const c = await storedLlm(db);
+  return {
+    configured: c.source !== "none",
+    provider: c.provider,
+    model: c.model,
+    baseUrl: c.baseUrl ?? null,
+    source: c.source,
+  };
+}
+
+/** Onboarding connectivity probe. `override` tests unsaved form values; omitted = stored config. */
+export async function checkProviderConnection(
+  db: Db,
+  override?: { apiKey?: string; model?: string; baseUrl?: string }
+): Promise<{ ok: boolean; detail: string }> {
+  if (override?.apiKey) {
+    return checkProvider({
+      apiKey: override.apiKey,
+      model: override.model ?? "gpt-4o",
+      baseUrl: override.baseUrl,
+    });
+  }
+  const s = await storedLlm(db);
+  if (!s.apiKey) return { ok: false, detail: "no provider configured — add an API key first" };
+  return checkProvider(s);
 }
 
 /** Build provider + tool context for a server. Shared by CLI tasks, /tasks route, and chat sessions. */
-export function buildAgentContext(db: Db, serverUuid: string, confirmDestructive: boolean) {
+export async function buildAgentContext(db: Db, serverUuid: string, confirmDestructive: boolean) {
   const profile = getServer(db, serverUuid);
   if (!profile) throw new Error(`no server profile for uuid ${serverUuid}`);
-  const panelToken = getStoredCredential(profile.credentialsRef);
+  const llm = await storedLlm(db);
+  if (!llm.apiKey) {
+    throw new Error("LLM provider not configured — finish onboarding or set COALESCE_LLM_API_KEY");
+  }
+  const panelToken = await getSecret(profile.credentialsRef);
   const client = new PterodactylClient(profile.panelUrl, panelToken);
-  const provider = createProvider(llmConfig());
+  const provider = createProvider(llm);
   const ws = ensureWorkspace(db, serverUuid);
   return { provider, ctx: { client, db, uuid: serverUuid, ws, confirmDestructive } };
 }
 
 export async function runAgent(db: Db, task: AgentTask): Promise<{ summary: string; status: string }> {
-  const { provider, ctx } = buildAgentContext(db, task.serverUuid, task.confirmDestructive === true);
+  const { provider, ctx } = await buildAgentContext(db, task.serverUuid, task.confirmDestructive === true);
 
   logger.info("agent task start", { task: task.prompt, server: task.serverUuid });
   const result = await runTask(

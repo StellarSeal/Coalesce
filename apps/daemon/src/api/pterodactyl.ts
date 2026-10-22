@@ -1,6 +1,8 @@
 // Pterodactyl client API. Endpoint reference: .agents/docs/pterodactyl-client-api.md
 // Verified against panel@1.0-develop: power body key is `signal`; WS token via /servers/{uuid}/websocket.
 
+import type { PteroServerSummary } from "@coalesce/shared";
+
 export interface WebsocketToken {
   token: string; // wings JWT, 10-min expiry
   socket: string; // wss://<node>/api/servers/<uuid>/ws
@@ -261,4 +263,86 @@ export class PterodactylClient {
   setDockerImage(uuid: string, dockerImage: string): Promise<unknown> {
     return this.req(`/servers/${uuid}/settings/docker-image`, { method: "PUT", body: JSON.stringify({ docker_image: dockerImage }) });
   }
+}
+
+// --- Onboarding: panel-wide server enumeration (Act 2) ---
+// Same module the MCP server wraps — a passing check here validates both the
+// HTTP API path and the MCP tool layer beneath it.
+
+async function appReq<T>(panelUrl: string, appKey: string, path: string): Promise<T> {
+  const res = await fetch(`${panelUrl}/api/application${path}`, {
+    headers: { Authorization: `Bearer ${appKey}`, Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`Pterodactyl application ${path}: ${res.status} ${await res.text()}`);
+  return res.json() as Promise<T>;
+}
+
+/** Every server on the panel via a ptla_ application key. ponytail: walks ≤10 pages; raise when >500 servers. */
+export async function listAllApplicationServers(
+  panelUrl: string,
+  appKey: string
+): Promise<PteroServerSummary[]> {
+  const out: PteroServerSummary[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = await appReq<{
+      data?: { attributes?: { uuid?: string; name?: string; node_id?: number } }[];
+      meta?: { pagination?: { total_pages?: number } };
+    }>(panelUrl, appKey, `/servers?page=${page}`);
+    for (const s of r.data ?? []) {
+      if (s.attributes?.uuid) {
+        out.push({
+          uuid: String(s.attributes.uuid),
+          name: s.attributes.name ?? "unnamed",
+          nodeId: s.attributes.node_id ?? null,
+        });
+      }
+    }
+    if (page >= (r.meta?.pagination?.total_pages ?? 1)) break;
+  }
+  return out;
+}
+
+/** Servers visible to a ptlc_ client key. Doubles as the reachability check. */
+export async function listClientServers(
+  panelUrl: string,
+  clientKey: string
+): Promise<PteroServerSummary[]> {
+  const res = await fetch(`${panelUrl}/api/client/servers`, {
+    headers: { Authorization: `Bearer ${clientKey}`, Accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`Pterodactyl client /servers: ${res.status} ${await res.text()}`);
+  const r = (await res.json()) as {
+    data?: {
+      attributes?: { identifier?: string; name?: string; node?: { id?: number } };
+      relationships?: { node?: { data?: { id?: number } } };
+    }[];
+  };
+  return (r.data ?? [])
+    .filter((s) => s.attributes?.identifier)
+    .map((s) => ({
+      uuid: String(s.attributes!.identifier),
+      name: s.attributes!.name ?? "unnamed",
+      nodeId: s.attributes!.node?.id ?? s.relationships?.node?.data?.id ?? null,
+    }));
+}
+
+/** Merge client-visible + application-wide lists, deduped by uuid. Application entries win (carry node_id). */
+export async function fetchPanelServers(
+  panelUrl: string,
+  clientKey: string,
+  appKey?: string
+): Promise<{ servers: PteroServerSummary[]; appKeyUsed: boolean; appKeyError?: string }> {
+  const clientServers = await listClientServers(panelUrl, clientKey);
+  if (!appKey) return { servers: clientServers, appKeyUsed: false };
+  let appServers: PteroServerSummary[] = [];
+  let appKeyError: string | undefined;
+  try {
+    appServers = await listAllApplicationServers(panelUrl, appKey);
+  } catch (e) {
+    appKeyError = e instanceof Error ? e.message : String(e);
+  }
+  const byUuid = new Map<string, PteroServerSummary>();
+  for (const s of clientServers) byUuid.set(s.uuid, s);
+  for (const s of appServers) byUuid.set(s.uuid, s);
+  return { servers: [...byUuid.values()], appKeyUsed: !appKeyError, appKeyError };
 }
