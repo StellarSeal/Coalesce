@@ -6,7 +6,7 @@
 //   COALESCE_PANEL_URL              panel base URL (required)
 //   COALESCE_PTERO_KEY              ptlc_ client key (or COALESCE_CRED_REF)
 //   COALESCE_CRED_REF               Windows Credential Manager target holding the key
-//   COALESCE_MCP_ALLOW_DESTRUCTIVE  "1" to enable power + file_write (default: blocked)
+//   COALESCE_MCP_ALLOW_DESTRUCTIVE  "1" to enable ALL remote mutations (default: blocked)
 //   COALESCE_DB_PATH                SQLite path for memory tools (default coalesce.db)
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -87,9 +87,11 @@ tool(
 
 tool(
   "send_command",
-  "Send a console command to the running server (e.g. 'reload confirm', 'tps').",
+  "Send a console command to the running server. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, command: z.string() },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.sendCommand(String(a.uuid), String(a.command));
     return `sent: ${a.command}`;
   }
@@ -161,10 +163,12 @@ tool(
 
 tool(
   "files_rename",
-  "Rename/move files on the server.",
+  "Rename/move files on the server. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, root: z.string(), files: z.array(z.object({ from: z.string(), to: z.string() })) },
   async (a) => {
     const files = a.files as { from: string; to: string }[];
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.renameFiles(String(a.uuid), String(a.root), files);
     return `renamed ${files.length} entries`;
   }
@@ -172,9 +176,11 @@ tool(
 
 tool(
   "files_copy",
-  "Copy a file on the server.",
+  "Copy a file on the server. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, root: z.string(), source: z.string() },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.copyFile(String(a.uuid), String(a.root), String(a.source));
     return `copied ${a.source}`;
   }
@@ -182,10 +188,12 @@ tool(
 
 tool(
   "files_compress",
-  "Archive files into a tar.gz on the server.",
+  "Archive files into a tar.gz on the server. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, root: z.string(), files: z.array(z.string()) },
   async (a) => {
     const files = a.files as string[];
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.compressFiles(String(a.uuid), String(a.root), files);
     return `compressed ${files.length} files`;
   }
@@ -193,9 +201,11 @@ tool(
 
 tool(
   "files_decompress",
-  "Extract an archive on the server.",
+  "Extract an archive on the server. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, root: z.string(), file: z.string() },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.decompressFile(String(a.uuid), String(a.root), String(a.file));
     return `decompressed ${a.file}`;
   }
@@ -216,9 +226,11 @@ tool(
 
 tool(
   "files_create_folder",
-  "Create a folder on the server.",
+  "Create a folder on the server. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, root: z.string(), name: z.string() },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.createFolder(String(a.uuid), String(a.root), String(a.name));
     return `created ${a.name}`;
   }
@@ -253,9 +265,11 @@ tool(
 
 tool(
   "backup_create",
-  "Create a backup. Safety pattern: backup before file_write patches.",
+  "Create a backup. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, name: z.string().optional() },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.createBackup(String(a.uuid), a.name ? String(a.name) : undefined);
     return "backup started";
   }
@@ -270,9 +284,11 @@ tool(
 
 tool(
   "backup_lock",
-  "Toggle lock on a backup (locked backups survive retention deletion).",
+  "Toggle lock on a backup. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, backup_id: z.string() },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.toggleBackupLock(String(a.uuid), String(a.backup_id));
     return "lock toggled";
   }
@@ -311,9 +327,11 @@ tool(
 
 tool(
   "startup_variable_update",
-  "Update a startup variable (e.g. JVM flags, memory).",
+  "Update a startup variable (e.g. JVM flags, memory). DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, key: z.string(), value: z.string() },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.updateStartupVariable(String(a.uuid), String(a.key), String(a.value));
     return `${a.key} updated`;
   }
@@ -358,20 +376,24 @@ tool(
 
 tool(
   "schedule_create",
-  "Create a schedule (cron fields; tasks added separately).",
+  "Create a schedule (cron fields; tasks added separately). DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, ...cronFields },
   async (a) => {
     const { uuid: _u, ...body } = a as Record<string, unknown>;
+    const blocked = guard();
+    if (blocked) return blocked;
     return JSON.stringify(await client.createSchedule(String(a.uuid), body), null, 2);
   }
 );
 
 tool(
   "schedule_update",
-  "Update a schedule's cron fields/flags.",
+  "Update a schedule's cron fields/flags. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, schedule_id: z.number(), ...cronFields },
   async (a) => {
     const { uuid: _u, schedule_id, ...body } = a as Record<string, unknown>;
+    const blocked = guard();
+    if (blocked) return blocked;
     return JSON.stringify(await client.updateSchedule(String(a.uuid), Number(schedule_id), body), null, 2);
   }
 );
@@ -402,7 +424,7 @@ tool(
 
 tool(
   "schedule_task_create",
-  "Add a task to a schedule. action: command | power | backup; payload = command or power signal.",
+  "Add a task to a schedule. action: command | power | backup. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   {
     uuid,
     schedule_id: z.number(),
@@ -411,6 +433,8 @@ tool(
     time_offset: z.number().optional(),
   },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.createScheduleTask(String(a.uuid), Number(a.schedule_id), {
       action: a.action,
       payload: String(a.payload),
@@ -454,9 +478,11 @@ tool("databases_list", "List server databases.", { uuid }, async (a) =>
 
 tool(
   "database_create",
-  "Create a database on the server.",
+  "Create a database on the server. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, database: z.string(), remote: z.string().default("%") },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.createDatabase(String(a.uuid), String(a.database), String(a.remote ?? "%"));
     return `database ${a.database} created`;
   }
@@ -528,9 +554,11 @@ tool(
 
 tool(
   "server_rename",
-  "Rename the server (panel display name).",
+  "Rename the server (panel display name). DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, name: z.string() },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     await client.renameServer(String(a.uuid), String(a.name));
     return `renamed to ${a.name}`;
   }
@@ -590,9 +618,11 @@ tool(
 
 tool(
   "console_send",
-  "Send a console command to the live stream (server must be running).",
+  "Send a console command to the live stream. DESTRUCTIVE — gated by COALESCE_MCP_ALLOW_DESTRUCTIVE.",
   { uuid, command: z.string() },
   async (a) => {
+    const blocked = guard();
+    if (blocked) return blocked;
     const entry = consoles.get(String(a.uuid));
     if (!entry) return "not connected — call console_connect first";
     entry.stream.sendCommand(String(a.command));
