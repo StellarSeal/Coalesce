@@ -18,6 +18,7 @@ import {
 import { readSetup, listDocs, readDoc, type Workspace } from "../workspace";
 import { scanSkills, skillsCatalog } from "../skills";
 import { emitAgentEvent } from "../agent/events";
+import { TARGET_POLICY, targetLine } from "../agent/policy";
 
 export interface SessionDeps {
   db: Db;
@@ -90,8 +91,8 @@ export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string): s
     "Workflow: inspect (files_tree) → fetch only relevant files (fetch_files) → diagnose → backup_create before write_file → verify (send_command/read_logs) → persist learnings (docs_write, memory_write).",
     "Destructive tools are blocked unless the operator confirmed. If blocked, explain what needs confirmation.",
     "ALREADY-KNOWN context (setup, docs, memories) is provided below — consult it before investigating from scratch.",
-    "",
-    `Server UUID: ${uuid}`,
+    TARGET_POLICY,
+    targetLine(uuid),
     setup.description ? `Server description: ${setup.description}` : "",
     setup.context ? `Operator context: ${setup.context}` : "",
     setup.conventions ? `Conventions: ${setup.conventions}` : "",

@@ -6,6 +6,7 @@ import type { Provider } from "./provider";
 import type { ToolCtx } from "./tools";
 import { runTool, toolSchemas } from "./tools";
 import { emitAgentEvent } from "./events";
+import { TARGET_POLICY, targetLine } from "./policy";
 import { scanSkills, skillsCatalog } from "../skills";
 
 const MAX_ITERATIONS = 12;
@@ -84,7 +85,7 @@ interface MemoryRow {
   content: string;
 }
 
-function buildSystemPrompt(db: Db, uuid: string): string {
+export function buildSystemPrompt(db: Db, uuid: string): string {
   const memories = db
     .query("SELECT kind, content FROM server_memories WHERE server_uuid = ? ORDER BY id DESC LIMIT 30")
     .all(uuid) as MemoryRow[];
@@ -96,8 +97,8 @@ function buildSystemPrompt(db: Db, uuid: string): string {
     "Workflow: inspect (files_tree) → fetch only relevant files (fetch_files) → diagnose → backup_create before write_file → verify (send_command/read_logs) → persist learnings (docs_write, memory_write).",
     "Destructive tools are blocked unless the operator confirmed the task. If blocked, finish with an explanation instead.",
     "After patching, ALWAYS verify: apply, reload/restart if needed, read fresh logs, confirm the error is gone.",
-    "",
-    `Server UUID: ${uuid}`,
+    TARGET_POLICY,
+    targetLine(uuid),
     "Prior server memories:",
     memoryBlock,
     skillsCatalog(scanSkills()),

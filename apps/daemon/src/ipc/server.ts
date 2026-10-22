@@ -9,6 +9,7 @@ import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from
 import { listSessions, createSession, deleteSessions, getSession, listMessages, addMessage, touchSession } from "../db/queries";
 import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
 import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
+import { buildCliContextPrefix } from "../agent/policy";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
@@ -63,9 +64,16 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           if (!body || typeof body.prompt !== "string" || !body.prompt) {
             return json({ error: "prompt required" }, 400);
           }
+          // No implicit configured fallback: dispatch without an explicit,
+          // existing target is rejected — the caller must select a server.
+          const serverUuid = typeof body.serverUuid === "string" ? body.serverUuid : "";
+          if (!serverUuid) return json({ error: "serverUuid required — select a server" }, 400);
+          if (!getServer(deps.db, serverUuid)) {
+            return json({ error: `no server profile for uuid ${serverUuid}` }, 400);
+          }
           const task: AgentTask = {
             id: crypto.randomUUID(),
-            serverUuid: typeof body.serverUuid === "string" ? body.serverUuid : config.serverUuid,
+            serverUuid,
             prompt: body.prompt,
             confirmDestructive: body.confirmDestructive === true,
             createdAt: new Date().toISOString(),
@@ -250,29 +258,31 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           if (cli) {
             // CLI agent mode: the installed agent (own keys, own tool loop, coalesce
             // MCP for Pterodactyl) executes the turn; we mirror prompt + reply.
+            // Target must exist before any process work; policy prefix is guidance.
+            if (!getServer(deps.db, session.serverUuid)) {
+              return json({ error: `no server profile for uuid ${session.serverUuid}` }, 404);
+            }
             const wsRow = getWorkspace(deps.db, session.serverUuid);
             const setup = wsRow ? readSetup(openWorkspace(wsRow.path)) : {};
-            const prefix = [
-              setup.description && `Server: ${setup.description}`,
-              setup.context && `Known context: ${setup.context}`,
-              setup.conventions && `Conventions: ${setup.conventions}`,
-            ]
-              .filter(Boolean)
-              .join("\n");
-            const prompt = prefix
-              ? `[Coalesce server context]\n${prefix}\n\n[Task]\n${body.content}`
-              : body.content;
+            const prompt = `${buildCliContextPrefix(session.serverUuid, setup)}\n\n[Task]\n${body.content}`;
             addMessage(deps.db, session.id, "user", body.content);
             const reply = await runCliAgent(cli, prompt, getSetting(deps.db, "agent.model") || undefined);
             addMessage(deps.db, session.id, "assistant", reply);
             touchSession(deps.db, session.id);
             return json({ data: { reply, compacted: false } });
           }
-          const { provider, ctx } = await buildAgentContext(
-            deps.db,
-            session.serverUuid,
-            body.confirmDestructive === true
-          );
+          let built: Awaited<ReturnType<typeof buildAgentContext>>;
+          try {
+            built = await buildAgentContext(
+              deps.db,
+              session.serverUuid,
+              body.confirmDestructive === true
+            );
+          } catch (e) {
+            // Missing profile / unconfigured provider: explicit rejection, no turn.
+            return json({ error: e instanceof Error ? e.message : String(e) }, 400);
+          }
+          const { provider, ctx } = built;
           const result = await runSessionTurn(
             { db: deps.db, provider, ctx, sessionId: session.id },
             body.content
