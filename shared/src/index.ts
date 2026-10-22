@@ -66,3 +66,30 @@ export interface ServerWorkspace {
   setupDone: boolean;
   createdAt: string;
 }
+
+// --- Act 2: onboarding, provider status, panel access points ---
+
+export interface PteroAccessPoint {
+  id: number;
+  name: string;
+  panelUrl: string;
+  clientKeyRef: string; // Credential Manager target holding the JWT-wrapped ptlc_ key
+  appKeyRef: string | null; // optional JWT-wrapped ptla_ key
+  createdAt: string;
+}
+
+export interface PteroServerSummary {
+  uuid: string;
+  name: string;
+  nodeId: number | null;
+}
+
+export type ProviderSource = "env" | "store" | "none";
+
+export interface ProviderStatus {
+  configured: boolean;
+  provider: string;
+  model: string;
+  baseUrl: string | null;
+  source: ProviderSource;
+}
