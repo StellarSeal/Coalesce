@@ -898,6 +898,24 @@ button {
 /* --- Reduced motion: respect the OS setting --- */
 
 /* Sliding wizard steps (Agent -> Pterodactyl) */
+.wizard-modal {
+  transition: width 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.copy-btn {
+  font-size: 10px;
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.copy-btn:hover {
+  color: var(--text-main);
+  border-color: var(--border-strong);
+}
+
 .wizard-viewport {
   overflow: hidden;
 }

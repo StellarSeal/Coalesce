@@ -14,6 +14,29 @@ import {
 
 type CheckState = { status: "idle" | "checking" | "ok" | "fail"; detail: string };
 
+/** Copy an error message to the clipboard. */
+function CopyBtn({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      type="button"
+      className="copy-btn"
+      title="Copy error to clipboard"
+      onClick={() => {
+        navigator.clipboard.writeText(text).then(
+          () => {
+            setDone(true);
+            setTimeout(() => setDone(false), 1200);
+          },
+          () => {}
+        );
+      }}
+    >
+      {done ? "copied" : "copy"}
+    </button>
+  );
+}
+
 const btnGhost = {
   padding: "8px 14px",
   borderRadius: "4px",
@@ -143,7 +166,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="modal-overlay">
-      <div className="modal-card" style={{ width: "600px" }}>
+      <div className="modal-card wizard-modal" style={{ width: step === 0 ? "520px" : "600px" }}>
         <div className="modal-header">
           <div className="modal-title">First-Time Setup</div>
         </div>
@@ -215,6 +238,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
               >
                 {check.detail || detectMsg}
               </span>
+              {check.status === "fail" && check.detail && <CopyBtn text={check.detail} />}
             </div>
 
             <div className="modal-actions">
@@ -294,6 +318,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                 <span style={{ color: connectOk ? "var(--success)" : "var(--danger)" }}>
                   {connectMsg}
                 </span>
+                {!connectOk && <CopyBtn text={connectMsg} />}
               </div>
             )}
 
