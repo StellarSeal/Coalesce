@@ -16,6 +16,18 @@ import { runSessionTurn, compactSession } from "../session";
 import type { AgentTask } from "@coalesce/shared";
 import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
 
+
+// CORS: desktop webview (tauri://localhost) and dev browser (:1420) are
+// cross-origin to the daemon — every response carries the allow-list.
+const CORS: Record<string, string> = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "content-type, authorization",
+  "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+};
+
+const json = (data: unknown, status = 200): Response =>
+  Response.json(data, { status, headers: CORS });
+
 export interface IpcDeps {
   db: Db;
   shutdown: (reason: string) => void;
@@ -26,12 +38,12 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
     port: config.ipcPort,
     idleTimeout: 0, // default 10s would kill idle desktop connections
     routes: {
-      "/health": () => Response.json({ ok: true }),
+      "/health": () => json({ ok: true }),
       "/servers": {
-        GET: () => Response.json({ data: listServers(deps.db) }),
+        GET: () => json({ data: listServers(deps.db) }),
         POST: async (req) => {
           const body = await req.json().catch(() => null);
-          const bad = (msg: string) => Response.json({ error: msg }, { status: 400 });
+          const bad = (msg: string) => json({ error: msg }, 400);
           if (!body || typeof body !== "object") return bad("body must be JSON object");
           const { name, panelUrl, uuid, credentialsRef } = body as Record<string, unknown>;
           if (typeof name !== "string" || !name) return bad("name required");
@@ -42,14 +54,14 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             name, panelUrl, uuid, credentialsRef,
             nodeId: typeof body.nodeId === "number" ? body.nodeId : null,
           });
-          return Response.json({ data: profile }, { status: 201 });
+          return json({ data: profile }, 201);
         },
       },
       "/tasks": {
         POST: async (req) => {
           const body = await req.json().catch(() => null);
           if (!body || typeof body.prompt !== "string" || !body.prompt) {
-            return Response.json({ error: "prompt required" }, { status: 400 });
+            return json({ error: "prompt required" }, 400);
           }
           const task: AgentTask = {
             id: crypto.randomUUID(),
@@ -62,26 +74,26 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           void runAgent(deps.db, task).catch((e) =>
             logger.error("agent task failed", { id: task.id, error: String(e) })
           );
-          return Response.json({ data: { id: task.id } }, { status: 202 });
+          return json({ data: { id: task.id } }, 202);
         },
       },
       // --- Act 2: onboarding — provider, credentials, Pterodactyl, access points ---
       "/agents/detect": {
-        GET: () => Response.json({ data: detectAgents() }),
+        GET: () => json({ data: detectAgents() }),
       },
       "/agents/select": {
         POST: async (req) => {
           const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
           const id = typeof body?.id === "string" ? body.id : "";
           if (!AGENT_CLIS.some((a) => a.id === id)) {
-            return Response.json({ error: `unknown agent cli: ${id}` }, { status: 400 });
+            return json({ error: `unknown agent cli: ${id}` }, 400);
           }
           setSetting(deps.db, "agent.cli", id);
-          return Response.json({ data: { ok: true } }, { status: 201 });
+          return json({ data: { ok: true } }, 201);
         },
       },
       "/provider/status": {
-        GET: async () => Response.json({ data: await providerStatus(deps.db) }),
+        GET: async () => json({ data: await providerStatus(deps.db) }),
       },
       "/provider/check": {
         POST: async (req) => {
@@ -91,13 +103,13 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             model: typeof body?.model === "string" ? body.model : undefined,
             baseUrl: typeof body?.baseUrl === "string" ? body.baseUrl : undefined,
           });
-          return Response.json({ data: r });
+          return json({ data: r });
         },
       },
       "/provider/config": {
         POST: async (req) => {
           const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-          const bad = (msg: string) => Response.json({ error: msg }, { status: 400 });
+          const bad = (msg: string) => json({ error: msg }, 400);
           if (!body || typeof body.provider !== "string" || !body.provider) return bad("provider required");
           if (typeof body.apiKey !== "string" || !body.apiKey) return bad("apiKey required");
           if (typeof body.model !== "string" || !body.model) return bad("model required");
@@ -105,7 +117,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           setSetting(deps.db, "llm.provider", body.provider);
           setSetting(deps.db, "llm.model", body.model);
           setSetting(deps.db, "llm.base-url", typeof body.baseUrl === "string" ? body.baseUrl : "");
-          return Response.json({ data: await providerStatus(deps.db) }, { status: 201 });
+          return json({ data: await providerStatus(deps.db) }, 201);
         },
       },
       "/credentials": {
@@ -118,13 +130,13 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             typeof body.secret !== "string" ||
             !body.secret
           ) {
-            return Response.json({ error: "ref and secret required" }, { status: 400 });
+            return json({ error: "ref and secret required" }, 400);
           }
           try {
             await storeSecret(body.ref, body.secret);
-            return new Response(null, { status: 201 });
+            return new Response(null, { status: 201, headers: CORS });
           } catch (e) {
-            return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 });
+            return json({ error: e instanceof Error ? e.message : String(e) }, 400);
           }
         },
       },
@@ -134,10 +146,10 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const panelUrl =
             typeof body?.panelUrl === "string" ? body.panelUrl.replace(/\/+$/, "") : "";
           if (!/^https?:\/\//.test(panelUrl)) {
-            return Response.json({ error: "panelUrl must be http(s)" }, { status: 400 });
+            return json({ error: "panelUrl must be http(s)" }, 400);
           }
           if (typeof body?.clientKeyRef !== "string" || !body.clientKeyRef) {
-            return Response.json({ error: "clientKeyRef required" }, { status: 400 });
+            return json({ error: "clientKeyRef required" }, 400);
           }
           try {
             const clientKey = await getSecret(body.clientKeyRef);
@@ -150,17 +162,17 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
               }
             }
             const r = await fetchPanelServers(panelUrl, clientKey, appKey);
-            return Response.json({ data: r });
+            return json({ data: r });
           } catch (e) {
-            return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 });
+            return json({ error: e instanceof Error ? e.message : String(e) }, 400);
           }
         },
       },
       "/access-points": {
-        GET: () => Response.json({ data: listAccessPoints(deps.db) }),
+        GET: () => json({ data: listAccessPoints(deps.db) }),
         POST: async (req) => {
           const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-          const bad = (msg: string) => Response.json({ error: msg }, { status: 400 });
+          const bad = (msg: string) => json({ error: msg }, 400);
           if (!body || typeof body.name !== "string" || !body.name) return bad("name required");
           if (typeof body.panelUrl !== "string" || !/^https?:\/\//.test(body.panelUrl)) {
             return bad("panelUrl must be http(s)");
@@ -175,45 +187,45 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             appKeyRef:
               typeof body.appKeyRef === "string" && body.appKeyRef ? body.appKeyRef : null,
           });
-          return Response.json({ data: ap }, { status: 201 });
+          return json({ data: ap }, 201);
         },
       },
       "/access-points/:id": {
         DELETE: (req) =>
           deleteAccessPoint(deps.db, Number(req.params.id))
-            ? new Response(null, { status: 204 })
-            : new Response(null, { status: 404 }),
+            ? new Response(null, { status: 204, headers: CORS })
+            : new Response(null, { status: 404, headers: CORS }),
       },
       "/sessions": {
         GET: (req) => {
           const server = new URL(req.url).searchParams.get("server");
-          return Response.json({ data: server ? listSessions(deps.db, server) : [] });
+          return json({ data: server ? listSessions(deps.db, server) : [] });
         },
         POST: async (req) => {
           const body = await req.json().catch(() => null);
           if (!body || typeof body.serverUuid !== "string" || !body.serverUuid) {
-            return Response.json({ error: "serverUuid required" }, { status: 400 });
+            return json({ error: "serverUuid required" }, 400);
           }
           const s = createSession(deps.db, body.serverUuid, typeof body.title === "string" ? body.title : undefined);
-          return Response.json({ data: s }, { status: 201 });
+          return json({ data: s }, 201);
         },
         DELETE: async (req) => {
           const body = await req.json().catch(() => null);
           const ids = Array.isArray(body?.ids)
             ? (body.ids as unknown[]).filter((x): x is string => typeof x === "string")
             : [];
-          return Response.json({ data: { deleted: deleteSessions(deps.db, ids) } });
+          return json({ data: { deleted: deleteSessions(deps.db, ids) } });
         },
       },
       "/sessions/:id/messages": {
-        GET: (req) => Response.json({ data: listMessages(deps.db, req.params.id) }),
+        GET: (req) => json({ data: listMessages(deps.db, req.params.id) }),
         POST: async (req) => {
           const body = await req.json().catch(() => null);
           if (!body || typeof body.content !== "string" || !body.content) {
-            return Response.json({ error: "content required" }, { status: 400 });
+            return json({ error: "content required" }, 400);
           }
           const session = getSession(deps.db, req.params.id);
-          if (!session) return new Response(null, { status: 404 });
+          if (!session) return new Response(null, { status: 404, headers: CORS });
           const cli = getSetting(deps.db, "agent.cli");
           if (cli) {
             // CLI agent mode: the installed agent (own keys, own tool loop, coalesce
@@ -234,7 +246,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             const reply = await runCliAgent(cli, prompt);
             addMessage(deps.db, session.id, "assistant", reply);
             touchSession(deps.db, session.id);
-            return Response.json({ data: { reply, compacted: false } });
+            return json({ data: { reply, compacted: false } });
           }
           const { provider, ctx } = await buildAgentContext(
             deps.db,
@@ -245,33 +257,33 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             { db: deps.db, provider, ctx, sessionId: session.id },
             body.content
           );
-          return Response.json({ data: result });
+          return json({ data: result });
         },
       },
       "/sessions/:id/compact": {
         POST: async (req) => {
           const session = getSession(deps.db, req.params.id);
-          if (!session) return new Response(null, { status: 404 });
+          if (!session) return new Response(null, { status: 404, headers: CORS });
           const { provider, ctx } = await buildAgentContext(deps.db, session.serverUuid, false);
           const summary = await compactSession(
             { db: deps.db, provider, ctx, sessionId: session.id },
             true
           );
-          return Response.json({ data: { summary } });
+          return json({ data: { summary } });
         },
       },
       "/workspace/:uuid": {
         GET: (req) => {
           const row = getWorkspace(deps.db, req.params.uuid);
-          if (!row) return Response.json({ data: { setup_done: false, setup: {}, docs: [] } });
+          if (!row) return json({ data: { setup_done: false, setup: {}, docs: [] } });
           const ws = openWorkspace(row.path);
-          return Response.json({
+          return json({
             data: { setup_done: row.setupDone, setup: readSetup(ws), docs: listDocs(ws) },
           });
         },
         POST: async (req) => {
           const body = await req.json().catch(() => null);
-          if (!body || typeof body !== "object") return Response.json({ error: "body required" }, { status: 400 });
+          if (!body || typeof body !== "object") return json({ error: "body required" }, 400);
           const setup: Record<string, string> = {};
           for (const k of ["description", "context", "conventions"]) {
             const v = (body as Record<string, unknown>)[k];
@@ -280,53 +292,54 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const ws = ensureWorkspace(deps.db, req.params.uuid);
           writeSetup(ws, setup);
           setSetupDone(deps.db, req.params.uuid);
-          return Response.json({ data: { ok: true } });
+          return json({ data: { ok: true } });
         },
       },
       "/workspace/:uuid/docs": {
         GET: (req) => {
           const row = getWorkspace(deps.db, req.params.uuid);
-          if (!row) return new Response(null, { status: 404 });
+          if (!row) return new Response(null, { status: 404, headers: CORS });
           const ws = openWorkspace(row.path);
           const name = new URL(req.url).searchParams.get("name");
           if (name) {
             const content = readDoc(ws, name);
-            return content ? Response.json({ data: { name, content } }) : new Response(null, { status: 404 });
+            return content ? json({ data: { name, content } }) : new Response(null, { status: 404, headers: CORS });
           }
-          return Response.json({ data: { docs: listDocs(ws) } });
+          return json({ data: { docs: listDocs(ws) } });
         },
         POST: async (req) => {
           const body = await req.json().catch(() => null);
           if (!body || typeof body.name !== "string" || typeof body.content !== "string") {
-            return Response.json({ error: "name and content required" }, { status: 400 });
+            return json({ error: "name and content required" }, 400);
           }
           const row = getWorkspace(deps.db, req.params.uuid);
-          if (!row) return new Response(null, { status: 404 });
+          if (!row) return new Response(null, { status: 404, headers: CORS });
           const ws = openWorkspace(row.path);
           const name = writeDoc(ws, body.name, body.content);
-          return Response.json({ data: { name } }, { status: 201 });
+          return json({ data: { name } }, 201);
         },
       },
       "/servers/:uuid": {
         GET: (req) => {
           const profile = getServer(deps.db, req.params.uuid);
-          return profile ? Response.json({ data: profile }) : new Response(null, { status: 404 });
+          return profile ? json({ data: profile }) : new Response(null, { status: 404, headers: CORS });
         },
         DELETE: (req) =>
           deleteServer(deps.db, req.params.uuid)
-            ? new Response(null, { status: 204 })
-            : new Response(null, { status: 404 }),
+            ? new Response(null, { status: 204, headers: CORS })
+            : new Response(null, { status: 404, headers: CORS }),
       },
     },
     async fetch(req, srv) {
       const path = new URL(req.url).pathname;
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
       if (path === "/shutdown" && req.method === "POST") {
         deps.shutdown("ipc-request");
-        return new Response(null, { status: 202 });
+        return new Response(null, { status: 202, headers: CORS });
       }
       if (path === "/logs" && srv.upgrade(req)) return; // 101 sent
       if (path === "/agent" && srv.upgrade(req, { data: { channel: "agent" } as never })) return; // 101 sent
-      return new Response("not found", { status: 404 });
+      return new Response("not found", { status: 404, headers: CORS });
     },
     websocket: {
       open(ws) {
