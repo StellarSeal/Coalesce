@@ -823,6 +823,11 @@ button {
   background: var(--accent-muted);
 }
 
+.preset-card.preset-missing {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .status-row {
   display: flex;
   align-items: center;

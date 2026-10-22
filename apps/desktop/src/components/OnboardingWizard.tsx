@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import type { PteroAccessPoint, PteroServerSummary, ProviderStatus } from "@coalesce/shared";
+import type { PteroAccessPoint, PteroServerSummary, AgentCliInfo } from "@coalesce/shared";
 import {
-  providerStatus,
-  providerCheck,
-  providerConfig,
+  detectAgents,
+  selectAgent,
   storeCredential,
   pteroConnect,
   listAccessPoints,
@@ -11,14 +10,6 @@ import {
   deleteAccessPoint,
   upsertServer,
 } from "../lib/ipc";
-
-const PRESETS = [
-  { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", model: "gpt-4o", keyHint: "sk-..." },
-  { id: "anthropic", label: "Anthropic", baseUrl: "https://api.anthropic.com/v1", model: "claude-sonnet-4-5", keyHint: "sk-ant-..." },
-  { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-4.5", keyHint: "sk-or-..." },
-  { id: "ollama", label: "Ollama (local)", baseUrl: "http://localhost:11434/v1", model: "qwen3", keyHint: "no key needed" },
-  { id: "custom", label: "Custom (OpenAI-compatible)", baseUrl: "", model: "", keyHint: "base URL + key" },
-] as const;
 
 type CheckState = { status: "idle" | "checking" | "ok" | "fail"; detail: string };
 
@@ -37,17 +28,15 @@ const btnPrimary = {
   borderRadius: "4px",
 } as const;
 
-/** First-time setup: agent provider connection + Pterodactyl panel access points. */
+/** First-time setup: local agent CLI detection + Pterodactyl panel access points. */
 export function OnboardingWizard({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
 
-  // Step 1: provider
-  const [presetId, setPresetId] = useState<string>(PRESETS[0].id);
-  const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState<string>(PRESETS[0].model);
-  const [baseUrl, setBaseUrl] = useState<string>(PRESETS[0].baseUrl);
-  const [status, setStatus] = useState<ProviderStatus | null>(null);
+  // Step 1: agent CLI (OpenCode / Claude Code / Codex / Crush / Goose)
+  const [agents, setAgents] = useState<AgentCliInfo[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detectMsg, setDetectMsg] = useState("");
   const [check, setCheck] = useState<CheckState>({ status: "idle", detail: "" });
 
   // Step 2: Pterodactyl
@@ -59,55 +48,37 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
   const [connectOk, setConnectOk] = useState<boolean | null>(null);
   const [accessPoints, setAccessPoints] = useState<PteroAccessPoint[]>([]);
 
-  const preset = PRESETS.find((p) => p.id === presetId) ?? PRESETS[0];
+  const refreshAgents = () => {
+    setDetectMsg("Scanning machine…");
+    detectAgents()
+      .then((list) => {
+        setAgents(list);
+        const installed = list.filter((a) => a.installed);
+        setSelectedId((prev) => prev ?? installed[0]?.id ?? null);
+        setDetectMsg(
+          installed.length > 0
+            ? `${installed.length} agent(s) found on this machine`
+            : "No agent CLIs found — install one, then Rescan"
+        );
+      })
+      .catch((e) => setDetectMsg(e instanceof Error ? e.message : String(e)));
+  };
 
   useEffect(() => {
-    providerStatus().then(setStatus).catch(() => setStatus(null));
+    refreshAgents();
   }, []);
 
   useEffect(() => {
     if (step === 1) listAccessPoints().then(setAccessPoints).catch(() => setAccessPoints([]));
   }, [step]);
 
-  const selectPreset = (id: string) => {
-    const p = PRESETS.find((x) => x.id === id);
-    if (!p) return;
-    setPresetId(id);
-    setModel(p.model);
-    setBaseUrl(p.baseUrl);
-    setCheck({ status: "idle", detail: "" });
-  };
-
-  const handleCheck = async () => {
+  const handleSelectAgent = async () => {
+    if (!selectedId) return;
     setBusy(true);
     setCheck({ status: "checking", detail: "" });
     try {
-      const r = await providerCheck({
-        provider: presetId,
-        apiKey: apiKey || undefined,
-        model,
-        baseUrl: baseUrl || null,
-      });
-      setCheck({ status: r.ok ? "ok" : "fail", detail: r.detail });
-    } catch (e) {
-      setCheck({ status: "fail", detail: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSaveProvider = async () => {
-    setBusy(true);
-    try {
-      const key = apiKey || (presetId === "ollama" ? "ollama" : "");
-      if (!key) throw new Error("API key required for this provider");
-      const s = await providerConfig({
-        provider: presetId,
-        apiKey: key,
-        model: model || "gpt-4o",
-        baseUrl: baseUrl || null,
-      });
-      setStatus(s);
+      await selectAgent(selectedId);
+      setCheck({ status: "ok", detail: "Agent selected — turns will run through it" });
       setStep(1);
     } catch (e) {
       setCheck({ status: "fail", detail: e instanceof Error ? e.message : String(e) });
@@ -188,61 +159,44 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
         </div>
 
         <div className="wizard-steps">
-          <span className={`wstep${step === 0 ? " active" : ""}`}>1 · Agent Provider</span>
+          <span className={`wstep${step === 0 ? " active" : ""}`}>1 · Agent CLI</span>
           <span className="wstep-sep">→</span>
           <span className={`wstep${step === 1 ? " active" : ""}`}>2 · Pterodactyl Panel</span>
         </div>
 
         {step === 0 && (
-          <form
-            className="wizard-body"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSaveProvider();
-            }}
-          >
+          <div className="wizard-body">
             <p className="wizard-hint">
-              Pick the LLM provider the agent will use. Keys are JWT-wrapped and stored in
-              Windows Credential Manager — never plaintext.
+              Coalesce drives an agent CLI already installed on this machine — it uses the agent's
+              own provider keys and tool loop (no duplicate API setup). Pterodactyl access flows
+              to the agent through the coalesce MCP bridge.
             </p>
 
             <div className="preset-grid">
-              {PRESETS.map((p) => (
+              {agents.map((a) => (
                 <div
-                  key={p.id}
-                  className={`preset-card${presetId === p.id ? " selected" : ""}`}
-                  onClick={() => selectPreset(p.id)}
+                  key={a.id}
+                  className={`preset-card${selectedId === a.id ? " selected" : ""}${
+                    a.installed ? "" : " preset-missing"
+                  }`}
+                  onClick={() => a.installed && setSelectedId(a.id)}
+                  title={a.path ?? "not found on PATH"}
                 >
-                  <div style={{ fontWeight: 700, fontSize: "12px" }}>{p.label}</div>
-                  <div style={{ fontSize: "10px", color: "var(--text-dim)" }}>{p.keyHint}</div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span
+                      className="status-dot"
+                      style={{
+                        background: a.installed ? "var(--success)" : "var(--border-strong)",
+                        animation: a.installed ? undefined : "none",
+                      }}
+                    />
+                    <span style={{ fontWeight: 700, fontSize: "12px" }}>{a.name}</span>
+                  </div>
+                  <div style={{ fontSize: "10px", color: "var(--text-dim)" }}>
+                    {a.installed ? a.version || "installed" : "not found"}
+                  </div>
                 </div>
               ))}
-            </div>
-
-            <div className="modal-form-group">
-              <label className="modal-label">API Key</label>
-              <input
-                className="modal-input"
-                type="password"
-                placeholder={preset.keyHint}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-              />
-            </div>
-
-            <div style={{ display: "flex", gap: "10px" }}>
-              <div className="modal-form-group" style={{ flex: 1 }}>
-                <label className="modal-label">Model</label>
-                <input className="modal-input" value={model} onChange={(e) => setModel(e.target.value)} />
-              </div>
-              <div className="modal-form-group" style={{ flex: 1 }}>
-                <label className="modal-label">Base URL</label>
-                <input
-                  className="modal-input"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                />
-              </div>
             </div>
 
             <div className="status-row">
@@ -263,10 +217,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                         : "var(--text-dim)",
                 }}
               >
-                {check.detail ||
-                  (status
-                    ? `daemon provider: ${status.provider || "none"} (${status.source})`
-                    : "status unknown")}
+                {check.detail || detectMsg}
               </span>
             </div>
 
@@ -274,14 +225,19 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
               <button type="button" style={btnGhost} onClick={finish}>
                 Skip
               </button>
-              <button type="button" style={btnGhost} onClick={handleCheck} disabled={busy}>
-                Check connection
+              <button type="button" style={btnGhost} onClick={refreshAgents} disabled={busy}>
+                Rescan
               </button>
-              <button type="submit" style={btnPrimary} disabled={busy}>
-                Save &amp; Continue
+              <button
+                type="button"
+                style={btnPrimary}
+                onClick={handleSelectAgent}
+                disabled={busy || !selectedId}
+              >
+                Select &amp; Continue
               </button>
             </div>
-          </form>
+          </div>
         )}
 
         {step === 1 && (

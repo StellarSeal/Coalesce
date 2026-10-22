@@ -6,6 +6,7 @@ import type {
   PteroAccessPoint,
   PteroServerSummary,
   ProviderStatus,
+  AgentCliInfo,
 } from "@coalesce/shared";
 
 // Check if running inside Tauri webview
@@ -323,4 +324,15 @@ export async function addAccessPoint(input: AddAccessPointInput): Promise<PteroA
 export async function deleteAccessPoint(id: number): Promise<boolean> {
   const res = await fetch(`${BASE_URL}/access-points/${id}`, { method: "DELETE" });
   return res.status === 204;
+}
+
+// --- Act 2b: local agent CLI detection ---
+
+export async function detectAgents(): Promise<AgentCliInfo[]> {
+  const res = await req<{ data: AgentCliInfo[] }>("/agents/detect");
+  return res.data;
+}
+
+export async function selectAgent(id: string): Promise<void> {
+  await req("/agents/select", { method: "POST", body: JSON.stringify({ id }) });
 }
