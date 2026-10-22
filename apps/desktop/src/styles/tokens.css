@@ -924,6 +924,7 @@ button {
 .wizard-track {
   display: flex;
   width: 200%;
+  align-items: flex-start; /* panes keep natural height — else both stretch to the taller one */
   transition: transform 0.35s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
