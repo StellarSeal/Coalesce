@@ -24,7 +24,11 @@ export async function runToolLoop(
   ctx: ToolCtx,
   messages: LoopMessage[],
   maxIter = MAX_ITERATIONS,
-  taskId?: string
+  taskId?: string,
+  /** Durable-persistence hook: called for each generated message as soon as
+   * it exists — assistant envelope BEFORE its tools execute, each tool result
+   * right after execution. A later failure cannot lose the transcript. */
+  onMessage?: (m: LoopMessage) => void
 ): Promise<{ finalContent: string; newMessages: LoopMessage[]; hitLimit: boolean }> {
   const newMessages: LoopMessage[] = [];
   let finalContent = "";
@@ -34,6 +38,7 @@ export async function runToolLoop(
     const msg = (await provider.chat(messages as never, toolSchemas())) as unknown as LoopMessage;
     messages.push(msg);
     newMessages.push(msg);
+    onMessage?.(msg);
     const toolCalls = (msg as { tool_calls?: unknown[] }).tool_calls;
     if (!toolCalls?.length) {
       finalContent = String((msg as { content?: unknown }).content ?? "").trim();
@@ -67,6 +72,7 @@ export async function runToolLoop(
       const toolMsg: LoopMessage = { role: "tool", content: result, tool_call_id: tc.id };
       messages.push(toolMsg);
       newMessages.push(toolMsg);
+      onMessage?.(toolMsg);
     }
   }
   return { finalContent, newMessages, hitLimit };

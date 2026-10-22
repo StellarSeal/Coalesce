@@ -9,10 +9,11 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, readFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Baseline checks: most PASS results confirm a current defect, not a fixed product.
-// The console-command test asserts fixed (desired) behavior.
-test("workspace slug collision reproduced", () => {
- expect(slugify("12345678-abcd-1111")).toBe(slugify("12345678-abcd-2222"));
+// Baseline checks: remaining PASS results confirm current defects (FK disabled,
+// orphan inserts accepted). Slug, console-gate, transcript-durability and
+// turn-serialization tests assert fixed (desired) behavior.
+test("workspace slugs stay unique per server uuid", () => {
+ expect(slugify("12345678-abcd-1111")).not.toBe(slugify("12345678-abcd-2222"));
 });
 test("SQLite foreign keys are disabled; deleted sessions accept orphan messages", () => {
  const db = initDb(":memory:");
@@ -44,7 +45,7 @@ test("malformed JSON becomes empty args and invokes tool", async () => {
  await runToolLoop(provider, ctx, [{role:"user",content:"fake"}]);
  expect(received).toBe("");
 });
-test("completed tool transcript is lost after subsequent provider failure", async () => {
+test("tool transcript survives a later provider failure", async () => {
  const db = initDb(":memory:"); const root=mkdtempSync(join(tmpdir(),"coalesce-baseline-"));
  let executed=0; let requests=0;
  try {
@@ -57,22 +58,24 @@ test("completed tool transcript is lost after subsequent provider failure", asyn
   const ctx={uuid:"fake-server",confirmDestructive:false,client:{readFile:async () => {executed++; return "fake contents";}},ws:{root,docsDir,filesDir:join(root,"files"),setupFile:join(root,"absent.json")}} as any;
   await expect(runSessionTurn({db,provider,ctx,sessionId:s.id},"fixture")).rejects.toThrow("mock provider failure");
   expect(executed).toBe(1);
-  expect(listMessages(db,s.id).map(m=>m.role)).toEqual(["user"]);
+  expect(listMessages(db,s.id).map(m=>m.role)).toEqual(["user","assistant","tool"]);
  } finally {db.close();rmSync(root,{recursive:true,force:true});}
 });
 
-test("same-session turns enter provider concurrently", async () => {
+test("same-session turns are serialized with conflict rejection", async () => {
  const db=initDb(":memory:"); const root=mkdtempSync(join(tmpdir(),"coalesce-concurrency-"));
- let entered=0; let release!: () => void;
+ let release!: () => void;
  const barrier=new Promise<void>(resolve => {release=resolve;});
  try {
   const docsDir=join(root,"docs");mkdirSync(docsDir);
   const session=createSession(db,"fake-server");
-  const provider={chat:async () => {entered++;await barrier;return {role:"assistant",content:"fixture reply"};}} as any;
+  const provider={chat:async () => {await barrier;return {role:"assistant",content:"fixture reply"};}} as any;
   const ctx={uuid:"fake-server",ws:{root,docsDir,filesDir:join(root,"files"),setupFile:join(root,"absent.json")}} as any;
   const deps={db,provider,ctx,sessionId:session.id};
-  const turns=[runSessionTurn(deps,"first"),runSessionTurn(deps,"second")];
-  try {expect(entered).toBe(2);} finally {release();await Promise.all(turns);}
+  const first=runSessionTurn(deps,"first");
+  await expect(runSessionTurn(deps,"second")).rejects.toThrow("active turn");
+  release();
+  await first;
  } finally {db.close();rmSync(root,{recursive:true,force:true});}
 });
 

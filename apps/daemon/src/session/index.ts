@@ -14,6 +14,8 @@ import {
   markCompacted,
   setContextTokens,
   touchSession,
+  createRun,
+  finishRun,
 } from "../db/queries";
 import { readSetup, listDocs, readDoc, type Workspace } from "../workspace";
 import { scanSkills, skillsCatalog } from "../skills";
@@ -106,9 +108,33 @@ export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string): s
     .join("\n");
 }
 
+// --- session turn lock: one active mutation per session, explicit conflict ---
+
+const activeRuns = new Set<string>();
+
+/** Thrown when a send/compact/delete targets a session with an active turn. */
+export class SessionBusyError extends Error {
+  constructor(sessionId: string) {
+    super(`session ${sessionId} has an active turn`);
+  }
+}
+
+export const isSessionBusy = (sessionId: string): boolean => activeRuns.has(sessionId);
+
 // --- compact (goose port) ---
 
 export async function compactSession(deps: SessionDeps, manual: boolean): Promise<string> {
+  const { sessionId } = deps;
+  if (activeRuns.has(sessionId)) throw new SessionBusyError(sessionId);
+  activeRuns.add(sessionId);
+  try {
+    return await compactSessionCore(deps, manual);
+  } finally {
+    activeRuns.delete(sessionId);
+  }
+}
+
+async function compactSessionCore(deps: SessionDeps, manual: boolean): Promise<string> {
   const { db, provider, sessionId } = deps;
   const visible = listMessages(db, sessionId, true);
   if (visible.length < 2) return "nothing to compact";
@@ -150,36 +176,56 @@ export async function runSessionTurn(
   userMessage: string
 ): Promise<{ reply: string; compacted: boolean }> {
   const { db, provider, ctx, sessionId } = deps;
-  let compacted = false;
-  if (sessionTokens(db, sessionId) >= 0.8 * contextLimit()) {
-    await compactSession(deps, false);
-    compacted = true;
-  }
-  addMessage(db, sessionId, "user", userMessage);
-  emitAgentEvent({ type: "agent:task_start", taskId: sessionId, serverUuid: ctx.uuid, prompt: userMessage });
-  const messages: LoopMessage[] = [
-    { role: "system", content: buildSessionSystemPrompt(db, ctx.ws, ctx.uuid) },
-    ...historyToProviderMessages(db, sessionId),
-  ];
-  const { finalContent, newMessages, hitLimit } = await runToolLoop(provider, ctx, messages, 12, sessionId);
-  for (const m of newMessages) {
-    if (m.role === "assistant") {
-      addMessage(db, sessionId, "assistant", packAssistant(String(m.content ?? ""), (m.tool_calls as unknown[] | undefined) ?? []));
-    } else if (m.role === "tool") {
-      addMessage(
-        db,
-        sessionId,
-        "tool",
-        JSON.stringify({ tool_call_id: m.tool_call_id, content: String(m.content ?? "") })
-      );
+  if (activeRuns.has(sessionId)) throw new SessionBusyError(sessionId);
+  activeRuns.add(sessionId);
+  const runId = createRun(db, sessionId, ctx.uuid);
+  let runState: "succeeded" | "failed" = "succeeded";
+  try {
+    let compacted = false;
+    if (sessionTokens(db, sessionId) >= 0.8 * contextLimit()) {
+      await compactSessionCore(deps, false);
+      compacted = true;
     }
+    addMessage(db, sessionId, "user", userMessage);
+    emitAgentEvent({ type: "agent:task_start", taskId: sessionId, serverUuid: ctx.uuid, prompt: userMessage });
+    const messages: LoopMessage[] = [
+      { role: "system", content: buildSessionSystemPrompt(db, ctx.ws, ctx.uuid) },
+      ...historyToProviderMessages(db, sessionId),
+    ];
+    // Durable transcript: each assistant envelope persists BEFORE its tools
+    // execute; each tool result persists right after execution. A provider
+    // failure mid-loop cannot lose completed work.
+    const persist = (m: LoopMessage) => {
+      if (m.role === "assistant") {
+        addMessage(
+          db,
+          sessionId,
+          "assistant",
+          packAssistant(String(m.content ?? ""), (m.tool_calls as unknown[] | undefined) ?? [])
+        );
+      } else if (m.role === "tool") {
+        addMessage(
+          db,
+          sessionId,
+          "tool",
+          JSON.stringify({ tool_call_id: m.tool_call_id, content: String(m.content ?? "") })
+        );
+      }
+    };
+    const { finalContent, hitLimit } = await runToolLoop(provider, ctx, messages, 12, sessionId, persist);
+    const reply = hitLimit ? "(stopped: tool iteration limit reached — try a narrower request)" : finalContent;
+    if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []));
+    setContextTokens(db, sessionId, sessionTokens(db, sessionId));
+    touchSession(db, sessionId);
+    emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: reply.slice(0, 500) });
+    return { reply, compacted };
+  } catch (e) {
+    runState = "failed";
+    throw e;
+  } finally {
+    activeRuns.delete(sessionId);
+    finishRun(db, runId, runState);
   }
-  const reply = hitLimit ? "(stopped: tool iteration limit reached — try a narrower request)" : finalContent;
-  if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []));
-  setContextTokens(db, sessionId, sessionTokens(db, sessionId));
-  touchSession(db, sessionId);
-  emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: reply.slice(0, 500) });
-  return { reply, compacted };
 }
 
 export type { ChatMessage };

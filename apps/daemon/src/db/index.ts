@@ -74,5 +74,21 @@ export function initDb(path: string): Db {
       value TEXT NOT NULL
     );
   `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS chat_runs (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES chat_sessions(id),
+      server_uuid TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('running','succeeded','failed','interrupted')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_runs_session ON chat_runs(session_id);
+  `);
+  // Crash recovery: a fresh open never inherits "running" rows — unfinished
+  // runs from a dead daemon are marked interrupted (side effects may have happened).
+  db.query("UPDATE chat_runs SET state = 'interrupted', updated_at = ? WHERE state = 'running'").run(
+    new Date().toISOString()
+  );
   return db;
 }

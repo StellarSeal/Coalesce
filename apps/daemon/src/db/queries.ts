@@ -121,11 +121,36 @@ export function setContextTokens(db: Db, id: string, contextTokens: number): voi
 }
 
 /** Multi-delete. Returns deleted count. */
+/** Atomic session deletion: runs + messages + sessions in one transaction.
+ * Returns messages + sessions removed (documented count semantics). */
 export function deleteSessions(db: Db, ids: string[]): number {
   if (!ids.length) return 0;
   const placeholders = ids.map(() => "?").join(",");
-  return db.query(`DELETE FROM chat_messages WHERE session_id IN (${placeholders})`).run(...ids).changes +
-    db.query(`DELETE FROM chat_sessions WHERE id IN (${placeholders})`).run(...ids).changes;
+  return db.transaction(() => {
+    db.query(`DELETE FROM chat_runs WHERE session_id IN (${placeholders})`).run(...ids);
+    const messages = db.query(`DELETE FROM chat_messages WHERE session_id IN (${placeholders})`).run(...ids).changes;
+    const sessions = db.query(`DELETE FROM chat_sessions WHERE id IN (${placeholders})`).run(...ids).changes;
+    return messages + sessions;
+  })();
+}
+
+// --- durable chat run records (one per session turn) ---
+
+export function createRun(db: Db, sessionId: string, serverUuid: string): string {
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  db.query(
+    "INSERT INTO chat_runs (id, session_id, server_uuid, state, created_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?)"
+  ).run(id, sessionId, serverUuid, now, now);
+  return id;
+}
+
+export function finishRun(db: Db, runId: string, state: "succeeded" | "failed"): void {
+  db.query("UPDATE chat_runs SET state = ?, updated_at = ? WHERE id = ?").run(
+    state,
+    new Date().toISOString(),
+    runId
+  );
 }
 
 interface MessageRow {

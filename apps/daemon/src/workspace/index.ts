@@ -24,8 +24,10 @@ export interface ServerSetup {
 const workspacesRoot = (): string =>
   process.env.COALESCE_WORKSPACES ?? resolve(import.meta.dir, "../../../..", "workspaces");
 
+// Full sanitized UUID — truncation collided across servers sharing a 12-char
+// prefix. Existing rows keep their stored path; only new roots use this.
 export function slugify(uuid: string): string {
-  return uuid.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 12) || "server";
+  return uuid.replace(/[^a-zA-Z0-9-]/g, "") || "server";
 }
 
 export function openWorkspace(root: string): Workspace {

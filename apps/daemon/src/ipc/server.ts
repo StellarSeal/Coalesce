@@ -13,7 +13,7 @@ import { buildCliContextPrefix } from "../agent/policy";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
-import { runSessionTurn, compactSession } from "../session";
+import { runSessionTurn, compactSession, SessionBusyError, isSessionBusy } from "../session";
 import type { AgentTask } from "@coalesce/shared";
 import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
 
@@ -306,6 +306,8 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const ids = Array.isArray(body?.ids)
             ? (body.ids as unknown[]).filter((x): x is string => typeof x === "string")
             : [];
+          const busy = ids.find((id) => isSessionBusy(id));
+          if (busy) return json({ error: `session has an active turn: ${busy}` }, 409);
           return json({ data: { deleted: deleteSessions(deps.db, ids) } });
         },
       },
@@ -347,10 +349,18 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             return json({ error: e instanceof Error ? e.message : String(e) }, 400);
           }
           const { provider, ctx } = built;
-          const result = await runSessionTurn(
-            { db: deps.db, provider, ctx, sessionId: session.id },
-            body.content
-          );
+          let result;
+          try {
+            result = await runSessionTurn(
+              { db: deps.db, provider, ctx, sessionId: session.id },
+              body.content
+            );
+          } catch (e) {
+            if (e instanceof SessionBusyError) {
+              return json({ error: "session busy — wait for the active turn to finish" }, 409);
+            }
+            throw e;
+          }
           return json({ data: result });
         },
       },
@@ -359,10 +369,18 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const session = getSession(deps.db, req.params.id);
           if (!session) return new Response(null, { status: 404 });
           const { provider, ctx } = await buildAgentContext(deps.db, session.serverUuid, false);
-          const summary = await compactSession(
-            { db: deps.db, provider, ctx, sessionId: session.id },
-            true
-          );
+          let summary;
+          try {
+            summary = await compactSession(
+              { db: deps.db, provider, ctx, sessionId: session.id },
+              true
+            );
+          } catch (e) {
+            if (e instanceof SessionBusyError) {
+              return json({ error: "session busy — wait for the active turn to finish" }, 409);
+            }
+            throw e;
+          }
           return json({ data: { summary } });
         },
       },
