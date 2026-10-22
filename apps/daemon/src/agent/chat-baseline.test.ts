@@ -1,0 +1,83 @@
+import { test, expect } from "bun:test";
+import { initDb } from "../db/index";
+import { createSession, addMessage, listMessages, deleteSessions } from "../db/queries";
+import { fetchFiles, slugify } from "../workspace/index";
+import { runTool } from "./tools";
+import { runToolLoop } from "./loop";
+import { runSessionTurn } from "../session/index";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// Characterization checks: PASS confirms a current defect, not a fixed product.
+test("workspace slug collision reproduced", () => {
+ expect(slugify("12345678-abcd-1111")).toBe(slugify("12345678-abcd-2222"));
+});
+test("SQLite foreign keys are disabled; deleted sessions accept orphan messages", () => {
+ const db = initDb(":memory:");
+ try {
+  expect((db.query("PRAGMA foreign_keys").get() as any).foreign_keys).toBe(0);
+  const s = createSession(db, "fake-server");
+  addMessage(db, s.id, "user", "one");
+  expect(deleteSessions(db, [s.id])).toBe(2); // counts messages plus sessions
+  addMessage(db, s.id, "assistant", "late reply");
+  expect(listMessages(db, s.id)).toHaveLength(1);
+ } finally { db.close(); }
+});
+test("console command executes without destructive confirmation", async () => {
+ let calls = 0;
+ const ctx = {uuid:"fake-server",confirmDestructive:false,client:{sendCommand: async () => { calls++; }}} as any;
+ expect(await runTool("send_command", {command:"stop"}, ctx)).toBe("sent: stop");
+ expect(calls).toBe(1);
+});
+test("malformed JSON becomes empty args and invokes tool", async () => {
+ let requests = 0; let received: unknown;
+ const provider = {chat: async () => ++requests === 1 ? {role:"assistant",content:null,tool_calls:[{id:"fake-call",function:{name:"send_command",arguments:"{"}}]} : {role:"assistant",content:"done"}} as any;
+ const ctx = {uuid:"fake-server",confirmDestructive:false,client:{sendCommand:async (_uuid: string, command: string) => {received=command;}}} as any;
+ await runToolLoop(provider, ctx, [{role:"user",content:"fake"}]);
+ expect(received).toBe("");
+});
+test("completed tool transcript is lost after subsequent provider failure", async () => {
+ const db = initDb(":memory:"); const root=mkdtempSync(join(tmpdir(),"coalesce-baseline-"));
+ let executed=0; let requests=0;
+ try {
+  const docsDir=join(root,"docs"); mkdirSync(docsDir);
+  const s=createSession(db,"fake-server");
+  const provider={chat:async () => {
+   if (++requests===1) return {role:"assistant",content:null,tool_calls:[{id:"fake-call",function:{name:"send_command",arguments:JSON.stringify({command:"fake"})}}]};
+   throw new Error("mock provider failure");
+  }} as any;
+  const ctx={uuid:"fake-server",confirmDestructive:false,client:{sendCommand:async () => {executed++;}},ws:{root,docsDir,filesDir:join(root,"files"),setupFile:join(root,"absent.json")}} as any;
+  await expect(runSessionTurn({db,provider,ctx,sessionId:s.id},"fixture")).rejects.toThrow("mock provider failure");
+  expect(executed).toBe(1);
+  expect(listMessages(db,s.id).map(m=>m.role)).toEqual(["user"]);
+ } finally {db.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test("same-session turns enter provider concurrently", async () => {
+ const db=initDb(":memory:"); const root=mkdtempSync(join(tmpdir(),"coalesce-concurrency-"));
+ let entered=0; let release!: () => void;
+ const barrier=new Promise<void>(resolve => {release=resolve;});
+ try {
+  const docsDir=join(root,"docs");mkdirSync(docsDir);
+  const session=createSession(db,"fake-server");
+  const provider={chat:async () => {entered++;await barrier;return {role:"assistant",content:"fixture reply"};}} as any;
+  const ctx={uuid:"fake-server",ws:{root,docsDir,filesDir:join(root,"files"),setupFile:join(root,"absent.json")}} as any;
+  const deps={db,provider,ctx,sessionId:session.id};
+  const turns=[runSessionTurn(deps,"first"),runSessionTurn(deps,"second")];
+  try {expect(entered).toBe(2);} finally {release();await Promise.all(turns);}
+ } finally {db.close();rmSync(root,{recursive:true,force:true});}
+});
+
+test("cached file writes follow an existing directory symlink", async () => {
+ const root=mkdtempSync(join(tmpdir(),"coalesce-path-"));
+ try {
+  const filesDir=join(root,"files");const outside=join(root,"outside");
+  mkdirSync(filesDir);mkdirSync(outside);
+  symlinkSync(outside,join(filesDir,"redirect"),process.platform==="win32"?"junction":"dir");
+  const ws={root,filesDir,docsDir:join(root,"docs"),setupFile:join(root,"setup.json")};
+  const fakeClient={readFile:async () => "fake remote contents"} as any;
+  await fetchFiles(fakeClient,"fake-server",ws,["redirect/probe.txt"]);
+  expect(readFileSync(join(outside,"probe.txt"),"utf8")).toBe("fake remote contents");
+ } finally {rmSync(root,{recursive:true,force:true});}
+});
