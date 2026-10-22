@@ -157,6 +157,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
       setConnectMsg(
         `Connected — ${r.servers.length} server(s) imported` +
           (r.appKeyUsed ? " (application key: full panel list)" : "") +
+          (r.clientKeyError ? ` — client list unavailable, using application key` : "") +
           (r.appKeyError ? ` — app key issue: ${r.appKeyError}` : "")
       );
     } catch (e) {

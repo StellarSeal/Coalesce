@@ -326,13 +326,31 @@ export async function listClientServers(
     }));
 }
 
-/** Merge client-visible + application-wide lists, deduped by uuid. Application entries win (carry node_id). */
+/** Merge client-visible + application-wide lists, deduped by uuid. Application entries win (carry node_id).
+ * ponytail: some panels (e.g. LuckyVN's) 404 the client list route — the application
+ * key list is the authoritative fallback there (see ~/IdeaProjects/PterodactylAPI). */
 export async function fetchPanelServers(
   panelUrl: string,
   clientKey: string,
   appKey?: string
-): Promise<{ servers: PteroServerSummary[]; appKeyUsed: boolean; appKeyError?: string }> {
-  const clientServers = await listClientServers(panelUrl, clientKey);
+): Promise<{
+  servers: PteroServerSummary[];
+  appKeyUsed: boolean;
+  appKeyError?: string;
+  clientKeyError?: string;
+}> {
+  let clientServers: PteroServerSummary[] = [];
+  let clientKeyError: string | undefined;
+  try {
+    clientServers = await listClientServers(panelUrl, clientKey);
+  } catch (e) {
+    clientKeyError = e instanceof Error ? e.message : String(e);
+    if (!appKey) {
+      throw new Error(
+        `client server list unavailable on this panel — provide an application key (ptla_) to enumerate servers. (${clientKeyError})`
+      );
+    }
+  }
   if (!appKey) return { servers: clientServers, appKeyUsed: false };
   let appServers: PteroServerSummary[] = [];
   let appKeyError: string | undefined;
@@ -344,5 +362,8 @@ export async function fetchPanelServers(
   const byUuid = new Map<string, PteroServerSummary>();
   for (const s of clientServers) byUuid.set(s.uuid, s);
   for (const s of appServers) byUuid.set(s.uuid, s);
-  return { servers: [...byUuid.values()], appKeyUsed: !appKeyError, appKeyError };
+  if (byUuid.size === 0 && (appKeyError || clientKeyError)) {
+    throw new Error(`no servers listed — client: ${clientKeyError ?? "ok"} · application: ${appKeyError ?? "ok"}`);
+  }
+  return { servers: [...byUuid.values()], appKeyUsed: !appKeyError, appKeyError, clientKeyError };
 }

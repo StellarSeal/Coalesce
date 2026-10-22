@@ -294,6 +294,7 @@ export interface PteroConnectResult {
   servers: PteroServerSummary[];
   appKeyUsed: boolean;
   appKeyError?: string;
+  clientKeyError?: string;
 }
 
 export async function pteroConnect(input: PteroConnectInput): Promise<PteroConnectResult> {
