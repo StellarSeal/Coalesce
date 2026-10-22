@@ -18,16 +18,34 @@ import type { AgentTask } from "@coalesce/shared";
 import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
 
 
-// CORS: desktop webview (tauri://localhost) and dev browser (:1420) are
-// cross-origin to the daemon — every response carries the allow-list.
-const CORS: Record<string, string> = {
-  "access-control-allow-origin": "*",
+// CORS: allow-list the desktop webview + dev server origins; allow-origin is
+// echoed per request, never wildcard. Auth is the real boundary — this only
+// stops cross-origin browser reads from pages that hold no token.
+const CORS_BASE: Record<string, string> = {
   "access-control-allow-headers": "content-type, authorization",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
 };
+const CORS_ORIGINS = new Set([
+  "http://tauri.localhost", // Tauri webview (Windows)
+  "https://tauri.localhost",
+  "tauri://localhost", // Tauri webview (macOS/Linux)
+  "http://localhost:1420", // Vite dev server
+  "http://127.0.0.1:1420",
+]);
+const corsHeaders = (req: Request): Record<string, string> => {
+  const origin = req.headers.get("origin") ?? "";
+  return CORS_ORIGINS.has(origin)
+    ? { ...CORS_BASE, "access-control-allow-origin": origin, vary: "Origin" }
+    : CORS_BASE;
+};
 
-const json = (data: unknown, status = 200): Response =>
-  Response.json(data, { status, headers: CORS });
+/** Attach allow-listed CORS headers to a response (mutates + returns it). */
+const withCors = (req: Request, res: Response): Response => {
+  for (const [k, v] of Object.entries(corsHeaders(req))) res.headers.set(k, v);
+  return res;
+};
+
+const json = (data: unknown, status = 200): Response => Response.json(data, { status });
 
 export interface IpcDeps {
   db: Db;
@@ -61,8 +79,11 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
   const withAuth = <T extends object>(routes: T): T => {
     const wrap = (h: unknown): unknown =>
       typeof h === "function"
-        ? async (req: Request) =>
-            httpAuthorized(req) ? await (h as (r: Request) => unknown)(req) : unauthorized()
+        ? async (req: Request) => {
+            if (!httpAuthorized(req)) return withCors(req, unauthorized());
+            const res = await (h as (r: Request) => unknown)(req);
+            return res instanceof Response ? withCors(req, res) : res;
+          }
         : typeof h === "object" && h !== null
           ? Object.fromEntries(Object.entries(h).map(([m, hh]) => [m, wrap(hh)]))
           : h;
@@ -205,7 +226,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           }
           try {
             await storeSecret(body.ref, body.secret);
-            return new Response(null, { status: 201, headers: CORS });
+            return new Response(null, { status: 201 });
           } catch (e) {
             return json({ error: e instanceof Error ? e.message : String(e) }, 400);
           }
@@ -264,8 +285,8 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       "/access-points/:id": {
         DELETE: (req) =>
           deleteAccessPoint(deps.db, Number(req.params.id))
-            ? new Response(null, { status: 204, headers: CORS })
-            : new Response(null, { status: 404, headers: CORS }),
+            ? new Response(null, { status: 204 })
+            : new Response(null, { status: 404 }),
       },
       "/sessions": {
         GET: (req) => {
@@ -296,7 +317,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             return json({ error: "content required" }, 400);
           }
           const session = getSession(deps.db, req.params.id);
-          if (!session) return new Response(null, { status: 404, headers: CORS });
+          if (!session) return new Response(null, { status: 404 });
           const cli = getSetting(deps.db, "agent.cli");
           if (cli) {
             // CLI agent mode: the installed agent (own keys, own tool loop, coalesce
@@ -336,7 +357,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       "/sessions/:id/compact": {
         POST: async (req) => {
           const session = getSession(deps.db, req.params.id);
-          if (!session) return new Response(null, { status: 404, headers: CORS });
+          if (!session) return new Response(null, { status: 404 });
           const { provider, ctx } = await buildAgentContext(deps.db, session.serverUuid, false);
           const summary = await compactSession(
             { db: deps.db, provider, ctx, sessionId: session.id },
@@ -371,12 +392,12 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       "/workspace/:uuid/docs": {
         GET: (req) => {
           const row = getWorkspace(deps.db, req.params.uuid);
-          if (!row) return new Response(null, { status: 404, headers: CORS });
+          if (!row) return new Response(null, { status: 404 });
           const ws = openWorkspace(row.path);
           const name = new URL(req.url).searchParams.get("name");
           if (name) {
             const content = readDoc(ws, name);
-            return content ? json({ data: { name, content } }) : new Response(null, { status: 404, headers: CORS });
+            return content ? json({ data: { name, content } }) : new Response(null, { status: 404 });
           }
           return json({ data: { docs: listDocs(ws) } });
         },
@@ -386,7 +407,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             return json({ error: "name and content required" }, 400);
           }
           const row = getWorkspace(deps.db, req.params.uuid);
-          if (!row) return new Response(null, { status: 404, headers: CORS });
+          if (!row) return new Response(null, { status: 404 });
           const ws = openWorkspace(row.path);
           const name = writeDoc(ws, body.name, body.content);
           return json({ data: { name } }, 201);
@@ -395,12 +416,12 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       "/servers/:uuid": {
         GET: (req) => {
           const profile = getServer(deps.db, req.params.uuid);
-          return profile ? json({ data: profile }) : new Response(null, { status: 404, headers: CORS });
+          return profile ? json({ data: profile }) : new Response(null, { status: 404 });
         },
         DELETE: (req) =>
           deleteServer(deps.db, req.params.uuid)
-            ? new Response(null, { status: 204, headers: CORS })
-            : new Response(null, { status: 404, headers: CORS }),
+            ? new Response(null, { status: 204 })
+            : new Response(null, { status: 404 }),
       },
   };
   const server = Bun.serve({
@@ -410,16 +431,16 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
     routes: withAuth(routes) as never,
     async fetch(req, srv) {
       const path = new URL(req.url).pathname;
-      // Preflight carries no credentials and returns no data — exempt.
-      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+      // Preflight carries no credentials and returns no data — auth-exempt, CORS still allow-listed.
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(req) });
       if (path === "/shutdown" && req.method === "POST") {
-        if (!httpAuthorized(req)) return unauthorized();
+        if (!httpAuthorized(req)) return withCors(req, unauthorized());
         deps.shutdown("ipc-request");
-        return new Response(null, { status: 202, headers: CORS });
+        return withCors(req, new Response(null, { status: 202 }));
       }
       if (path === "/logs" && srv.upgrade(req, { data: { channel: "logs" } as never })) return; // 101 sent
       if (path === "/agent" && srv.upgrade(req, { data: { channel: "agent" } as never })) return; // 101 sent
-      return new Response("not found", { status: 404, headers: CORS });
+      return withCors(req, new Response("not found", { status: 404 }));
     },
     websocket: {
       // Browser WebSocket cannot set Authorization headers: authenticate the
