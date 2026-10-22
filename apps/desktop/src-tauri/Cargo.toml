@@ -1,6 +1,6 @@
 [package]
 name = "coalesce"
-version = "2026.10-alpha"
+version = "2026.10.0"
 description = "Coalesce Desktop Client"
 authors = ["LUCKYVN-NETWORK"]
 edition = "2021"
@@ -19,3 +19,4 @@ log = "0.4"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-log = "2"
 keyring = { version = "3", features = ["windows-native"] }
+uuid = { version = "1", features = ["v4"] }

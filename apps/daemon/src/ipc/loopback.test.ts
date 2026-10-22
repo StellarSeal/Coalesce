@@ -7,7 +7,7 @@ import { startIpcServer } from "./server";
 test("ipc server binds loopback only", () => {
   const db = initDb(":memory:");
   const server = startIpcServer(
-    { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error" },
+    { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error", ipcToken: "", devNoAuth: true },
     { db, shutdown: () => {} }
   );
   try {

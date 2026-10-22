@@ -38,11 +38,32 @@ const DAEMON_PORT = 8787;
 const BASE_URL = `http://localhost:${DAEMON_PORT}`;
 const WS_BASE_URL = `ws://localhost:${DAEMON_PORT}`;
 
+// IPC bearer token from the Tauri bootstrap (per-app-run random credential).
+// Cached after first fetch; empty string marks "unavailable" (dev browser).
+let cachedIpcToken: string | null = null;
+
+async function ipcToken(): Promise<string | null> {
+  if (cachedIpcToken !== null) return cachedIpcToken || null;
+  if (!isTauri()) {
+    cachedIpcToken = "";
+    return null;
+  }
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    cachedIpcToken = await invoke<string>("get_ipc_token");
+  } catch {
+    cachedIpcToken = "";
+  }
+  return cachedIpcToken || null;
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = await ipcToken();
   const res = await fetch(`${BASE_URL}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...init?.headers,
     },
   });
@@ -60,7 +81,7 @@ export async function daemonHealth(): Promise<{ ok: boolean }> {
 }
 
 export async function daemonShutdown(): Promise<void> {
-  await fetch(`${BASE_URL}/shutdown`, { method: "POST" });
+  await req("/shutdown", { method: "POST" });
 }
 
 // Server Profiles
@@ -207,9 +228,14 @@ export async function dispatchTask(task: {
   return res.data.id;
 }
 
-// WebSockets
+// WebSockets — browser WS cannot set headers: token goes on the first frame.
 export function connectLogs(onLine: (line: string) => void): () => void {
   const ws = new WebSocket(`${WS_BASE_URL}/logs`);
+  ws.onopen = () => {
+    void ipcToken().then((t) => {
+      if (t) ws.send(JSON.stringify({ type: "auth", token: t }));
+    });
+  };
   ws.onmessage = (ev) => onLine(String(ev.data));
   return () => ws.close();
 }
@@ -229,6 +255,11 @@ export interface AgentEventPayload {
 
 export function connectAgentEvents(onEvent: (event: AgentEventPayload) => void): () => void {
   const ws = new WebSocket(`${WS_BASE_URL}/agent`);
+  ws.onopen = () => {
+    void ipcToken().then((t) => {
+      if (t) ws.send(JSON.stringify({ type: "auth", token: t }));
+    });
+  };
   ws.onmessage = (ev) => {
     try {
       const data = JSON.parse(String(ev.data));

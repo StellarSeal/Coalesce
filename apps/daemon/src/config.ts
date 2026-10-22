@@ -7,6 +7,8 @@ export interface Config {
   serverUuid: string; // default server for CLI-triggered tasks
   ipcPort: number; // HTTP/WS port for desktop IPC
   logLevel: "debug" | "info" | "warn" | "error";
+  ipcToken: string; // bearer credential from the Tauri bootstrap; empty = not set
+  devNoAuth: boolean; // explicit unauthenticated development mode (no wildcard bypass)
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -27,5 +29,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     serverUuid: env.COALESCE_SERVER_UUID ?? "",
     ipcPort,
     logLevel: level as Config["logLevel"],
+    ipcToken: env.COALESCE_IPC_TOKEN ?? "",
+    devNoAuth: env.COALESCE_DEV_NO_AUTH === "1",
   };
 }

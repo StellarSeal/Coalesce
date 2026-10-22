@@ -35,11 +35,53 @@ export interface IpcDeps {
 }
 
 export function startIpcServer(config: Config, deps: IpcDeps) {
-  const server = Bun.serve({
-    hostname: "127.0.0.1", // loopback only — desktop/Tauri is local; no unauthenticated LAN exposure
-    port: config.ipcPort,
-    idleTimeout: 0, // default 10s would kill idle desktop connections
-    routes: {
+  /** Post-auth (or dev-mode) stream attach: subscribe + confirm line. */
+  const attachStream = (ws: {
+    subscribe: (channel: string) => void;
+    send: (data: string) => void;
+    data: unknown;
+  }): void => {
+    const channel = (ws.data as unknown as { channel?: string }).channel === "agent" ? "agent" : "logs";
+    ws.subscribe(channel);
+    ws.send(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: `${channel} stream attached` }));
+  };
+
+  // --- IPC authentication: app-owned bearer token from the Tauri bootstrap ---
+  // No token configured: only the explicit dev flag allows traffic; default is deny.
+  const unauthorized = (): Response =>
+    json({ error: "unauthorized — missing or invalid IPC token" }, 401);
+
+  const httpAuthorized = (req: Request): boolean => {
+    if (!config.ipcToken) return config.devNoAuth;
+    return (req.headers.get("authorization") ?? "") === `Bearer ${config.ipcToken}`;
+  };
+
+  /** Wrap every route handler (and method map) with the auth check. Generic
+   * identity signature keeps Bun's contextual route typing for the literal. */
+  const withAuth = <T extends object>(routes: T): T => {
+    const wrap = (h: unknown): unknown =>
+      typeof h === "function"
+        ? async (req: Request) =>
+            httpAuthorized(req) ? await (h as (r: Request) => unknown)(req) : unauthorized()
+        : typeof h === "object" && h !== null
+          ? Object.fromEntries(Object.entries(h).map(([m, hh]) => [m, wrap(hh)]))
+          : h;
+    return Object.fromEntries(Object.entries(routes).map(([p, h]) => [p, wrap(h)])) as T;
+  };
+
+  if (!config.ipcToken) {
+    logger.warn(
+      config.devNoAuth
+        ? "ipc auth disabled — unauthenticated development mode"
+        : "ipc token not set — all requests will be rejected"
+    );
+  }
+  // Minimal local route shape: keeps handler params typed without depending on
+  // Bun's generated route generics (not exported in this bun-types version).
+  type RouteReq = Request & { params: Record<string, string> };
+  type RouteHandler = (req: RouteReq) => unknown;
+  type RouteTable = Record<string, RouteHandler | Partial<Record<string, RouteHandler>>>;
+  const routes: RouteTable = {
       "/health": () => json({ ok: true }),
       "/servers": {
         GET: () => json({ data: listServers(deps.db) }),
@@ -360,27 +402,64 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             ? new Response(null, { status: 204, headers: CORS })
             : new Response(null, { status: 404, headers: CORS }),
       },
-    },
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1", // loopback only — desktop/Tauri is local; no unauthenticated LAN exposure
+    port: config.ipcPort,
+    idleTimeout: 0, // default 10s would kill idle desktop connections
+    routes: withAuth(routes) as never,
     async fetch(req, srv) {
       const path = new URL(req.url).pathname;
+      // Preflight carries no credentials and returns no data — exempt.
       if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
       if (path === "/shutdown" && req.method === "POST") {
+        if (!httpAuthorized(req)) return unauthorized();
         deps.shutdown("ipc-request");
         return new Response(null, { status: 202, headers: CORS });
       }
-      if (path === "/logs" && srv.upgrade(req)) return; // 101 sent
+      if (path === "/logs" && srv.upgrade(req, { data: { channel: "logs" } as never })) return; // 101 sent
       if (path === "/agent" && srv.upgrade(req, { data: { channel: "agent" } as never })) return; // 101 sent
       return new Response("not found", { status: 404, headers: CORS });
     },
     websocket: {
+      // Browser WebSocket cannot set Authorization headers: authenticate the
+      // first frame. No subscription, no data, until it succeeds; deadline closes.
       open(ws) {
-        const channel = (ws.data as unknown as { channel?: string } | undefined)?.channel === "agent" ? "agent" : "logs";
-        ws.subscribe(channel);
-        ws.send(JSON.stringify({ ts: new Date().toISOString(), level: "info", msg: `${channel} stream attached` }));
+        const data = ws.data as unknown as { channel?: string; authTimer?: ReturnType<typeof setTimeout> };
+        data.channel = data.channel === "agent" ? "agent" : "logs";
+        if (!config.ipcToken) {
+          if (config.devNoAuth) attachStream(ws);
+          else ws.close();
+          return;
+        }
+        data.authTimer = setTimeout(() => ws.close(), 5000);
       },
       message(ws, msg) {
-        // ponytail: inbound WS commands (task dispatch) land with Increment 3 agent loop.
+        const data = ws.data as unknown as { channel?: string; authTimer?: ReturnType<typeof setTimeout> };
+        if (data.authTimer !== undefined) {
+          const raw = typeof msg === "string" ? msg : String((msg as unknown as { data?: unknown }).data ?? msg);
+          let ok = false;
+          try {
+            const p = JSON.parse(raw) as { type?: string; token?: string };
+            ok = p.type === "auth" && p.token === config.ipcToken;
+          } catch {
+            ok = raw === config.ipcToken;
+          }
+          if (!ok) {
+            ws.close();
+            return;
+          }
+          clearTimeout(data.authTimer);
+          data.authTimer = undefined;
+          attachStream(ws);
+          return;
+        }
+        // ponytail: inbound WS commands (task dispatch) land with a later agent-loop change.
         logger.debug("ws message ignored", { msg: String(msg) });
+      },
+      close(ws) {
+        const data = ws.data as unknown as { authTimer?: ReturnType<typeof setTimeout> };
+        if (data.authTimer !== undefined) clearTimeout(data.authTimer);
       },
     },
   });

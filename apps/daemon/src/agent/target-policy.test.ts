@@ -53,7 +53,7 @@ test("cli context prefix carries policy, bound target, guidance label", () => {
 test("/tasks rejects missing or unknown target instead of silent fallback", async () => {
   const db = initDb(":memory:");
   const server = startIpcServer(
-    { panelUrl: "", serverUuid: "configured-default", ipcPort: 0, logLevel: "error" },
+    { panelUrl: "", serverUuid: "configured-default", ipcPort: 0, logLevel: "error", ipcToken: "", devNoAuth: true },
     { db, shutdown: () => {} }
   );
   try {
@@ -79,7 +79,7 @@ test("cli turn rejects a session whose server profile is gone; nothing persisted
   setSetting(db, "agent.cli", "opencode");
   const s = createSession(db, "ghost-server");
   const server = startIpcServer(
-    { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error" },
+    { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error", ipcToken: "", devNoAuth: true },
     { db, shutdown: () => {} }
   );
   try {
@@ -99,7 +99,7 @@ test("native turn rejects a nonexistent target before provider work", async () =
   const db = initDb(":memory:");
   const s = createSession(db, "ghost-server");
   const server = startIpcServer(
-    { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error" },
+    { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error", ipcToken: "", devNoAuth: true },
     { db, shutdown: () => {} }
   );
   try {
