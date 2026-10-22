@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PteroAccessPoint, PteroServerSummary, AgentCliInfo } from "@coalesce/shared";
 import {
   detectAgents,
@@ -56,6 +56,15 @@ const btnPrimary = {
 export function OnboardingWizard({ onDone }: { onDone: () => void }) {
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
+
+  // Modal sizes to the ACTIVE pane (both panes stay mounted for the slide —
+  // without this the card keeps the taller pane's height).
+  const paneRefs = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
+  const [viewportH, setViewportH] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const pane = step === 0 ? paneRefs[0].current : paneRefs[1].current;
+    if (pane) setViewportH(pane.offsetHeight);
+  });
 
   // Step 1: agent CLI (OpenCode / Claude Code / Codex / Crush / Goose)
   const [agents, setAgents] = useState<AgentCliInfo[]>([]);
@@ -177,12 +186,12 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
           <span className={`wstep${step === 1 ? " active" : ""}`}>2 · Pterodactyl Panel</span>
         </div>
 
-        <div className="wizard-viewport">
+        <div className="wizard-viewport" style={{ height: viewportH ?? undefined }}>
           <div
             className="wizard-track"
             style={{ transform: step === 0 ? "translateX(0)" : "translateX(-50%)" }}
           >
-            <div className="wizard-pane">
+            <div className="wizard-pane" ref={paneRefs[0]}>
               <div className="wizard-body">
             <p className="wizard-hint">
               Coalesce drives an agent CLI already installed on this machine — it uses the agent's
@@ -257,7 +266,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
               </div>
             </div>
 
-            <div className="wizard-pane">
+            <div className="wizard-pane" ref={paneRefs[1]}>
               <form
             className="wizard-body"
             onSubmit={(e) => {
