@@ -49,6 +49,23 @@ input, textarea, button, select {
   outline: none;
 }
 
+/* body-level user-select: none must not reach editable fields (breaks caret) */
+input,
+textarea {
+  user-select: text;
+}
+
+.header-select {
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 3px 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  max-width: 180px;
+  cursor: pointer;
+}
+
 button {
   cursor: pointer;
   background: transparent;

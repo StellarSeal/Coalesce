@@ -7,6 +7,7 @@ import type {
   PteroServerSummary,
   ProviderStatus,
   AgentCliInfo,
+  AgentCurrent,
 } from "@coalesce/shared";
 
 // Check if running inside Tauri webview
@@ -333,6 +334,18 @@ export async function detectAgents(): Promise<AgentCliInfo[]> {
   return res.data;
 }
 
-export async function selectAgent(id: string): Promise<void> {
-  await req("/agents/select", { method: "POST", body: JSON.stringify({ id }) });
+export async function selectAgent(id: string, model?: string): Promise<void> {
+  await req("/agents/select", { method: "POST", body: JSON.stringify({ id, model }) });
+}
+
+export async function currentAgent(): Promise<AgentCurrent> {
+  const res = await req<{ data: AgentCurrent }>("/agents/current");
+  return res.data;
+}
+
+export async function agentModels(id: string): Promise<string[]> {
+  const res = await req<{ data: { models: string[] } }>(
+    `/agents/models?id=${encodeURIComponent(id)}`
+  );
+  return res.data.models;
 }

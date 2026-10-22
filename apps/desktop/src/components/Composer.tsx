@@ -13,7 +13,7 @@ export function Composer({
   onCompact,
   disabled,
   contextTokens,
-  maxContextTokens = 32000,
+  maxContextTokens = 128000,
 }: ComposerProps) {
   const [text, setText] = useState("");
   const [confirmDestructive, setConfirmDestructive] = useState(false);
@@ -43,7 +43,6 @@ export function Composer({
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          disabled={disabled}
           rows={2}
         />
         <button className="composer-btn" onClick={handleSend} disabled={disabled || !text.trim()}>

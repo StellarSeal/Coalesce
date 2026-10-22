@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import type { ServerProfile, ChatSession, ChatMessage } from "@coalesce/shared";
+import type { ServerProfile, ChatSession, ChatMessage, AgentCliInfo, AgentCurrent } from "@coalesce/shared";
 import {
   listServers,
   upsertServer,
@@ -14,6 +14,10 @@ import {
   connectAgentEvents,
   getWorkspace,
   saveWorkspaceSetup,
+  detectAgents,
+  currentAgent,
+  agentModels,
+  selectAgent,
   type AgentEventPayload,
   type WorkspaceInfo,
 } from "./lib/ipc";
@@ -72,6 +76,11 @@ export default function App() {
   const [showWizard, setShowWizard] = useState(false);
   const [tile, setTile] = useState<TileState | null>(null);
   const [tiledMessages, setTiledMessages] = useState<ChatMessage[]>([]);
+
+  // Act 2c: agent CLI + model pickers (stage header)
+  const [agentClis, setAgentClis] = useState<AgentCliInfo[]>([]);
+  const [agentSel, setAgentSel] = useState<AgentCurrent>({ id: null, model: null });
+  const [models, setModels] = useState<string[]>([]);
 
   // Check daemon health
   const checkHealth = useCallback(async () => {
@@ -186,11 +195,50 @@ export default function App() {
     if (localStorage.getItem("coalesce.onboarded") !== "1") setShowWizard(true);
   }, []);
 
+  // Agent CLI + model pickers
+  const refreshAgentSel = useCallback(async () => {
+    try {
+      const cur = await currentAgent();
+      setAgentSel(cur);
+      if (cur.id) agentModels(cur.id).then(setModels).catch(() => setModels([]));
+      else setModels([]);
+    } catch {
+      // daemon offline
+    }
+  }, []);
+
   const handleWizardDone = useCallback(() => {
     localStorage.setItem("coalesce.onboarded", "1");
     setShowWizard(false);
     refreshServers();
-  }, [refreshServers]);
+    refreshAgentSel();
+  }, [refreshServers, refreshAgentSel]);
+
+  useEffect(() => {
+    detectAgents().then(setAgentClis).catch(() => {});
+    refreshAgentSel();
+  }, [refreshAgentSel]);
+
+  const handleAgentChange = async (id: string) => {
+    try {
+      await selectAgent(id);
+      setModels([]);
+      agentModels(id).then(setModels).catch(() => setModels([]));
+      await refreshAgentSel();
+    } catch {
+      // daemon offline
+    }
+  };
+
+  const handleModelChange = async (model: string) => {
+    if (!agentSel.id) return;
+    try {
+      await selectAgent(agentSel.id, model);
+      await refreshAgentSel();
+    } catch {
+      // daemon offline
+    }
+  };
 
   // Tiling: the mirrored session shown beside the active one
   const tiledSession = tile ? sessions.find((s) => s.id === tile.sessionId) ?? null : null;
@@ -344,6 +392,37 @@ export default function App() {
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            {agentClis.some((a) => a.installed) && (
+              <select
+                className="header-select"
+                value={agentSel.id ?? ""}
+                onChange={(e) => handleAgentChange(e.target.value)}
+                title="Agent CLI used for session turns"
+              >
+                {agentClis
+                  .filter((a) => a.installed)
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+              </select>
+            )}
+            {agentSel.id && models.length > 0 && (
+              <select
+                className="header-select"
+                value={agentSel.model ?? ""}
+                onChange={(e) => handleModelChange(e.target.value)}
+                title="Model pinned for the agent CLI"
+              >
+                <option value="">model: default</option>
+                {models.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            )}
             {workspaceInfo?.setup_done && (
               <span className="badge" style={{ color: "var(--text-muted)" }}>
                 Setup Configured
