@@ -319,16 +319,6 @@ tool(
   }
 );
 
-tool(
-  "startup_variable_update",
-  "Update a startup variable (e.g. JVM flags, memory).",
-  { uuid, key: z.string(), value: z.string() },
-  async (a) => {
-    await client.updateStartupVariable(String(a.uuid), String(a.key), String(a.value));
-    return `${a.key} updated`;
-  }
-);
-
 // --- Full client-scope coverage (admin excluded) ---
 
 tool(
