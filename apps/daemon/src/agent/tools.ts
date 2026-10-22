@@ -193,15 +193,18 @@ export async function runTool(
   name: string,
   args: Record<string, unknown>,
   ctx: ToolCtx
-): Promise<string> {
+): Promise<{ ok: boolean; content: string }> {
   const tool = TOOLS.find((t) => t.schema.function.name === name);
-  if (!tool) return `unknown tool: ${name}`;
+  if (!tool) return { ok: false, content: `unknown tool: ${name}` };
   if (tool.destructive && !ctx.confirmDestructive) {
-    return "BLOCKED: destructive operation requires task.confirmDestructive=true from the operator.";
+    return {
+      ok: false,
+      content: "BLOCKED: destructive operation requires task.confirmDestructive=true from the operator.",
+    };
   }
   try {
-    return await tool.run(args, ctx);
+    return { ok: true, content: await tool.run(args, ctx) };
   } catch (err) {
-    return `tool error: ${err instanceof Error ? err.message : String(err)}`;
+    return { ok: false, content: `tool error: ${err instanceof Error ? err.message : String(err)}` };
   }
 }

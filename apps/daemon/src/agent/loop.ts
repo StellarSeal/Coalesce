@@ -16,6 +16,8 @@ export interface LoopMessage {
   content: unknown;
   tool_calls?: unknown;
   tool_call_id?: string;
+  /** Tool-result outcome as known at execution time (persisted for the UI). */
+  ok?: boolean;
 }
 
 /** Raw tool-calling loop. Returns final text + every generated message (assistant + tool). */
@@ -61,17 +63,17 @@ export async function runToolLoop(
           toolCallId: tc.id,
         });
       }
-      const result = await runTool(tc.function.name, args, ctx);
+      const { ok, content: result } = await runTool(tc.function.name, args, ctx);
       if (taskId) {
         emitAgentEvent({
           type: "agent:tool_result",
           taskId,
           tool: tc.function.name,
-          ok: !result.startsWith("tool error") && !result.startsWith("BLOCKED"),
+          ok,
           toolCallId: tc.id,
         });
       }
-      const toolMsg: LoopMessage = { role: "tool", content: result, tool_call_id: tc.id };
+      const toolMsg: LoopMessage = { role: "tool", content: result, tool_call_id: tc.id, ok };
       messages.push(toolMsg);
       newMessages.push(toolMsg);
       onMessage?.(toolMsg);

@@ -208,7 +208,11 @@ export async function runSessionTurn(
           db,
           sessionId,
           "tool",
-          JSON.stringify({ tool_call_id: m.tool_call_id, content: String(m.content ?? "") })
+          JSON.stringify({
+            tool_call_id: m.tool_call_id,
+            content: String(m.content ?? ""),
+            ...(m.ok === undefined ? {} : { ok: m.ok }),
+          })
         );
       }
     };

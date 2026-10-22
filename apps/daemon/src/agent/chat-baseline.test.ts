@@ -30,12 +30,12 @@ test("console command requires destructive confirmation", async () => {
  let calls = 0;
  const client = { sendCommand: async () => { calls++; } };
  const unconfirmed = { uuid: "fake-server", confirmDestructive: false, client } as any;
- expect(await runTool("send_command", { command: "stop" }, unconfirmed)).toBe(
+ expect((await runTool("send_command", { command: "stop" }, unconfirmed)).content).toBe(
   "BLOCKED: destructive operation requires task.confirmDestructive=true from the operator."
  );
  expect(calls).toBe(0);
  const confirmed = { uuid: "fake-server", confirmDestructive: true, client } as any;
- expect(await runTool("send_command", { command: "stop" }, confirmed)).toBe("sent: stop");
+ expect((await runTool("send_command", { command: "stop" }, confirmed)).content).toBe("sent: stop");
  expect(calls).toBe(1);
 });
 test("malformed JSON becomes empty args and invokes tool", async () => {
