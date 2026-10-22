@@ -27,7 +27,7 @@ export interface SessionDeps {
 }
 
 export const contextLimit = (): number =>
-  Math.trunc(Number(process.env.COALESCE_CONTEXT_LIMIT ?? 32000)) || 32000;
+  Math.trunc(Number(process.env.COALESCE_CONTEXT_LIMIT ?? 128000)) || 128000;
 
 // ponytail: chars/4 estimate — no tokenizer dep; swap if estimates misbehave.
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);

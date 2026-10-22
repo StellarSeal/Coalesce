@@ -9,17 +9,63 @@ export interface AgentCliDef {
   id: string;
   name: string;
   cmd: string;
-  /** Headless one-shot argv for a prompt. */
+  /** Headless one-shot argv for a prompt (prompt is always the last arg). */
   runArgs: (prompt: string) => string[];
+  /** Flag pair pinning a model. */
+  modelArgs?: (model: string) => string[];
+  /** Where model flags go: before the whole argv, or spliced before the prompt. */
+  modelPos: "pre" | "inline";
+  /** Model-listing commands, tried in order until one prints lines. */
+  listModelsCmds: string[][];
 }
 
 export const AGENT_CLIS: AgentCliDef[] = [
-  { id: "opencode", name: "OpenCode", cmd: "opencode", runArgs: (p) => ["run", p] },
-  { id: "claude", name: "Claude Code", cmd: "claude", runArgs: (p) => ["-p", p, "--output-format", "text"] },
-  { id: "codex", name: "Codex", cmd: "codex", runArgs: (p) => ["exec", p] },
-  // ponytail: `crush run` flags drift across versions — verify against local build on first use.
-  { id: "crush", name: "Crush", cmd: "crush", runArgs: (p) => ["run", p] },
-  { id: "goose", name: "Goose", cmd: "goose", runArgs: (p) => ["run", "--text", p] },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    cmd: "opencode",
+    runArgs: (p) => ["run", p],
+    modelArgs: (m) => ["--model", m],
+    modelPos: "inline",
+    listModelsCmds: [["models"]],
+  },
+  {
+    id: "claude",
+    name: "Claude Code",
+    cmd: "claude",
+    runArgs: (p) => ["-p", p, "--output-format", "text"],
+    modelArgs: (m) => ["--model", m],
+    modelPos: "pre",
+    listModelsCmds: [["model", "list"], ["models"]],
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    cmd: "codex",
+    runArgs: (p) => ["exec", p],
+    modelArgs: (m) => ["--model", m],
+    modelPos: "inline",
+    listModelsCmds: [["model", "list"]],
+  },
+  // ponytail: `crush run` / model flags drift across versions — verify against local build on first use.
+  {
+    id: "crush",
+    name: "Crush",
+    cmd: "crush",
+    runArgs: (p) => ["run", p],
+    modelArgs: (m) => ["--model", m],
+    modelPos: "inline",
+    listModelsCmds: [["model", "list"]],
+  },
+  {
+    id: "goose",
+    name: "Goose",
+    cmd: "goose",
+    runArgs: (p) => ["run", "--text", p],
+    modelArgs: (m) => ["--model", m],
+    modelPos: "inline",
+    listModelsCmds: [["model", "list"]],
+  },
 ];
 
 /** Probe PATH for each known agent CLI. Sync — called from IPC routes. */
@@ -37,15 +83,48 @@ export function detectAgents(): AgentCliInfo[] {
 }
 
 /**
+ * Best-effort model listing for a CLI.
+ * ponytail: listing subcommands drift per CLI/version — first command that
+ * prints lines wins; empty list just hides the model picker.
+ */
+export async function listAgentModels(id: string): Promise<string[]> {
+  const def = AGENT_CLIS.find((a) => a.id === id);
+  if (!def) throw new Error(`unknown agent cli: ${id}`);
+  for (const cmdArgs of def.listModelsCmds) {
+    const r = Bun.spawnSync(["cmd", "/c", def.cmd, ...cmdArgs], { stdout: "pipe", stderr: "pipe" });
+    if (r.exitCode !== 0) continue;
+    const lines = r.stdout
+      .toString()
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length > 0) return lines.slice(0, 200);
+  }
+  return [];
+}
+
+/**
  * Headless one-shot run through the selected CLI.
  * ponytail: single-shot per turn; add --session/--continue continuity when
  * multi-turn CLI state is needed. Prompts with embedded quotes may need stdin
  * mode if cmd.exe mangles them.
  */
-export async function runCliAgent(id: string, prompt: string, timeoutMs = 600_000): Promise<string> {
+export async function runCliAgent(
+  id: string,
+  prompt: string,
+  model?: string,
+  timeoutMs = 600_000
+): Promise<string> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
-  const proc = Bun.spawn(["cmd", "/c", def.cmd, ...def.runArgs(prompt)], {
+  const base = def.runArgs(prompt);
+  const args =
+    model && def.modelArgs
+      ? def.modelPos === "pre"
+        ? [...def.modelArgs(model), ...base]
+        : [...base.slice(0, -1), ...def.modelArgs(model), base[base.length - 1]]
+      : base;
+  const proc = Bun.spawn(["cmd", "/c", def.cmd, ...args], {
     stdout: "pipe",
     stderr: "pipe",
   });

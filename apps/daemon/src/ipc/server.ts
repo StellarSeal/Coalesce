@@ -11,7 +11,7 @@ import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSet
 import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
-import { detectAgents, runCliAgent, AGENT_CLIS } from "../agent/detect";
+import { detectAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
 import { runSessionTurn, compactSession } from "../session";
 import type { AgentTask } from "@coalesce/shared";
 import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
@@ -89,7 +89,27 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             return json({ error: `unknown agent cli: ${id}` }, 400);
           }
           setSetting(deps.db, "agent.cli", id);
+          if (typeof body?.model === "string") setSetting(deps.db, "agent.model", body.model);
           return json({ data: { ok: true } }, 201);
+        },
+      },
+      "/agents/current": {
+        GET: () =>
+          json({
+            data: {
+              id: getSetting(deps.db, "agent.cli"),
+              model: getSetting(deps.db, "agent.model"),
+            },
+          }),
+      },
+      "/agents/models": {
+        GET: async (req) => {
+          const id = new URL(req.url).searchParams.get("id") ?? "";
+          try {
+            return json({ data: { models: await listAgentModels(id) } });
+          } catch (e) {
+            return json({ error: e instanceof Error ? e.message : String(e) }, 400);
+          }
         },
       },
       "/provider/status": {
@@ -243,7 +263,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
               ? `[Coalesce server context]\n${prefix}\n\n[Task]\n${body.content}`
               : body.content;
             addMessage(deps.db, session.id, "user", body.content);
-            const reply = await runCliAgent(cli, prompt);
+            const reply = await runCliAgent(cli, prompt, getSetting(deps.db, "agent.model") || undefined);
             addMessage(deps.db, session.id, "assistant", reply);
             touchSession(deps.db, session.id);
             return json({ data: { reply, compacted: false } });
