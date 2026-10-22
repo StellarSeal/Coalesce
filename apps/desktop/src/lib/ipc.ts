@@ -3,6 +3,9 @@ import type {
   ChatSession,
   ChatMessage,
   AgentTask,
+  PteroAccessPoint,
+  PteroServerSummary,
+  ProviderStatus,
 } from "@coalesce/shared";
 
 // Check if running inside Tauri webview
@@ -231,4 +234,93 @@ export function connectAgentEvents(onEvent: (event: AgentEventPayload) => void):
     }
   };
   return () => ws.close();
+}
+
+// --- Onboarding (Act 2) ---
+
+export async function providerStatus(): Promise<ProviderStatus> {
+  const res = await req<{ data: ProviderStatus }>("/provider/status");
+  return res.data;
+}
+
+export interface ProviderCheckInput {
+  provider?: string;
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string | null;
+}
+
+export async function providerCheck(
+  input: ProviderCheckInput
+): Promise<{ ok: boolean; detail: string }> {
+  const res = await req<{ data: { ok: boolean; detail: string } }>("/provider/check", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+export interface ProviderConfigInput {
+  provider: string;
+  apiKey: string;
+  model: string;
+  baseUrl?: string | null;
+}
+
+export async function providerConfig(input: ProviderConfigInput): Promise<ProviderStatus> {
+  const res = await req<{ data: ProviderStatus }>("/provider/config", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+/** Wrap a secret as a JWT and store it in Windows Credential Manager (daemon-side). */
+export async function storeCredential(ref: string, secret: string): Promise<void> {
+  await req("/credentials", { method: "POST", body: JSON.stringify({ ref, secret }) });
+}
+
+export interface PteroConnectInput {
+  panelUrl: string;
+  clientKeyRef: string;
+  appKeyRef?: string | null;
+}
+
+export interface PteroConnectResult {
+  servers: PteroServerSummary[];
+  appKeyUsed: boolean;
+  appKeyError?: string;
+}
+
+export async function pteroConnect(input: PteroConnectInput): Promise<PteroConnectResult> {
+  const res = await req<{ data: PteroConnectResult }>("/pterodactyl/connect", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+export async function listAccessPoints(): Promise<PteroAccessPoint[]> {
+  const res = await req<{ data: PteroAccessPoint[] }>("/access-points");
+  return res.data;
+}
+
+export interface AddAccessPointInput {
+  name: string;
+  panelUrl: string;
+  clientKeyRef: string;
+  appKeyRef?: string | null;
+}
+
+export async function addAccessPoint(input: AddAccessPointInput): Promise<PteroAccessPoint> {
+  const res = await req<{ data: PteroAccessPoint }>("/access-points", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+export async function deleteAccessPoint(id: number): Promise<boolean> {
+  const res = await fetch(`${BASE_URL}/access-points/${id}`, { method: "DELETE" });
+  return res.status === 204;
 }

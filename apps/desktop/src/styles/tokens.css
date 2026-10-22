@@ -457,3 +457,430 @@ button {
   gap: 10px;
   margin-top: 8px;
 }
+
+/* ================================================== */
+/* Act 2: motion, hidden scrollbars, tabs & tiling,   */
+/* boot splash, wizard                                */
+/* ================================================== */
+
+/* Hide scrollbars everywhere; scrolling stays functional (WebView2 = Chromium). */
+* {
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+/* --- Motion primitives --- */
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes msg-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes modal-in {
+  from { opacity: 0; transform: scale(0.96) translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+@keyframes bar-grow {
+  from { width: 4%; }
+  to { width: 100%; }
+}
+
+@keyframes boot-out {
+  to { opacity: 0; visibility: hidden; }
+}
+
+@keyframes drop-pulse {
+  0%, 100% { opacity: 0.9; }
+  50% { opacity: 0.4; }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+button {
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease,
+    opacity 0.12s ease, transform 0.1s ease;
+}
+
+.message-box {
+  animation: msg-in 0.18s ease-out both;
+}
+
+.modal-overlay {
+  animation: fade-in 0.15s ease-out;
+}
+
+.modal-card {
+  animation: modal-in 0.18s ease-out;
+}
+
+.sidebar-item {
+  transition: background-color 0.12s ease, color 0.12s ease, transform 0.12s ease;
+}
+
+.sidebar-item:hover {
+  transform: translateX(2px);
+}
+
+.sidebar-item:active {
+  transform: translateX(0);
+}
+
+.badge {
+  transition: border-color 0.3s ease, color 0.3s ease;
+}
+
+.composer-btn {
+  transition: opacity 0.15s ease, transform 0.1s ease;
+}
+
+.composer-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+
+/* --- Session tab bar & drag-to-tile --- */
+
+.tab-bar {
+  display: flex;
+  gap: 2px;
+  padding: 6px 12px 0;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 11px;
+  color: var(--text-dim);
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  cursor: pointer;
+  white-space: nowrap;
+  max-width: 180px;
+  transition: color 0.12s ease, background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.tab .tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab:hover {
+  color: var(--text-main);
+  background: var(--bg-hover);
+}
+
+.tab.active {
+  color: var(--text-main);
+  background: var(--bg-app);
+  border-color: var(--border-subtle);
+  font-weight: 600;
+}
+
+.tab.tiled {
+  color: var(--accent);
+}
+
+.tab.dragging {
+  opacity: 0.5;
+}
+
+.tab-close {
+  font-size: 10px;
+  color: var(--text-dim);
+  padding: 0 2px;
+}
+
+.tab-close:hover {
+  color: var(--danger);
+}
+
+.tab-dropzone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+  background: var(--accent-muted);
+  border: 1px solid var(--accent);
+  animation: drop-pulse 0.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.tab-dropzone.left {
+  left: -6px;
+  border-radius: 3px 0 0 3px;
+}
+
+.tab-dropzone.right {
+  right: -6px;
+  border-radius: 0 3px 3px 0;
+}
+
+/* --- Horizontal tiling (word-wrap re-flows via min-width: 0) --- */
+
+.tile-row {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tile-pane {
+  flex: 1 1 0;
+  min-width: 0; /* lets bubbles shrink + re-wrap instead of overflowing */
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.tile-pane:last-child {
+  border-right: none;
+}
+
+.tile-pane .transcript {
+  padding: 12px;
+  gap: 10px;
+}
+
+.tile-pane .message-box {
+  max-width: 92%;
+}
+
+.tile-pane-header {
+  padding: 6px 12px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.tile-pane-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-pane-hint {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+/* --- Boot splash --- */
+
+.boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--bg-app);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  animation: boot-out 0.4s ease 1.2s forwards;
+}
+
+.boot-logo {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: 0.35em;
+  text-indent: 0.35em;
+  color: var(--text-main);
+  animation: msg-in 0.5s ease-out both;
+}
+
+.boot-sub {
+  font-size: 11px;
+  color: var(--text-dim);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  animation: fade-in 0.6s ease 0.3s both;
+}
+
+.boot-lines {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 80px;
+}
+
+.boot-line {
+  font-size: 11px;
+  color: var(--success);
+  opacity: 0;
+  animation: msg-in 0.25s ease-out both;
+}
+
+.boot-bar {
+  width: 220px;
+  height: 2px;
+  background: var(--border-subtle);
+  border-radius: 1px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.boot-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  animation: bar-grow 1.2s ease-in-out both;
+}
+
+/* --- Onboarding wizard --- */
+
+.wizard-steps {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+}
+
+.wstep.active {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.wstep-sep {
+  color: var(--border-strong);
+}
+
+.wizard-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wizard-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.preset-card {
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-card);
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.12s ease, background-color 0.12s ease;
+}
+
+.preset-card:hover {
+  transform: translateY(-1px);
+}
+
+.preset-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-muted);
+}
+
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  min-height: 14px;
+}
+
+.spinner {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.server-list {
+  max-height: 140px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.server-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  padding: 4px 8px;
+  background: var(--bg-card);
+  border-radius: 3px;
+  color: var(--text-muted);
+  animation: msg-in 0.15s ease-out both;
+}
+
+.ap-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  padding: 5px 8px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  margin-bottom: 4px;
+}
+
+/* --- Reduced motion: respect the OS setting --- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

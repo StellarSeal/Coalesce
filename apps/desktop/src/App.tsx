@@ -23,6 +23,30 @@ import { Composer } from "./components/Composer";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
 import { SetupModal } from "./components/SetupModal";
 import { DocsViewerModal } from "./components/DocsViewerModal";
+import { BootSplash } from "./components/BootSplash";
+import { SessionTabs, type TileState } from "./components/SessionTabs";
+import { OnboardingWizard } from "./components/OnboardingWizard";
+
+/** Read-only side pane used when two sessions are tiled side-by-side. */
+function TilePane({
+  session,
+  messages,
+  onFocus,
+}: {
+  session: ChatSession;
+  messages: ChatMessage[];
+  onFocus: () => void;
+}) {
+  return (
+    <div className="tile-pane">
+      <div className="tile-pane-header" onClick={onFocus}>
+        <span className="tile-pane-title">{session.title}</span>
+        <span className="tile-pane-hint">click to focus</span>
+      </div>
+      <Transcript messages={messages} loading={false} />
+    </div>
+  );
+}
 
 export default function App() {
   const [servers, setServers] = useState<ServerProfile[]>([]);
@@ -42,6 +66,12 @@ export default function App() {
   const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null);
   const [showSetupModal, setShowSetupModal] = useState(false);
   const [showDocsModal, setShowDocsModal] = useState(false);
+
+  // Act 2: boot animation, first-time wizard, tab tiling
+  const [booting, setBooting] = useState(true);
+  const [showWizard, setShowWizard] = useState(false);
+  const [tile, setTile] = useState<TileState | null>(null);
+  const [tiledMessages, setTiledMessages] = useState<ChatMessage[]>([]);
 
   // Check daemon health
   const checkHealth = useCallback(async () => {
@@ -149,6 +179,42 @@ export default function App() {
       setMessages([]);
     }
   }, [activeSession, refreshMessages]);
+
+  // Boot animation done → first-time check
+  const handleBootDone = useCallback(() => {
+    setBooting(false);
+    if (localStorage.getItem("coalesce.onboarded") !== "1") setShowWizard(true);
+  }, []);
+
+  const handleWizardDone = useCallback(() => {
+    localStorage.setItem("coalesce.onboarded", "1");
+    setShowWizard(false);
+    refreshServers();
+  }, [refreshServers]);
+
+  // Tiling: the mirrored session shown beside the active one
+  const tiledSession = tile ? sessions.find((s) => s.id === tile.sessionId) ?? null : null;
+
+  // Tiled pane mirror: load on tile change; refresh alongside the active transcript.
+  useEffect(() => {
+    if (!tile) {
+      setTiledMessages([]);
+      return;
+    }
+    listMessages(tile.sessionId).then(setTiledMessages).catch(() => setTiledMessages([]));
+  }, [tile, messages.length]);
+
+  // Tiled session vanished (deleted) → drop the tile.
+  useEffect(() => {
+    if (tile && !tiledSession) setTile(null);
+  }, [tile, tiledSession]);
+
+  // Clicking a tiled pane swaps focus with the active session.
+  const handleFocusTile = useCallback(() => {
+    if (!tile || !activeSession || !tiledSession) return;
+    setActiveSession(tiledSession);
+    setTile({ sessionId: activeSession.id, side: tile.side });
+  }, [tile, activeSession, tiledSession]);
 
   const handleAddServer = async (
     name: string,
@@ -295,7 +361,40 @@ export default function App() {
           </div>
         </header>
 
-        <Transcript messages={messages} loading={loading} />
+        <SessionTabs
+          sessions={sessions}
+          activeSession={activeSession}
+          tile={tile}
+          onSelect={setActiveSession}
+          onTile={(sessionId, side) => setTile({ sessionId, side })}
+          onUntile={() => setTile(null)}
+        />
+
+        {tile && tiledSession ? (
+          <div className="tile-row">
+            {tile.side === "left" ? (
+              <>
+                <TilePane
+                  session={tiledSession}
+                  messages={tiledMessages}
+                  onFocus={handleFocusTile}
+                />
+                <Transcript messages={messages} loading={loading} />
+              </>
+            ) : (
+              <>
+                <Transcript messages={messages} loading={loading} />
+                <TilePane
+                  session={tiledSession}
+                  messages={tiledMessages}
+                  onFocus={handleFocusTile}
+                />
+              </>
+            )}
+          </div>
+        ) : (
+          <Transcript messages={messages} loading={loading} />
+        )}
 
         <Composer
           onSend={handleSendMessage}
@@ -331,6 +430,10 @@ export default function App() {
           onDocUpdated={() => refreshWorkspace(activeServer.uuid)}
         />
       )}
+
+      {showWizard && <OnboardingWizard onDone={handleWizardDone} />}
+
+      {booting && <BootSplash onDone={handleBootDone} />}
     </div>
   );
 }
