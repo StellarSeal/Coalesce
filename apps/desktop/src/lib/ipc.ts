@@ -251,6 +251,10 @@ export interface AgentEventPayload {
   ok?: boolean;
   status?: string;
   summary?: string;
+  runId?: string;
+  toolCallId?: string;
+  seq?: number;
+  ts?: string;
 }
 
 export function connectAgentEvents(onEvent: (event: AgentEventPayload) => void): () => void {

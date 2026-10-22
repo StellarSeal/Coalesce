@@ -187,7 +187,7 @@ export async function runSessionTurn(
       compacted = true;
     }
     addMessage(db, sessionId, "user", userMessage);
-    emitAgentEvent({ type: "agent:task_start", taskId: sessionId, serverUuid: ctx.uuid, prompt: userMessage });
+    emitAgentEvent({ type: "agent:task_start", taskId: sessionId, serverUuid: ctx.uuid, prompt: userMessage, runId });
     const messages: LoopMessage[] = [
       { role: "system", content: buildSessionSystemPrompt(db, ctx.ws, ctx.uuid) },
       ...historyToProviderMessages(db, sessionId),
@@ -217,7 +217,7 @@ export async function runSessionTurn(
     if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []));
     setContextTokens(db, sessionId, sessionTokens(db, sessionId));
     touchSession(db, sessionId);
-    emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: reply.slice(0, 500) });
+    emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: reply.slice(0, 500), runId });
     return { reply, compacted };
   } catch (e) {
     runState = "failed";

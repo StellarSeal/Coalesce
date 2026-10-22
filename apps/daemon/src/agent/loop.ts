@@ -58,6 +58,7 @@ export async function runToolLoop(
           taskId,
           tool: tc.function.name,
           argsPreview: JSON.stringify(args).slice(0, 200),
+          toolCallId: tc.id,
         });
       }
       const result = await runTool(tc.function.name, args, ctx);
@@ -67,6 +68,7 @@ export async function runToolLoop(
           taskId,
           tool: tc.function.name,
           ok: !result.startsWith("tool error") && !result.startsWith("BLOCKED"),
+          toolCallId: tc.id,
         });
       }
       const toolMsg: LoopMessage = { role: "tool", content: result, tool_call_id: tc.id };
