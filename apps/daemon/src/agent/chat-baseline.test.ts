@@ -9,7 +9,8 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, readFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// Characterization checks: PASS confirms a current defect, not a fixed product.
+// Baseline checks: most PASS results confirm a current defect, not a fixed product.
+// The console-command test asserts fixed (desired) behavior.
 test("workspace slug collision reproduced", () => {
  expect(slugify("12345678-abcd-1111")).toBe(slugify("12345678-abcd-2222"));
 });
@@ -24,16 +25,22 @@ test("SQLite foreign keys are disabled; deleted sessions accept orphan messages"
   expect(listMessages(db, s.id)).toHaveLength(1);
  } finally { db.close(); }
 });
-test("console command executes without destructive confirmation", async () => {
+test("console command requires destructive confirmation", async () => {
  let calls = 0;
- const ctx = {uuid:"fake-server",confirmDestructive:false,client:{sendCommand: async () => { calls++; }}} as any;
- expect(await runTool("send_command", {command:"stop"}, ctx)).toBe("sent: stop");
+ const client = { sendCommand: async () => { calls++; } };
+ const unconfirmed = { uuid: "fake-server", confirmDestructive: false, client } as any;
+ expect(await runTool("send_command", { command: "stop" }, unconfirmed)).toBe(
+  "BLOCKED: destructive operation requires task.confirmDestructive=true from the operator."
+ );
+ expect(calls).toBe(0);
+ const confirmed = { uuid: "fake-server", confirmDestructive: true, client } as any;
+ expect(await runTool("send_command", { command: "stop" }, confirmed)).toBe("sent: stop");
  expect(calls).toBe(1);
 });
 test("malformed JSON becomes empty args and invokes tool", async () => {
  let requests = 0; let received: unknown;
- const provider = {chat: async () => ++requests === 1 ? {role:"assistant",content:null,tool_calls:[{id:"fake-call",function:{name:"send_command",arguments:"{"}}]} : {role:"assistant",content:"done"}} as any;
- const ctx = {uuid:"fake-server",confirmDestructive:false,client:{sendCommand:async (_uuid: string, command: string) => {received=command;}}} as any;
+ const provider = {chat: async () => ++requests === 1 ? {role:"assistant",content:null,tool_calls:[{id:"fake-call",function:{name:"read_file",arguments:"{"}}]} : {role:"assistant",content:"done"}} as any;
+ const ctx = {uuid:"fake-server",confirmDestructive:false,client:{readFile:async (_uuid: string, path: string) => {received=path;}}} as any;
  await runToolLoop(provider, ctx, [{role:"user",content:"fake"}]);
  expect(received).toBe("");
 });
@@ -44,10 +51,10 @@ test("completed tool transcript is lost after subsequent provider failure", asyn
   const docsDir=join(root,"docs"); mkdirSync(docsDir);
   const s=createSession(db,"fake-server");
   const provider={chat:async () => {
-   if (++requests===1) return {role:"assistant",content:null,tool_calls:[{id:"fake-call",function:{name:"send_command",arguments:JSON.stringify({command:"fake"})}}]};
+   if (++requests===1) return {role:"assistant",content:null,tool_calls:[{id:"fake-call",function:{name:"read_file",arguments:JSON.stringify({path:"server.properties"})}}]};
    throw new Error("mock provider failure");
   }} as any;
-  const ctx={uuid:"fake-server",confirmDestructive:false,client:{sendCommand:async () => {executed++;}},ws:{root,docsDir,filesDir:join(root,"files"),setupFile:join(root,"absent.json")}} as any;
+  const ctx={uuid:"fake-server",confirmDestructive:false,client:{readFile:async () => {executed++; return "fake contents";}},ws:{root,docsDir,filesDir:join(root,"files"),setupFile:join(root,"absent.json")}} as any;
   await expect(runSessionTurn({db,provider,ctx,sessionId:s.id},"fixture")).rejects.toThrow("mock provider failure");
   expect(executed).toBe(1);
   expect(listMessages(db,s.id).map(m=>m.role)).toEqual(["user"]);

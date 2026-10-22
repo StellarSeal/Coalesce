@@ -1,5 +1,6 @@
 // Agent tool registry. Each tool: OpenAI function schema + runner against Pterodactyl/SQLite.
-// Destructive tools (write_file, power) are gated by ctx.confirmDestructive.
+// Destructive tools (write_file, power, send_command) are gated by ctx.confirmDestructive.
+// Console commands are gated blanket — no substring-based safe-command heuristic.
 
 import type OpenAI from "openai";
 import type { Db } from "../db";
@@ -70,11 +71,16 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
-    schema: fn("send_command", "Send a console command to the running server (e.g. /reload confirm).", {
-      type: "object",
-      properties: { command: { type: "string" } },
-      required: ["command"],
-    }),
+    schema: fn(
+      "send_command",
+      "Send a console command to the running server (e.g. /reload confirm). DESTRUCTIVE — requires operator confirmation.",
+      {
+        type: "object",
+        properties: { command: { type: "string" } },
+        required: ["command"],
+      }
+    ),
+    destructive: true,
     async run(args, ctx) {
       await ctx.client.sendCommand(ctx.uuid, str(args.command));
       return `sent: ${str(args.command)}`;
