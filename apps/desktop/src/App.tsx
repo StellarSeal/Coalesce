@@ -65,7 +65,9 @@ export default function App() {
   const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loading, setLoading] = useState(false);
+  // Per-session turn state: a running turn blocks only its own session —
+  // other sessions stay operable and switching loads their transcript.
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [daemonOnline, setDaemonOnline] = useState(false);
 
   const [logs, setLogs] = useState<string[]>([]);
@@ -91,6 +93,16 @@ export default function App() {
   const [models, setModels] = useState<string[]>([]);
   // Free-text model entry — CLIs without a `model list` subcommand (e.g. goose)
   const [modelInput, setModelInput] = useState("");
+
+  // Busy-set write helper + derived flag for the active session.
+  const setBusySession = (id: string, on: boolean) =>
+    setBusy((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  const activeBusy = activeSession !== null && busy.has(activeSession.id);
 
   // Check daemon health
   const checkHealth = useCallback(async () => {
@@ -174,7 +186,9 @@ export default function App() {
   // Skipped mid-turn — the send path refetches on completion anyway.
   const resyncRef = useRef<() => void>(() => {});
   resyncRef.current = () => {
-    if (activeSession && !loading) refreshMessages(activeSession.id);
+    // Skipped while the active session runs a turn — the send path refetches
+    // on completion; a mid-turn refetch would drop the optimistic message.
+    if (activeSession && !busy.has(activeSession.id)) refreshMessages(activeSession.id);
   };
 
   // Init
@@ -218,15 +232,23 @@ export default function App() {
     }
   }, [activeServer, refreshSessions, refreshWorkspace]);
 
-  // Session switch — skipped while a turn is in flight: the send path's
-  // setActiveSession must not wipe the optimistic user message.
+  // Session switch — load the target transcript (busy or idle: durable rows
+  // so far beat a stale foreign transcript). One exception: the send path
+  // activating a fresh session keeps its optimistic user message.
+  const skipNextLoadRef = useRef<string | null>(null);
   useEffect(() => {
-    if (activeSession && !loading) {
-      refreshMessages(activeSession.id);
-    } else if (!activeSession) {
+    if (!activeSession) {
       setMessages([]);
+      return;
     }
-  }, [activeSession, loading, refreshMessages]);
+    if (skipNextLoadRef.current === activeSession.id) {
+      skipNextLoadRef.current = null;
+      return;
+    }
+    refreshMessages(activeSession.id);
+    // activeBusy in deps: turn end (busy flip) refetches the canonical
+    // transcript, replacing the optimistic message.
+  }, [activeSession, activeBusy, refreshMessages]);
 
   // Boot animation done → first-time check
   const handleBootDone = useCallback(() => {
@@ -332,7 +354,7 @@ export default function App() {
   const activity = sessionEvents.length > 0 ? sessionEvents[sessionEvents.length - 1] : null;
   // Streamed text renders only for the active session's running turn.
   const activeLiveText =
-    loading && liveText && activeSession && liveText.sessionId === activeSession.id
+    activeBusy && liveText && liveText.sessionId === activeSession?.id
       ? liveText.text
       : undefined;
 
@@ -429,6 +451,7 @@ export default function App() {
       try {
         session = await createSession(activeServer.uuid, "Chat");
         setSessions((prev) => [session!, ...prev]);
+        skipNextLoadRef.current = session.id; // keep the optimistic message below
         setActiveSession(session);
       } catch (err) {
         alert(`Failed to create session: ${err instanceof Error ? err.message : String(err)}`);
@@ -436,7 +459,7 @@ export default function App() {
       }
     }
     const sessionId = session.id;
-    setLoading(true);
+    setBusySession(sessionId, true);
 
     const tempUserMsg: ChatMessage = {
       id: Date.now(),
@@ -466,14 +489,14 @@ export default function App() {
       };
       setMessages((prev) => [...prev, errMsg]);
     } finally {
-      setLoading(false);
+      setBusySession(sessionId, false);
       setLiveText(null);
     }
   };
 
   const handleCompact = async () => {
     if (!activeSession) return;
-    setLoading(true);
+    setBusySession(activeSession.id, true);
     try {
       await compactSession(activeSession.id);
       await refreshMessages(activeSession.id);
@@ -481,7 +504,7 @@ export default function App() {
     } catch (err) {
       alert(`Compaction failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
-      setLoading(false);
+      setBusySession(activeSession.id, false);
     }
   };
 
@@ -553,11 +576,11 @@ export default function App() {
                   messages={tiledMessages}
                   onFocus={handleFocusTile}
                 />
-                <Transcript messages={messages} loading={loading} activity={activity} liveText={activeLiveText} />
+                <Transcript messages={messages} loading={activeBusy} activity={activity} liveText={activeLiveText} />
               </>
             ) : (
               <>
-                <Transcript messages={messages} loading={loading} activity={activity} liveText={activeLiveText} />
+                <Transcript messages={messages} loading={activeBusy} activity={activity} liveText={activeLiveText} />
                 <TilePane
                   session={tiledSession}
                   messages={tiledMessages}
@@ -567,13 +590,13 @@ export default function App() {
             )}
           </div>
         ) : (
-          <Transcript messages={messages} loading={loading} activity={activity} liveText={activeLiveText} />
+          <Transcript messages={messages} loading={activeBusy} activity={activity} liveText={activeLiveText} />
         )}
 
         <Composer
           onSend={handleSendMessage}
           onCompact={handleCompact}
-          disabled={!activeServer || loading}
+          disabled={!activeServer || activeBusy}
           contextTokens={activeSession?.contextTokens ?? 0}
         />
 
