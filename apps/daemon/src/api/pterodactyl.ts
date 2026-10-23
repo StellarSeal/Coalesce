@@ -17,6 +17,11 @@ export class PterodactylClient {
   private async req<T = unknown>(path: string, init?: RequestInit): Promise<T> {
     const res = await fetch(`${this.panelUrl}/api/client${path}`, {
       ...init,
+      // Per-request deadline: a hung panel call must reject, not hold the turn
+      // (and its session lock) forever. Caller signals compose with the deadline.
+      signal: init?.signal
+        ? AbortSignal.any([init.signal, AbortSignal.timeout(30_000)])
+        : AbortSignal.timeout(30_000),
       headers: {
         Authorization: `Bearer ${this.clientToken}`,
         "Content-Type": "application/json",
@@ -271,6 +276,7 @@ export class PterodactylClient {
 
 async function appReq<T>(panelUrl: string, appKey: string, path: string): Promise<T> {
   const res = await fetch(`${panelUrl}/api/application${path}`, {
+    signal: AbortSignal.timeout(30_000),
     headers: { Authorization: `Bearer ${appKey}`, Accept: "application/json" },
   });
   if (!res.ok) throw new Error(`Pterodactyl application ${path}: ${res.status} ${await res.text()}`);
@@ -308,6 +314,7 @@ export async function listClientServers(
   clientKey: string
 ): Promise<PteroServerSummary[]> {
   const res = await fetch(`${panelUrl}/api/client/servers`, {
+    signal: AbortSignal.timeout(30_000),
     headers: { Authorization: `Bearer ${clientKey}`, Accept: "application/json" },
   });
   if (!res.ok) throw new Error(`Pterodactyl client /servers: ${res.status} ${await res.text()}`);

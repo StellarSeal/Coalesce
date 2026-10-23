@@ -4,8 +4,8 @@
 import { test, expect } from "bun:test";
 import { initDb } from "../db/index";
 import type { Db } from "../db";
-import { createSession, createRun, upsertServer } from "../db/queries";
-import { runSessionTurn, isSessionBusy, type SessionDeps } from "./index";
+import { createSession, createRun, upsertServer, setSetting } from "../db/queries";
+import { runSessionTurn, withSessionLock, SessionBusyError, isSessionBusy, type SessionDeps } from "./index";
 import { startIpcServer } from "../ipc/server";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -125,6 +125,62 @@ test("turn messages link to their run row", async () => {
       .get(s.id) as { n: number };
     expect(unlinked.n).toBe(0); // every message of the turn is attributed
   } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("withSessionLock conflicts concurrently, releases on throw, ignores other sessions", async () => {
+  const db = initDb(":memory:");
+  try {
+    await expect(withSessionLock("s", async () => { throw new Error("boom"); })).rejects.toThrow("boom");
+    expect(isSessionBusy("s")).toBe(false); // a thrown action (snapshot/createRun) must not leak the lock
+    let release!: () => void;
+    const barrier = new Promise<void>((r) => { release = r; });
+    const first = withSessionLock("s", () => barrier.then(() => "first" as const));
+    const second = withSessionLock("s", async () => "second");
+    await expect(second).rejects.toThrow(SessionBusyError);
+    await expect(withSessionLock("other", async () => "ok")).resolves.toBe("ok"); // other sessions unaffected
+    release();
+    await expect(first).resolves.toBe("first");
+    expect(isSessionBusy("s")).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+
+test("cli turn conflicts with an active native turn (409), nothing persisted", async () => {
+  const db = initDb(":memory:");
+  const root = mkdtempSync(join(tmpdir(), "coalesce-cli-busy-"));
+  const server = startIpcServer(
+    { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error", ipcToken: "", devNoAuth: true },
+    { db, shutdown: () => {} }
+  );
+  try {
+    mkdirSync(join(root, "docs"));
+    upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "fake-server", credentialsRef: "r" });
+    const s = createSession(db, "fake-server");
+    setSetting(db, "agent.cli", "claude"); // CLI branch must take the same lock
+    let release!: () => void;
+    const barrier = new Promise<void>((r) => { release = r; });
+    const provider = { chat: async () => { await barrier; return { role: "assistant", content: "reply" }; } };
+    const turn = runSessionTurn(mkDeps(db, root, provider, s.id), "hold");
+    const base = `http://localhost:${server.port}`;
+    const busy = await fetch(`${base}/sessions/${s.id}/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: "cli turn" }),
+    });
+    expect(busy.status).toBe(409);
+    const persisted = db
+      .query("SELECT COUNT(*) AS n FROM chat_messages WHERE content = ?")
+      .get("cli turn") as { n: number };
+    expect(persisted.n).toBe(0); // rejected before any write
+    release();
+    await turn;
+    expect(isSessionBusy(s.id)).toBe(false);
+  } finally {
+    server.stop();
     db.close();
     rmSync(root, { recursive: true, force: true });
   }

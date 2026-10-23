@@ -14,7 +14,7 @@ import { buildCliContextPrefix } from "../agent/policy";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
-import { runSessionTurn, compactSession, SessionBusyError, isSessionBusy } from "../session";
+import { runSessionTurn, compactSession, withSessionLock, SessionBusyError, isSessionBusy } from "../session";
 import type { AgentTask } from "@coalesce/shared";
 import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
 
@@ -332,14 +332,26 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             if (!getServer(deps.db, session.serverUuid)) {
               return json({ error: `no server profile for uuid ${session.serverUuid}` }, 404);
             }
-            const wsRow = getWorkspace(deps.db, session.serverUuid);
-            const setup = wsRow ? readSetup(openWorkspace(wsRow.path)) : {};
-            const prompt = `${buildCliContextPrefix(session.serverUuid, setup)}\n\n[Task]\n${body.content}`;
-            addMessage(deps.db, session.id, "user", body.content);
-            const reply = await runCliAgent(cli, prompt, getSetting(deps.db, "agent.model") || undefined);
-            addMessage(deps.db, session.id, "assistant", reply);
-            touchSession(deps.db, session.id);
-            return json({ data: { reply, compacted: false } });
+            // Same per-session lock as native turns: a concurrent send/compact
+            // must conflict (409) instead of interleaving persisted messages.
+            try {
+              const reply = await withSessionLock(session.id, async () => {
+                const wsRow = getWorkspace(deps.db, session.serverUuid);
+                const setup = wsRow ? readSetup(openWorkspace(wsRow.path)) : {};
+                const prompt = `${buildCliContextPrefix(session.serverUuid, setup)}\n\n[Task]\n${body.content}`;
+                addMessage(deps.db, session.id, "user", body.content);
+                const reply = await runCliAgent(cli, prompt, getSetting(deps.db, "agent.model") || undefined);
+                addMessage(deps.db, session.id, "assistant", reply);
+                touchSession(deps.db, session.id);
+                return reply;
+              });
+              return json({ data: { reply, compacted: false } });
+            } catch (e) {
+              if (e instanceof SessionBusyError) {
+                return json({ error: "session busy - wait for the active turn to finish" }, 409);
+              }
+              throw e;
+            }
           }
           let built: Awaited<ReturnType<typeof buildAgentContext>>;
           try {
