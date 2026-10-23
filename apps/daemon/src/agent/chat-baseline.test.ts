@@ -38,12 +38,16 @@ test("console command requires destructive confirmation", async () => {
  expect((await runTool("send_command", { command: "stop" }, confirmed)).content).toBe("sent: stop");
  expect(calls).toBe(1);
 });
-test("malformed JSON becomes empty args and invokes tool", async () => {
- let requests = 0; let received: unknown;
+test("malformed tool arguments are rejected without dispatch", async () => {
+ let requests = 0; let received: string | undefined;
  const provider = {chat: async () => ++requests === 1 ? {role:"assistant",content:null,tool_calls:[{id:"fake-call",function:{name:"read_file",arguments:"{"}}]} : {role:"assistant",content:"done"}} as any;
  const ctx = {uuid:"fake-server",confirmDestructive:false,client:{readFile:async (_uuid: string, path: string) => {received=path;}}} as any;
- await runToolLoop(provider, ctx, [{role:"user",content:"fake"}]);
- expect(received).toBe("");
+ const { newMessages } = await runToolLoop(provider, ctx, [{role:"user",content:"fake"}]);
+ expect(received).toBeUndefined(); // the tool was never invoked
+ const toolMsg = newMessages.find((m) => m.role === "tool") as { ok?: boolean; content?: string; tool_call_id?: string };
+ expect(toolMsg.ok).toBe(false);
+ expect(toolMsg.content).toContain("malformed");
+ expect(toolMsg.tool_call_id).toBe("fake-call");
 });
 test("tool transcript survives a later provider failure", async () => {
  const db = initDb(":memory:"); const root=mkdtempSync(join(tmpdir(),"coalesce-baseline-"));

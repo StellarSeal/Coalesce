@@ -65,22 +65,30 @@ export async function runToolLoop(
       break;
     }
     for (const tc of toolCalls as { id: string; function: { name: string; arguments: string } }[]) {
-      let args: Record<string, unknown> = {};
+      let args: Record<string, unknown> | null = null;
       try {
-        args = JSON.parse(tc.function.arguments || "{}");
+        const parsed = JSON.parse(tc.function.arguments || "{}");
+        if (parsed && typeof parsed === "object") args = parsed as Record<string, unknown>;
       } catch {
-        // empty args
+        // malformed — handled below, never dispatched
       }
       if (taskId) {
         emitAgentEvent({
           type: "agent:tool",
           taskId,
           tool: tc.function.name,
-          argsPreview: JSON.stringify(args).slice(0, 200),
+          argsPreview: args ? JSON.stringify(args).slice(0, 200) : "(malformed arguments)",
           toolCallId: tc.id,
         });
       }
-      const { ok, content: result } = await runTool(tc.function.name, args, ctx);
+      // Unparseable or non-object arguments are never dispatched to the tool —
+      // an explicit failure result is recorded instead of a blind empty-args call.
+      const { ok, content: result } = args
+        ? await runTool(tc.function.name, args, ctx)
+        : {
+            ok: false as const,
+            content: "error: malformed tool arguments (unparseable JSON) — not dispatched",
+          };
       if (taskId) {
         emitAgentEvent({
           type: "agent:tool_result",
