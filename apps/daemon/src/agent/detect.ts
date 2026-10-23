@@ -68,33 +68,69 @@ export const AGENT_CLIS: AgentCliDef[] = [
   },
 ];
 
-/** Probe PATH for each known agent CLI. Sync — called from IPC routes. */
-export function detectAgents(): AgentCliInfo[] {
-  return AGENT_CLIS.map((a) => {
-    const path = Bun.which(a.cmd) ?? null;
-    let version: string | null = null;
-    if (path) {
-      // cmd /c shim: npm installs ship .cmd wrappers that Bun.spawn can't exec directly.
-      const v = Bun.spawnSync(["cmd", "/c", a.cmd, "--version"], { stdout: "pipe", stderr: "ignore" });
-      version = v.exitCode === 0 ? v.stdout.toString().trim().split("\n")[0] || null : null;
-    }
-    return { id: a.id, name: a.name, installed: path !== null, version, path };
+/**
+ * Bounded async child probe (I5): drain both pipes concurrently while the
+ * child runs, kill at the deadline. A timeout reports code null - callers
+ * decide what that means. The old spawnSync blocked the event loop ~0.5-1s
+ * per CLI and stalled every concurrent request with it.
+ */
+async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string }> {
+  // cmd /c shim: npm installs ship .cmd wrappers Bun.spawn can't exec directly.
+  const proc = Bun.spawn(["cmd", "/c", ...cmd], { stdout: "pipe", stderr: "pipe" });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill();
+  }, timeoutMs);
+  try {
+    const [out] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    const code = await proc.exited;
+    return { code: timedOut ? null : code, stdout: out };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let detectCache: Promise<AgentCliInfo[]> | undefined;
+
+/**
+ * Probe PATH for each known agent CLI - all five concurrently, one round trip.
+ * ponytail: the successful aggregate is cached for the app lifetime - installed
+ * CLI changes need a restart; add an explicit refresh only when requested.
+ */
+export function detectAgents(): Promise<AgentCliInfo[]> {
+  detectCache ??= Promise.all(
+    AGENT_CLIS.map(async (a) => {
+      const path = Bun.which(a.cmd) ?? null;
+      let version: string | null = null;
+      if (path) {
+        // A missing/failed/timed-out probe is version null - NOT installed false
+        // (Bun.which resolved the binary; only the version string is unknown).
+        const r = await probe([a.cmd, "--version"], 3_000);
+        version = r.code === 0 ? r.stdout.trim().split("\n")[0] || null : null;
+      }
+      return { id: a.id, name: a.name, installed: path !== null, version, path };
+    })
+  );
+  void detectCache.catch(() => {
+    detectCache = undefined; // unexpected aggregate failure: retry on next call
   });
+  return detectCache;
 }
 
 /**
- * Best-effort model listing for a CLI.
- * ponytail: listing subcommands drift per CLI/version — first command that
- * prints lines wins; empty list just hides the model picker.
+ * Best-effort model listing for a CLI. NOT cached - listings may depend on
+ * external CLI config. Candidates stay sequential (first command that
+ * prints lines wins); empty list just hides the model picker.
+ * ponytail: listing subcommands drift per CLI/version.
  */
 export async function listAgentModels(id: string): Promise<string[]> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
   for (const cmdArgs of def.listModelsCmds) {
-    const r = Bun.spawnSync(["cmd", "/c", def.cmd, ...cmdArgs], { stdout: "pipe", stderr: "pipe" });
-    if (r.exitCode !== 0) continue;
+    const r = await probe([def.cmd, ...cmdArgs], 10_000);
+    if (r.code !== 0) continue;
     const lines = r.stdout
-      .toString()
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);

@@ -152,7 +152,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       },
       // --- Act 2: onboarding — provider, credentials, Pterodactyl, access points ---
       "/agents/detect": {
-        GET: () => json({ data: detectAgents() }),
+        GET: async () => json({ data: await detectAgents() }),
       },
       "/agents/select": {
         POST: async (req) => {
