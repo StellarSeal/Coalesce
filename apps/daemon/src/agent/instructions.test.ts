@@ -16,6 +16,10 @@ import { join } from "node:path";
 
 const UUID = "aaaa1111-2222-3333-4444-555566667777";
 
+// Route tests use ensureWorkspace → redirect the workspace root to a temp dir
+// so nothing is created inside the repository.
+process.env.COALESCE_WORKSPACES = mkdtempSync(join(tmpdir(), "coalesce-i5-ws-"));
+
 function tmpRoot(): string {
   return mkdtempSync(join(tmpdir(), "coalesce-i5-"));
 }

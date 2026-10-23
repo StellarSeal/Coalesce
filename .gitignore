@@ -6,6 +6,7 @@ target/
 *.sqlite
 *.db-shm
 *.db-wal
+workspaces/
 .env
 .env.*
 .agents/cache/
