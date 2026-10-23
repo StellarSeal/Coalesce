@@ -8,6 +8,7 @@ import { runTool, toolSchemas } from "./tools";
 import { emitAgentEvent } from "./events";
 import { TARGET_POLICY, targetLine } from "./policy";
 import { scanSkills, skillsCatalog } from "../skills";
+import { readSetup, type Workspace } from "../workspace";
 
 const MAX_ITERATIONS = 12;
 
@@ -111,13 +112,14 @@ interface MemoryRow {
   content: string;
 }
 
-export function buildSystemPrompt(db: Db, uuid: string): string {
+export function buildSystemPrompt(db: Db, uuid: string, ws?: Workspace): string {
   const memories = db
     .query("SELECT kind, content FROM server_memories WHERE server_uuid = ? ORDER BY id DESC LIMIT 30")
     .all(uuid) as MemoryRow[];
   const memoryBlock = memories.length
     ? memories.map((m) => `- [${m.kind}] ${m.content}`).join("\n")
     : "(no prior memories)";
+  const setup = ws ? readSetup(ws) : {};
   return [
     "You are Coalesce, an autonomous Minecraft server operations agent.",
     "Workflow: inspect (files_tree) → fetch only relevant files (fetch_files) → diagnose → backup_create before write_file → verify (send_command/read_logs) → persist learnings (docs_write, memory_write).",
@@ -125,10 +127,13 @@ export function buildSystemPrompt(db: Db, uuid: string): string {
     "After patching, ALWAYS verify: apply, reload/restart if needed, read fresh logs, confirm the error is gone.",
     TARGET_POLICY,
     targetLine(uuid),
+    setup.instructions ? `Operator custom instructions (per-server):\n${setup.instructions}` : "",
     "Prior server memories:",
     memoryBlock,
     skillsCatalog(scanSkills()),
-  ].join("\n");
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 export async function runTask(
@@ -137,7 +142,7 @@ export async function runTask(
 ): Promise<{ summary: string; status: ExecutionStatus }> {
   const { db, provider, ctx } = deps;
   const messages: LoopMessage[] = [
-    { role: "system", content: buildSystemPrompt(db, task.serverUuid) },
+    { role: "system", content: buildSystemPrompt(db, task.serverUuid, ctx.ws) },
     { role: "user", content: task.prompt },
   ];
   const { finalContent, hitLimit } = await runToolLoop(provider, ctx, messages);

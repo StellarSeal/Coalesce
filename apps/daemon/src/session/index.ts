@@ -21,6 +21,7 @@ import { readSetup, listDocs, readDoc, type Workspace } from "../workspace";
 import { scanSkills, skillsCatalog } from "../skills";
 import { emitAgentEvent } from "../agent/events";
 import { TARGET_POLICY, targetLine } from "../agent/policy";
+import { providerStatus } from "../agent";
 
 export interface SessionDeps {
   db: Db;
@@ -98,6 +99,7 @@ export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string): s
     setup.description ? `Server description: ${setup.description}` : "",
     setup.context ? `Operator context: ${setup.context}` : "",
     setup.conventions ? `Conventions: ${setup.conventions}` : "",
+    setup.instructions ? `Operator custom instructions (per-server):\n${setup.instructions}` : "",
     memories.length
       ? "Prior memories:\n" + memories.map((m) => `- [${m.kind}] ${m.content}`).join("\n")
       : "",
@@ -178,7 +180,13 @@ export async function runSessionTurn(
   const { db, provider, ctx, sessionId } = deps;
   if (activeRuns.has(sessionId)) throw new SessionBusyError(sessionId);
   activeRuns.add(sessionId);
-  const runId = createRun(db, sessionId, ctx.uuid);
+  // Nonsecret settings snapshot at run start — audit which config a run used.
+  // Edits to setup/settings apply from the next run (prompts are built per turn).
+  const settingsSnapshot = {
+    ...(await providerStatus(db)), // configured/provider/model/baseUrl/source — never the key
+    instructionsChars: readSetup(ctx.ws).instructions?.length ?? 0,
+  };
+  const runId = createRun(db, sessionId, ctx.uuid, settingsSnapshot);
   let runState: "succeeded" | "failed" = "succeeded";
   try {
     let compacted = false;

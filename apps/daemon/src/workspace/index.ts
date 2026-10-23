@@ -19,6 +19,8 @@ export interface ServerSetup {
   description?: string;
   context?: string;
   conventions?: string;
+  /** Per-server operator custom instructions — injected into every prompt path. */
+  instructions?: string;
 }
 
 const workspacesRoot = (): string =>

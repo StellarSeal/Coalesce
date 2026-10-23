@@ -177,6 +177,7 @@ export interface WorkspaceInfo {
     description?: string;
     context?: string;
     conventions?: string;
+    instructions?: string;
   };
   docs: string[];
 }
@@ -188,12 +189,25 @@ export async function getWorkspace(serverUuid: string): Promise<WorkspaceInfo> {
 
 export async function saveWorkspaceSetup(
   serverUuid: string,
-  setup: { description?: string; context?: string; conventions?: string }
+  setup: { description?: string; context?: string; conventions?: string; instructions?: string }
 ): Promise<void> {
   await req(`/workspace/${serverUuid}`, {
     method: "POST",
     body: JSON.stringify(setup),
   });
+}
+
+/** Effective prompt preview: labeled sections, read-only policy, nonsecret settings. */
+export interface PromptPreview {
+  native: { systemPrompt: string };
+  cli: { prefix: string };
+  settings: ProviderStatus;
+  sections: { label: string; source: string; readOnly: boolean }[];
+}
+
+export async function promptPreview(serverUuid: string): Promise<PromptPreview> {
+  const res = await req<{ data: PromptPreview }>(`/workspace/${serverUuid}/prompt-preview`);
+  return res.data;
 }
 
 export async function readDoc(serverUuid: string, name: string): Promise<string | null> {

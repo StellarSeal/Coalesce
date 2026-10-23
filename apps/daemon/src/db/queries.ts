@@ -136,12 +136,12 @@ export function deleteSessions(db: Db, ids: string[]): number {
 
 // --- durable chat run records (one per session turn) ---
 
-export function createRun(db: Db, sessionId: string, serverUuid: string): string {
+export function createRun(db: Db, sessionId: string, serverUuid: string, settings?: unknown): string {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   db.query(
-    "INSERT INTO chat_runs (id, session_id, server_uuid, state, created_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?)"
-  ).run(id, sessionId, serverUuid, now, now);
+    "INSERT INTO chat_runs (id, session_id, server_uuid, state, created_at, updated_at, settings) VALUES (?, ?, ?, 'running', ?, ?, ?)"
+  ).run(id, sessionId, serverUuid, now, now, settings === undefined ? null : JSON.stringify(settings));
   return id;
 }
 

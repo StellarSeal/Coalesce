@@ -15,7 +15,7 @@ export const targetLine = (uuid: string): string => `Bound server (Pterodactyl U
 /** CLI prompt prefix: policy + bound target + workspace setup, labelled Coalesce guidance. */
 export function buildCliContextPrefix(
   uuid: string,
-  setup: { description?: string; context?: string; conventions?: string }
+  setup: { description?: string; context?: string; conventions?: string; instructions?: string }
 ): string {
   return [
     TARGET_POLICY,
@@ -24,6 +24,7 @@ export function buildCliContextPrefix(
     setup.description && `Server: ${setup.description}`,
     setup.context && `Known context: ${setup.context}`,
     setup.conventions && `Conventions: ${setup.conventions}`,
+    setup.instructions && `Operator custom instructions:\n${setup.instructions}`,
   ]
     .filter(Boolean)
     .join("\n");

@@ -85,6 +85,11 @@ export function initDb(path: string): Db {
     );
     CREATE INDEX IF NOT EXISTS idx_runs_session ON chat_runs(session_id);
   `);
+  // Additive column (per-run nonsecret settings snapshot) — guarded for existing DBs.
+  const runCols = db.query("PRAGMA table_info(chat_runs)").all() as { name?: string }[];
+  if (!runCols.some((c) => c.name === "settings")) {
+    db.query("ALTER TABLE chat_runs ADD COLUMN settings TEXT").run();
+  }
   // Crash recovery: a fresh open never inherits "running" rows — unfinished
   // runs from a dead daemon are marked interrupted (side effects may have happened).
   db.query("UPDATE chat_runs SET state = 'interrupted', updated_at = ? WHERE state = 'running'").run(

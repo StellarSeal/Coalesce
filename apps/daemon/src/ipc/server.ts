@@ -9,6 +9,7 @@ import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from
 import { listSessions, createSession, deleteSessions, getSession, listMessages, addMessage, touchSession } from "../db/queries";
 import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
 import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
+import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
@@ -397,14 +398,59 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const body = await req.json().catch(() => null);
           if (!body || typeof body !== "object") return json({ error: "body required" }, 400);
           const setup: Record<string, string> = {};
-          for (const k of ["description", "context", "conventions"]) {
+          // Server-side bound + validation: allowlisted fields, capped sizes.
+          const FIELD_LIMITS: Record<string, number> = {
+            description: 2000,
+            context: 4000,
+            conventions: 4000,
+            instructions: 8000,
+          };
+          for (const [k, limit] of Object.entries(FIELD_LIMITS)) {
             const v = (body as Record<string, unknown>)[k];
-            if (typeof v === "string") setup[k] = v;
+            if (v === undefined) continue;
+            if (typeof v !== "string") return json({ error: `${k} must be a string` }, 400);
+            if (v.length > limit) return json({ error: `${k} exceeds ${limit} characters` }, 400);
+            setup[k] = v;
           }
           const ws = ensureWorkspace(deps.db, req.params.uuid);
           writeSetup(ws, setup);
           setSetupDone(deps.db, req.params.uuid);
           return json({ data: { ok: true } });
+        },
+      },
+      "/workspace/:uuid/prompt-preview": {
+        GET: async (req) => {
+          const row = getWorkspace(deps.db, req.params.uuid);
+          if (!row) return json({ error: "no server workspace" }, 404);
+          const ws = openWorkspace(row.path);
+          const setup = readSetup(ws);
+          return json({
+            data: {
+              // Full effective native prompt + the Coalesce-supplied CLI prefix.
+              // The external CLI's own hidden system prompt is never claimed or shown.
+              native: { systemPrompt: buildSessionSystemPrompt(deps.db, ws, req.params.uuid) },
+              cli: { prefix: buildCliContextPrefix(req.params.uuid, setup) },
+              // Nonsecret effective settings — secret values stay in the store,
+              // only their source is named. Provider key never appears.
+              settings: await providerStatus(deps.db),
+              sections: [
+                { label: "Target policy", source: "coalesce", readOnly: true },
+                { label: "Bound target", source: "coalesce", readOnly: true },
+                { label: "Server description", source: "operator setup", readOnly: false },
+                { label: "Operating context", source: "operator setup", readOnly: false },
+                { label: "Conventions", source: "operator setup", readOnly: false },
+                { label: "Custom instructions", source: "operator setup", readOnly: false },
+                { label: "Prior memories", source: "agent memory", readOnly: false },
+                { label: "Workspace docs", source: "workspace", readOnly: false },
+                { label: "Skills catalog", source: "coalesce", readOnly: true },
+                {
+                  label: "CLI context prefix",
+                  source: "coalesce (supplied portion only — the CLI's own system prompt is not shown)",
+                  readOnly: true,
+                },
+              ],
+            },
+          });
         },
       },
       "/workspace/:uuid/docs": {
