@@ -4,6 +4,8 @@ build/
 target/
 *.db
 *.sqlite
+*.db-shm
+*.db-wal
 .env
 .env.*
 .agents/cache/
