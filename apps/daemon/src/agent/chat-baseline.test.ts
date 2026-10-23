@@ -5,7 +5,7 @@ import { fetchFiles, slugify } from "../workspace/index";
 import { runTool } from "./tools";
 import { runToolLoop } from "./loop";
 import { runSessionTurn } from "../session/index";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -83,7 +83,7 @@ test("same-session turns are serialized with conflict rejection", async () => {
  } finally {db.close();rmSync(root,{recursive:true,force:true});}
 });
 
-test("cached file writes follow an existing directory symlink", async () => {
+test("cached writes cannot escape the files dir via symlink", async () => {
  const root=mkdtempSync(join(tmpdir(),"coalesce-path-"));
  try {
   const filesDir=join(root,"files");const outside=join(root,"outside");
@@ -91,7 +91,8 @@ test("cached file writes follow an existing directory symlink", async () => {
   symlinkSync(outside,join(filesDir,"redirect"),process.platform==="win32"?"junction":"dir");
   const ws={root,filesDir,docsDir:join(root,"docs"),setupFile:join(root,"setup.json")};
   const fakeClient={readFile:async () => "fake remote contents"} as any;
-  await fetchFiles(fakeClient,"fake-server",ws,["redirect/probe.txt"]);
-  expect(readFileSync(join(outside,"probe.txt"),"utf8")).toBe("fake remote contents");
+  const written=await fetchFiles(fakeClient,"fake-server",ws,["redirect/probe.txt"]);
+  expect(written).toHaveLength(0); // skipped by the containment guard
+  expect(existsSync(join(outside,"probe.txt"))).toBe(false);
  } finally {rmSync(root,{recursive:true,force:true});}
 });

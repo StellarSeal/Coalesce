@@ -2,8 +2,8 @@
 // Created lazily on first use — one folder per server, no overlap.
 // files/ preserves server-root-relative paths (fetch_files).
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import type { Db } from "../db";
 import { ensureWorkspace as ensureWorkspaceRow, getWorkspace, setSetupDone } from "../db/queries";
 import type { PterodactylClient } from "../api/pterodactyl";
@@ -137,12 +137,18 @@ export async function fetchFiles(
   paths: string[]
 ): Promise<string[]> {
   const written: string[] = [];
+  // Containment: a symlink/junction inside files/ must not let a cached write
+  // land outside the cache root (realpath resolves links on both platforms).
+  const isInside = (root: string, p: string): boolean => p === root || p.startsWith(root + sep);
   for (const p of paths) {
     const rel = p.replace(/^[\\/]+/, "").replace(/\\/g, "/");
     if (!rel || rel.split("/").includes("..")) continue; // traversal guard
-    const content = await client.readFile(uuid, p);
     const dest = join(ws.filesDir, rel);
     mkdirSync(dirname(dest), { recursive: true });
+    const rootReal = realpathSync(ws.filesDir);
+    if (!isInside(rootReal, realpathSync(dirname(dest)))) continue; // dir escape
+    if (existsSync(dest) && !isInside(rootReal, realpathSync(dest))) continue; // file escape
+    const content = await client.readFile(uuid, p);
     writeFileSync(dest, content);
     written.push(rel);
   }
