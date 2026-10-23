@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { connectAgentEvents, deleteAccessPoint, deleteServer, storeCredential } from "./ipc";
+import { connectAgentEvents, deleteAccessPoint, deleteServer, storeCredential, _setIpcTokenForTest } from "./ipc";
 
 // No live sockets, credentials, or timers: drive the browser transport boundary.
 class Socket {
@@ -25,6 +25,7 @@ let nextTimer: number;
 let stop: (() => void) | undefined;
 const flush = () => new Promise<void>(resolve => originals.setTimeout(resolve, 20));
 beforeEach(() => {
+  _setIpcTokenForTest("test-ipc-token");
   Socket.instances = [];
   timers = new Map(); nextTimer = 0;
   Object.defineProperty(globalThis, "window", { configurable: true, value: {
@@ -37,6 +38,7 @@ beforeEach(() => {
   globalThis.clearTimeout = ((id: number) => timers.delete(id)) as unknown as typeof clearTimeout;
 });
 afterEach(() => {
+  _setIpcTokenForTest(null);
   stop?.(); stop = undefined;
   if (originals.window) Object.defineProperty(globalThis, "window", originals.window);
   else Reflect.deleteProperty(globalThis, "window");

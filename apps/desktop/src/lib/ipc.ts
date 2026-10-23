@@ -42,8 +42,12 @@ const WS_BASE_URL = `ws://localhost:${DAEMON_PORT}`;
 // Cached after first fetch; empty string marks "unavailable" (dev browser).
 let cachedIpcToken: string | null = null;
 
+export function _setIpcTokenForTest(token: string | null): void {
+  cachedIpcToken = token;
+}
+
 async function ipcToken(): Promise<string | null> {
-  if (cachedIpcToken !== null) return cachedIpcToken || null;
+  if (cachedIpcToken) return cachedIpcToken;
   if (!isTauri()) {
     cachedIpcToken = "";
     return null;
