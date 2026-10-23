@@ -194,7 +194,7 @@ export async function runSessionTurn(
       await compactSessionCore(deps, false);
       compacted = true;
     }
-    addMessage(db, sessionId, "user", userMessage);
+    addMessage(db, sessionId, "user", userMessage, true, runId);
     emitAgentEvent({ type: "agent:task_start", taskId: sessionId, serverUuid: ctx.uuid, prompt: userMessage, runId });
     const messages: LoopMessage[] = [
       { role: "system", content: buildSessionSystemPrompt(db, ctx.ws, ctx.uuid) },
@@ -209,7 +209,9 @@ export async function runSessionTurn(
           db,
           sessionId,
           "assistant",
-          packAssistant(String(m.content ?? ""), (m.tool_calls as unknown[] | undefined) ?? [])
+          packAssistant(String(m.content ?? ""), (m.tool_calls as unknown[] | undefined) ?? []),
+          true,
+          runId
         );
       } else if (m.role === "tool") {
         addMessage(
@@ -220,13 +222,15 @@ export async function runSessionTurn(
             tool_call_id: m.tool_call_id,
             content: String(m.content ?? ""),
             ...(m.ok === undefined ? {} : { ok: m.ok }),
-          })
+          }),
+          true,
+          runId
         );
       }
     };
     const { finalContent, hitLimit } = await runToolLoop(provider, ctx, messages, 12, sessionId, persist);
     const reply = hitLimit ? "(stopped: tool iteration limit reached — try a narrower request)" : finalContent;
-    if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []));
+    if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []), true, runId);
     setContextTokens(db, sessionId, sessionTokens(db, sessionId));
     touchSession(db, sessionId);
     emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: reply.slice(0, 500), runId });

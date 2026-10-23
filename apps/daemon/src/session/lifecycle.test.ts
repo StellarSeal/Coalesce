@@ -101,3 +101,27 @@ test("busy session rejects delete over ipc; freed session deletes", async () => 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("turn messages link to their run row", async () => {
+  const db = initDb(":memory:");
+  const root = mkdtempSync(join(tmpdir(), "coalesce-link-"));
+  try {
+    mkdirSync(join(root, "docs"));
+    const s = createSession(db, "fake-server");
+    const provider = { chat: async () => ({ role: "assistant", content: "ok" }) };
+    await runSessionTurn(mkDeps(db, root, provider, s.id), "hello");
+    const run = db.query("SELECT id FROM chat_runs WHERE session_id = ?").get(s.id) as { id: string };
+    expect(run).toBeTruthy();
+    const linked = db
+      .query("SELECT role FROM chat_messages WHERE run_id = ? ORDER BY id")
+      .all(run.id) as { role: string }[];
+    expect(linked.map((m) => m.role)).toEqual(["user", "assistant"]);
+    const unlinked = db
+      .query("SELECT COUNT(*) AS n FROM chat_messages WHERE session_id = ? AND run_id IS NULL")
+      .get(s.id) as { n: number };
+    expect(unlinked.n).toBe(0); // every message of the turn is attributed
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

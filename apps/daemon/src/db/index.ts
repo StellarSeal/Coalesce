@@ -90,6 +90,11 @@ export function initDb(path: string): Db {
   if (!runCols.some((c) => c.name === "settings")) {
     db.query("ALTER TABLE chat_runs ADD COLUMN settings TEXT").run();
   }
+  // Additive column: message ↔ run linkage (which turn produced this row).
+  const msgCols = db.query("PRAGMA table_info(chat_messages)").all() as { name?: string }[];
+  if (!msgCols.some((c) => c.name === "run_id")) {
+    db.query("ALTER TABLE chat_messages ADD COLUMN run_id TEXT").run();
+  }
   // Crash recovery: a fresh open never inherits "running" rows — unfinished
   // runs from a dead daemon are marked interrupted (side effects may have happened).
   db.query("UPDATE chat_runs SET state = 'interrupted', updated_at = ? WHERE state = 'running'").run(

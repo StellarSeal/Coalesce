@@ -178,13 +178,15 @@ export function addMessage(
   sessionId: string,
   role: ChatRole,
   content: string,
-  agentVisible = true
+  agentVisible = true,
+  /** Durable run linkage: which turn produced this row (null = outside a run). */
+  runId?: string
 ): ChatMessage {
   const res = db
     .query(
-      "INSERT INTO chat_messages (session_id, role, content, agent_visible, created_at) VALUES (?, ?, ?, ?, ?)"
+      "INSERT INTO chat_messages (session_id, role, content, agent_visible, created_at, run_id) VALUES (?, ?, ?, ?, ?, ?)"
     )
-    .run(sessionId, role, content, agentVisible ? 1 : 0, new Date().toISOString());
+    .run(sessionId, role, content, agentVisible ? 1 : 0, new Date().toISOString(), runId ?? null);
   return {
     id: Number(res.lastInsertRowid),
     sessionId,
