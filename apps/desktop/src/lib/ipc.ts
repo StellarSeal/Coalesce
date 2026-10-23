@@ -116,8 +116,8 @@ export async function upsertServer(input: UpsertServerInput): Promise<ServerProf
 }
 
 export async function deleteServer(uuid: string): Promise<boolean> {
-  const res = await fetch(`${BASE_URL}/servers/${uuid}`, { method: "DELETE" });
-  return res.status === 204;
+  await req(`/servers/${encodeURIComponent(uuid)}`, { method: "DELETE" });
+  return true;
 }
 
 // Chat Sessions
@@ -428,8 +428,8 @@ export async function addAccessPoint(input: AddAccessPointInput): Promise<PteroA
 }
 
 export async function deleteAccessPoint(id: number): Promise<boolean> {
-  const res = await fetch(`${BASE_URL}/access-points/${id}`, { method: "DELETE" });
-  return res.status === 204;
+  await req(`/access-points/${id}`, { method: "DELETE" });
+  return true;
 }
 
 /** Credential-ref slug for a panel URL (hostname, sanitized). */
