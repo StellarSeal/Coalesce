@@ -4,6 +4,7 @@
 export type AgentEvent =
   | { type: "agent:task_start"; taskId: string; serverUuid: string; prompt: string; runId?: string }
   | { type: "agent:iteration"; taskId: string; n: number }
+  | { type: "agent:text_delta"; taskId: string; text: string }
   | { type: "agent:tool"; taskId: string; tool: string; argsPreview: string; toolCallId?: string }
   | { type: "agent:tool_result"; taskId: string; tool: string; ok: boolean; toolCallId?: string }
   | { type: "agent:status"; taskId: string; status: string }
@@ -36,8 +37,13 @@ export function onAgentEvent(cb: Listener): () => void {
 
 export function emitAgentEvent(e: AgentEvent): void {
   const stamped: StampedEvent = { ...e, seq: ++seq, ts: new Date().toISOString() };
-  buffer.push(stamped);
-  if (buffer.length > BUFFER_LIMIT) buffer.shift();
+  // Live-only: text deltas are ephemeral partials — canonical text arrives via
+  // persisted messages. Exempt from the replay buffer so a long stream cannot
+  // evict durable events (task/tool) from the 256 bound.
+  if (stamped.type !== "agent:text_delta") {
+    buffer.push(stamped);
+    if (buffer.length > BUFFER_LIMIT) buffer.shift();
+  }
   for (const cb of listeners) cb(stamped);
 }
 

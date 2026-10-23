@@ -1,10 +1,24 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import type { ChatMessage } from "@coalesce/shared";
 import { buildTimeline, redactArgs, truncate, type ToolCallView } from "../lib/timeline";
+import { safeUrl } from "../lib/markdown";
 
 interface TranscriptProps {
   messages: ChatMessage[];
   loading: boolean;
+  /** Accumulated live reply text for the running turn (streamed deltas). */
+  liveText?: string;
+}
+
+/** One renderer for live and final assistant text — same plugins, same URL policy. */
+function Markdown({ text }: { text: string }) {
+  return (
+    <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeUrl}>
+      {text}
+    </ReactMarkdown>
+  );
 }
 
 /** One expandable card per composite tool call (envelope + provider call id).
@@ -42,16 +56,31 @@ function ToolCard({ call }: { call: ToolCallView }) {
   );
 }
 
-export function Transcript({ messages, loading }: TranscriptProps) {
+export function Transcript({ messages, loading, liveText }: TranscriptProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Follow-scroll: stick to the bottom while the operator is already there;
+  // reading up pins the view, a jump button returns.
+  const [pinned, setPinned] = useState(true);
   const items = useMemo(() => buildTimeline(messages), [messages]);
 
-  useEffect(() => {
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    setPinned(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+  };
+
+  const jumpToLatest = () => {
+    setPinned(true);
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading]);
+  };
+
+  useEffect(() => {
+    if (pinned) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading, liveText, pinned]);
 
   return (
-    <div className="transcript">
+    <div className="transcript" ref={scrollRef} onScroll={onScroll} style={{ position: "relative" }}>
       {messages.length === 0 && !loading && (
         <div className="anim-in" style={{ color: "var(--text-dim)", textAlign: "center", marginTop: "40px" }}>
           Start a conversation or trigger an autonomous server investigation.
@@ -90,7 +119,11 @@ export function Transcript({ messages, loading }: TranscriptProps) {
                 "Coalesce Agent"
               )}
             </div>
-            {it.text && <div className="message-bubble">{it.text}</div>}
+            {it.text && (
+              <div className="message-bubble md">
+                <Markdown text={it.text} />
+              </div>
+            )}
             {it.calls.map((call) => (
               <ToolCard key={call.key} call={call} />
             ))}
@@ -107,10 +140,38 @@ export function Transcript({ messages, loading }: TranscriptProps) {
       {loading && (
         <div className="message-box assistant">
           <div className="message-meta">Coalesce Agent</div>
-          <div className="message-bubble" style={{ color: "var(--text-dim)" }}>
-            Reasoning &amp; executing tools...
-          </div>
+          {liveText ? (
+            <div className="message-bubble md">
+              <Markdown text={liveText} />
+            </div>
+          ) : (
+            <div className="message-bubble" style={{ color: "var(--text-dim)" }}>
+              Reasoning &amp; executing tools...
+            </div>
+          )}
         </div>
+      )}
+
+      {!pinned && (
+        <button
+          onClick={jumpToLatest}
+          aria-label="Jump to latest messages"
+          style={{
+            position: "sticky",
+            bottom: "10px",
+            marginLeft: "auto",
+            display: "block",
+            padding: "4px 12px",
+            borderRadius: "999px",
+            border: "1px solid var(--border)",
+            background: "var(--bg)",
+            color: "var(--text-dim)",
+            cursor: "pointer",
+            fontSize: "12px",
+          }}
+        >
+          ↓ jump to latest
+        </button>
       )}
 
       <div ref={bottomRef} />

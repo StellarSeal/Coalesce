@@ -37,7 +37,23 @@ export async function runToolLoop(
   let hitLimit = true;
   for (let i = 0; i < maxIter; i++) {
     if (taskId) emitAgentEvent({ type: "agent:iteration", taskId, n: i });
-    const msg = (await provider.chat(messages as never, toolSchemas())) as unknown as LoopMessage;
+    // Live text: provider streams accumulated text; emit coalesced (150ms) so a
+    // long reply cannot flood the client, plus one final flush per iteration.
+    let lastDeltaEmit = 0;
+    let streamedText = "";
+    const onDelta = taskId
+      ? (t: string) => {
+          streamedText = t;
+          if (Date.now() - lastDeltaEmit >= 150) {
+            lastDeltaEmit = Date.now();
+            emitAgentEvent({ type: "agent:text_delta", taskId, text: t });
+          }
+        }
+      : undefined;
+    const msg = (await provider.chat(messages as never, toolSchemas(), onDelta)) as unknown as LoopMessage;
+    if (taskId && streamedText) {
+      emitAgentEvent({ type: "agent:text_delta", taskId, text: streamedText });
+    }
     messages.push(msg);
     newMessages.push(msg);
     onMessage?.(msg);

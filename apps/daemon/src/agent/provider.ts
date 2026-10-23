@@ -14,14 +14,62 @@ export function createProvider(cfg: LlmConfig) {
   return {
     async chat(
       messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[],
-      tools?: OpenAI.Chat.Completions.ChatCompletionTool[]
+      tools?: OpenAI.Chat.Completions.ChatCompletionTool[],
+      /** Live-text hook: receives the accumulated text so far. Present → the
+       * request streams and the assembled message is returned at the end. */
+      onDelta?: (text: string) => void
     ): Promise<OpenAI.Chat.Completions.ChatCompletionMessage> {
-      const res = await client.chat.completions.create({
+      if (!onDelta) {
+        const res = await client.chat.completions.create({
+          model: cfg.model,
+          messages,
+          ...(tools?.length ? { tools, tool_choice: "auto" as const } : {}),
+        });
+        return res.choices[0].message;
+      }
+      // Streaming path: accumulate content + tool-call fragments into one message.
+      // ponytail: no abort on client disconnect — the loop is turn-scoped anyway.
+      const stream = await client.chat.completions.create({
         model: cfg.model,
         messages,
         ...(tools?.length ? { tools, tool_choice: "auto" as const } : {}),
+        stream: true,
       });
-      return res.choices[0].message;
+      let content = "";
+      const toolCalls: {
+        id: string;
+        type: "function";
+        function: { name: string; arguments: string };
+      }[] = [];
+      for await (const chunk of stream) {
+        const delta = chunk.choices?.[0]?.delta as
+          | {
+              content?: string | null;
+              tool_calls?: {
+                index?: number;
+                id?: string;
+                function?: { name?: string; arguments?: string };
+              }[];
+            }
+          | undefined;
+        if (!delta) continue;
+        if (delta.content) {
+          content += delta.content;
+          onDelta(content);
+        }
+        for (const tc of delta.tool_calls ?? []) {
+          const i = tc.index ?? 0;
+          toolCalls[i] ??= { id: "", type: "function", function: { name: "", arguments: "" } };
+          if (tc.id) toolCalls[i].id = tc.id;
+          if (tc.function?.name) toolCalls[i].function.name += tc.function.name;
+          if (tc.function?.arguments) toolCalls[i].function.arguments += tc.function.arguments;
+        }
+      }
+      return {
+        role: "assistant",
+        content,
+        ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+      } as OpenAI.Chat.Completions.ChatCompletionMessage;
     },
   };
 }

@@ -253,6 +253,7 @@ export interface AgentEventPayload {
   summary?: string;
   runId?: string;
   toolCallId?: string;
+  text?: string;
   seq?: number;
   ts?: string;
 }

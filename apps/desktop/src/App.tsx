@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import type { ServerProfile, ChatSession, ChatMessage, AgentCliInfo, AgentCurrent } from "@coalesce/shared";
 import {
   listServers,
@@ -70,6 +70,9 @@ export default function App() {
 
   const [logs, setLogs] = useState<string[]>([]);
   const [agentEvents, setAgentEvents] = useState<AgentEventPayload[]>([]);
+  // Live streamed reply text for the running turn — ephemeral, kept out of
+  // agentEvents (drawer + event log stay on durable events only).
+  const [liveText, setLiveText] = useState<{ sessionId: string; text: string } | null>(null);
 
   // Workspace & Setup state
   const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null);
@@ -171,6 +174,10 @@ export default function App() {
 
     const unAgent = connectAgentEvents(
       (ev) => {
+        if (ev.type === "agent:text_delta" && ev.taskId && typeof ev.text === "string") {
+          setLiveText({ sessionId: ev.taskId, text: ev.text });
+          return;
+        }
         setAgentEvents((prev) => [...prev.slice(-300), ev]);
       },
       () => resyncRef.current()
@@ -259,6 +266,12 @@ export default function App() {
       // daemon offline
     }
   };
+
+  // Streamed text renders only for the active session's running turn.
+  const activeLiveText =
+    loading && liveText && activeSession && liveText.sessionId === activeSession.id
+      ? liveText.text
+      : undefined;
 
   // Tiling: the mirrored session shown beside the active one
   const tiledSession = tile ? sessions.find((s) => s.id === tile.sessionId) ?? null : null;
@@ -378,6 +391,7 @@ export default function App() {
       setMessages((prev) => [...prev, errMsg]);
     } finally {
       setLoading(false);
+      setLiveText(null);
     }
   };
 
@@ -491,11 +505,11 @@ export default function App() {
                   messages={tiledMessages}
                   onFocus={handleFocusTile}
                 />
-                <Transcript messages={messages} loading={loading} />
+                <Transcript messages={messages} loading={loading} liveText={activeLiveText} />
               </>
             ) : (
               <>
-                <Transcript messages={messages} loading={loading} />
+                <Transcript messages={messages} loading={loading} liveText={activeLiveText} />
                 <TilePane
                   session={tiledSession}
                   messages={tiledMessages}
@@ -505,7 +519,7 @@ export default function App() {
             )}
           </div>
         ) : (
-          <Transcript messages={messages} loading={loading} />
+          <Transcript messages={messages} loading={loading} liveText={activeLiveText} />
         )}
 
         <Composer
