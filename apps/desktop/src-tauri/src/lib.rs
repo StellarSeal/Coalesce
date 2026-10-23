@@ -1,11 +1,17 @@
-use std::io::Read;
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 
 struct DaemonState(Mutex<Option<Child>>);
+
+/// Set once graceful shutdown starts; a second ExitRequested is the final exit.
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
 
 /// Random per-app-run IPC credential. Passed to the daemon child through its
 /// environment and to the webview through `get_ipc_token` — never a file, URL,
@@ -153,11 +159,85 @@ pub fn run() {
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
-        if let tauri::RunEvent::Exit = event {
-            if let Some(mut child) = app_handle.state::<DaemonState>().0.lock().unwrap().take() {
-                let _ = child.kill();
-                let _ = child.wait();
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            // Re-entry after the guard is set is the worker's own exit - allow it.
+            if SHUTTING_DOWN.swap(true, Ordering::SeqCst) {
+                return;
             }
+            api.prevent_exit();
+            let handle = app_handle.clone();
+            let token = app_handle.state::<IpcToken>().0.clone();
+            let port: u16 = std::env::var("COALESCE_IPC_PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(8787);
+            // Take the child under a short lock; never hold state guards in the worker.
+            let mut child = app_handle.state::<DaemonState>().0.lock().unwrap().take();
+            std::thread::spawn(move || {
+                if let Some(child) = child.as_mut() {
+                    graceful_shutdown_worker(child, &token, port);
+                }
+                handle.exit(0); // re-enters ExitRequested; guard set -> final exit
+            });
         }
     });
+}
+
+/// Ask the daemon to exit via POST /shutdown (WAL checkpoint + clean close),
+/// bounded by a 2s total deadline; kill is the fallback. Runs on a background
+/// thread - the UI thread never waits on the child or the socket.
+fn graceful_shutdown_worker(child: &mut Child, token: &str, port: u16) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut asked = false;
+    while Instant::now() < deadline {
+        if let Ok(Some(_)) = child.try_wait() {
+            return; // exited on its own (graceful or otherwise)
+        }
+        if !asked {
+            asked = true;
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
+                let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+                // The token travels only in the Authorization header - never a log line.
+                let req = format!(
+                    "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(req.as_bytes());
+                // The daemon may exit before flushing a response - ignore it entirely.
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_request_is_wellformed_and_deadline_bounded() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // A child that ignores the shutdown request: the deadline must kill it.
+        let mut child = Command::new("cmd")
+            .args(["/c", "ping -n 10 127.0.0.1 > nul"])
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        let req = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            String::from_utf8_lossy(&buf).to_string()
+        });
+        graceful_shutdown_worker(&mut child, "secret-token", port);
+        let elapsed = start.elapsed();
+        let req = req.join().unwrap();
+        assert!(req.contains("POST /shutdown HTTP/1.1"));
+        assert!(req.contains("Authorization: Bearer secret-token"));
+        assert!(elapsed < Duration::from_secs(4)); // 2s deadline + kill margin
+        assert!(child.try_wait().unwrap().is_some()); // fallback kill reaped
+    }
 }
