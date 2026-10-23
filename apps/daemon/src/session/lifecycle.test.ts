@@ -4,7 +4,7 @@
 import { test, expect } from "bun:test";
 import { initDb } from "../db/index";
 import type { Db } from "../db";
-import { createSession, createRun } from "../db/queries";
+import { createSession, createRun, upsertServer } from "../db/queries";
 import { runSessionTurn, isSessionBusy, type SessionDeps } from "./index";
 import { startIpcServer } from "../ipc/server";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -26,6 +26,7 @@ test("turns leave succeeded/failed run rows", async () => {
   const root = mkdtempSync(join(tmpdir(), "coalesce-lifecycle-"));
   try {
     mkdirSync(join(root, "docs"));
+    upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "fake-server", credentialsRef: "r" });
     const s = createSession(db, "fake-server");
     const okProvider = { chat: async () => ({ role: "assistant", content: "ok" }) };
     const failProvider = {
@@ -48,7 +49,8 @@ test("turns leave succeeded/failed run rows", async () => {
 test("reopening the db marks stale running rows interrupted", () => {
   const file = join(tmpdir(), `coalesce-stale-${Date.now()}.db`);
   const db = initDb(file);
-  const s = createSession(db, "fake-server");
+  upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "fake-server", credentialsRef: "r" });
+    const s = createSession(db, "fake-server");
   createRun(db, s.id, "fake-server");
   db.close();
   const reopened = initDb(file);
@@ -76,6 +78,7 @@ test("busy session rejects delete over ipc; freed session deletes", async () => 
   );
   try {
     mkdirSync(join(root, "docs"));
+    upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "fake-server", credentialsRef: "r" });
     const s = createSession(db, "fake-server");
     const provider = { chat: async () => { await barrier; return { role: "assistant", content: "reply" }; } };
     const turn = runSessionTurn(mkDeps(db, root, provider, s.id), "hold");
@@ -107,6 +110,7 @@ test("turn messages link to their run row", async () => {
   const root = mkdtempSync(join(tmpdir(), "coalesce-link-"));
   try {
     mkdirSync(join(root, "docs"));
+    upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "fake-server", credentialsRef: "r" });
     const s = createSession(db, "fake-server");
     const provider = { chat: async () => ({ role: "assistant", content: "ok" }) };
     await runSessionTurn(mkDeps(db, root, provider, s.id), "hello");

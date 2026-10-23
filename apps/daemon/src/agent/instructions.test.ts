@@ -4,7 +4,7 @@
 
 import { test, expect } from "bun:test";
 import { initDb } from "../db/index";
-import { createRun, createSession } from "../db/queries";
+import { createRun, createSession, upsertServer } from "../db/queries";
 import { buildSystemPrompt } from "./loop";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "./policy";
@@ -28,6 +28,7 @@ test("custom instructions reach all three prompt paths", () => {
   const db = initDb(":memory:");
   const root = tmpRoot();
   try {
+    upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: UUID, credentialsRef: "r" });
     const ws = ensureWorkspace(db, UUID);
     const setup = readSetup(ws);
     setup.instructions = "Always show the config diff before applying.";
@@ -59,6 +60,7 @@ test("workspace POST validates field types and size bounds server-side", async (
   );
   try {
     const base = `http://localhost:${server.port}`;
+    upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: UUID, credentialsRef: "r" });
     ensureWorkspace(db, UUID);
 
     const tooBig = await fetch(`${base}/workspace/${UUID}`, {
@@ -100,6 +102,7 @@ test("prompt preview is labeled, policy read-only, settings nonsecret", async ()
   );
   try {
     const base = `http://localhost:${server.port}`;
+    upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: UUID, credentialsRef: "r" });
     const ws = ensureWorkspace(db, UUID);
     writeSetup(ws, { instructions: "Prefer diffs." });
 
@@ -136,7 +139,7 @@ test("prompt preview is labeled, policy read-only, settings nonsecret", async ()
 test("run rows snapshot nonsecret effective settings at start", () => {
   const db = initDb(":memory:");
   try {
-    const { createSession } = require("../db/queries") as typeof import("../db/queries");
+    upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: UUID, credentialsRef: "r" });
     const sessionId = createSession(db, UUID, "s").id;
     const runId = createRun(db, sessionId, UUID, {
       configured: true,

@@ -299,6 +299,9 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           if (!body || typeof body.serverUuid !== "string" || !body.serverUuid) {
             return json({ error: "serverUuid required" }, 400);
           }
+          if (!getServer(deps.db, body.serverUuid)) {
+            return json({ error: "unknown serverUuid" }, 400);
+          }
           const s = createSession(deps.db, body.serverUuid, typeof body.title === "string" ? body.title : undefined);
           return json({ data: s }, 201);
         },
@@ -397,6 +400,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         POST: async (req) => {
           const body = await req.json().catch(() => null);
           if (!body || typeof body !== "object") return json({ error: "body required" }, 400);
+          if (!getServer(deps.db, req.params.uuid)) return json({ error: "unknown server" }, 404);
           const setup: Record<string, string> = {};
           // Server-side bound + validation: allowlisted fields, capped sizes.
           const FIELD_LIMITS: Record<string, number> = {

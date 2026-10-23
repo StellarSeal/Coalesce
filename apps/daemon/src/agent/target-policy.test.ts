@@ -3,7 +3,7 @@
 
 import { test, expect } from "bun:test";
 import { initDb } from "../db/index";
-import { createSession, listMessages, setSetting } from "../db/queries";
+import { createSession, listMessages, setSetting, upsertServer, deleteServer } from "../db/queries";
 import { buildSystemPrompt } from "./loop";
 import { buildSessionSystemPrompt } from "../session/index";
 import { TARGET_POLICY, targetLine, buildCliContextPrefix } from "./policy";
@@ -77,7 +77,9 @@ test("/tasks rejects missing or unknown target instead of silent fallback", asyn
 test("cli turn rejects a session whose server profile is gone; nothing persisted", async () => {
   const db = initDb(":memory:");
   setSetting(db, "agent.cli", "opencode");
+  upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "ghost-server", credentialsRef: "r" });
   const s = createSession(db, "ghost-server");
+  deleteServer(db, "ghost-server"); // FK cascade: the session goes with it
   const server = startIpcServer(
     { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error", ipcToken: "", devNoAuth: true },
     { db, shutdown: () => {} }
@@ -97,7 +99,9 @@ test("cli turn rejects a session whose server profile is gone; nothing persisted
 
 test("native turn rejects a nonexistent target before provider work", async () => {
   const db = initDb(":memory:");
+  upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "ghost-server", credentialsRef: "r" });
   const s = createSession(db, "ghost-server");
+  deleteServer(db, "ghost-server"); // FK cascade: the session goes with it
   const server = startIpcServer(
     { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error", ipcToken: "", devNoAuth: true },
     { db, shutdown: () => {} }
@@ -107,10 +111,7 @@ test("native turn rejects a nonexistent target before provider work", async () =
       method: "POST",
       body: JSON.stringify({ content: "hi" }),
     });
-    expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({
-      error: expect.stringContaining("no server profile"),
-    });
+    expect(res.status).toBe(404); // the session was cascaded away with its server
     expect(listMessages(db, s.id)).toHaveLength(0);
   } finally {
     server.stop();

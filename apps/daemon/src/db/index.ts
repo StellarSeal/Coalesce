@@ -95,6 +95,17 @@ export function initDb(path: string): Db {
   if (!msgCols.some((c) => c.name === "run_id")) {
     db.query("ALTER TABLE chat_messages ADD COLUMN run_id TEXT").run();
   }
+  // Orphan cleanup (idempotent): legacy rows from the FK-off era cannot survive
+  // enforcement — remove them before the flag goes on.
+  db.exec(`
+    DELETE FROM chat_messages WHERE session_id NOT IN (SELECT id FROM chat_sessions);
+    DELETE FROM chat_runs WHERE session_id NOT IN (SELECT id FROM chat_sessions);
+    DELETE FROM chat_sessions WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM server_memories WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM execution_logs WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM server_workspaces WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+  `);
+  db.exec("PRAGMA foreign_keys = ON;");
   // Crash recovery: a fresh open never inherits "running" rows — unfinished
   // runs from a dead daemon are marked interrupted (side effects may have happened).
   db.query("UPDATE chat_runs SET state = 'interrupted', updated_at = ? WHERE state = 'running'").run(

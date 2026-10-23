@@ -54,7 +54,23 @@ export function upsertServer(db: Db, input: UpsertServerInput): ServerProfile {
 }
 
 export function deleteServer(db: Db, uuid: string): boolean {
-  return db.query("DELETE FROM servers WHERE uuid = ?").run(uuid).changes > 0;
+  // FK enforcement: every child row goes before the parent — sessions cascade
+  // their runs + messages first.
+  return db.transaction(() => {
+    const ids = (
+      db.query("SELECT id FROM chat_sessions WHERE server_uuid = ?").all(uuid) as { id: string }[]
+    ).map((r) => r.id);
+    if (ids.length) {
+      const ph = ids.map(() => "?").join(",");
+      db.query(`DELETE FROM chat_runs WHERE session_id IN (${ph})`).run(...ids);
+      db.query(`DELETE FROM chat_messages WHERE session_id IN (${ph})`).run(...ids);
+    }
+    db.query("DELETE FROM chat_sessions WHERE server_uuid = ?").run(uuid);
+    db.query("DELETE FROM server_memories WHERE server_uuid = ?").run(uuid);
+    db.query("DELETE FROM execution_logs WHERE server_uuid = ?").run(uuid);
+    db.query("DELETE FROM server_workspaces WHERE server_uuid = ?").run(uuid);
+    return db.query("DELETE FROM servers WHERE uuid = ?").run(uuid).changes > 0;
+  })();
 }
 
 // --- Inc 6: sessions, messages, workspaces ---

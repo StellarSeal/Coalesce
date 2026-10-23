@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
+import { Database } from "bun:sqlite";
 import { initDb } from "../db/index";
-import { createSession, addMessage, listMessages, deleteSessions } from "../db/queries";
+import { createSession, addMessage, listMessages, deleteSessions, deleteServer, listSessions, upsertServer } from "../db/queries";
 import { fetchFiles, slugify } from "../workspace/index";
 import { runTool } from "./tools";
 import { runToolLoop } from "./loop";
@@ -15,16 +16,36 @@ import { join } from "node:path";
 test("workspace slugs stay unique per server uuid", () => {
  expect(slugify("12345678-abcd-1111")).not.toBe(slugify("12345678-abcd-2222"));
 });
-test("SQLite foreign keys are disabled; deleted sessions accept orphan messages", () => {
+test("foreign keys are enforced: ghost inserts rejected, deletes cascade", () => {
  const db = initDb(":memory:");
  try {
-  expect((db.query("PRAGMA foreign_keys").get() as any).foreign_keys).toBe(0);
+  expect((db.query("PRAGMA foreign_keys").get() as any).foreign_keys).toBe(1);
+  expect(() => createSession(db, "ghost-server")).toThrow(); // no server row
+  upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "fake-server", credentialsRef: "r" });
   const s = createSession(db, "fake-server");
   addMessage(db, s.id, "user", "one");
+  expect(() => addMessage(db, "ghost-session", "user", "x")).toThrow();
   expect(deleteSessions(db, [s.id])).toBe(2); // counts messages plus sessions
-  addMessage(db, s.id, "assistant", "late reply");
-  expect(listMessages(db, s.id)).toHaveLength(1);
+  expect(() => addMessage(db, s.id, "assistant", "late reply")).toThrow(); // session gone
+  expect(deleteServer(db, "fake-server")).toBe(true); // cascades remaining children
+  expect(listSessions(db, "fake-server")).toHaveLength(0);
  } finally { db.close(); }
+});
+test("reopen cleans orphaned rows from the FK-off era", () => {
+ const file = join(tmpdir(), `coalesce-orphan-${Date.now()}.db`);
+ const db = initDb(file);
+ upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "fake-server", credentialsRef: "r" });
+ const s = createSession(db, "fake-server");
+ addMessage(db, s.id, "user", "x");
+ db.close();
+ const raw = new Database(file); // legacy writer without enforcement
+ raw.exec("PRAGMA foreign_keys = OFF;");
+ raw.query("DELETE FROM chat_sessions").run();
+ raw.close();
+ const reopened = initDb(file);
+ try {
+  expect((reopened.query("SELECT COUNT(*) AS n FROM chat_messages").get() as any).n).toBe(0);
+ } finally { reopened.close(); rmSync(file, { force: true }); }
 });
 test("console command requires destructive confirmation", async () => {
  let calls = 0;
@@ -54,6 +75,7 @@ test("tool transcript survives a later provider failure", async () => {
  let executed=0; let requests=0;
  try {
   const docsDir=join(root,"docs"); mkdirSync(docsDir);
+   upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "fake-server", credentialsRef: "r" });;
   const s=createSession(db,"fake-server");
   const provider={chat:async () => {
    if (++requests===1) return {role:"assistant",content:null,tool_calls:[{id:"fake-call",function:{name:"read_file",arguments:JSON.stringify({path:"server.properties"})}}]};
@@ -72,6 +94,7 @@ test("same-session turns are serialized with conflict rejection", async () => {
  const barrier=new Promise<void>(resolve => {release=resolve;});
  try {
   const docsDir=join(root,"docs");mkdirSync(docsDir);
+   upsertServer(db, { name: "n", panelUrl: "http://p", nodeId: null, uuid: "fake-server", credentialsRef: "r" });;
   const session=createSession(db,"fake-server");
   const provider={chat:async () => {await barrier;return {role:"assistant",content:"fixture reply"};}} as any;
   const ctx={uuid:"fake-server",ws:{root,docsDir,filesDir:join(root,"files"),setupFile:join(root,"absent.json")}} as any;
