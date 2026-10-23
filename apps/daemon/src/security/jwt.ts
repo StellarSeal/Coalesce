@@ -14,10 +14,10 @@ async function secret(): Promise<Uint8Array> {
   if (env && env.length >= 16) return new TextEncoder().encode(env);
   let s: string;
   try {
-    s = readRawCredential(JWT_SECRET_TARGET);
+    s = await readRawCredential(JWT_SECRET_TARGET);
   } catch {
     s = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex");
-    storeRawCredential(JWT_SECRET_TARGET, "coalesce", s);
+    await storeRawCredential(JWT_SECRET_TARGET, "coalesce", s);
   }
   return new TextEncoder().encode(s);
 }
