@@ -26,7 +26,7 @@ const key =
 if (!key) throw new Error("COALESCE_PTERO_KEY or COALESCE_CRED_REF required");
 
 const allowDestructive = process.env.COALESCE_MCP_ALLOW_DESTRUCTIVE === "1";
-const db = initDb(process.env.COALESCE_DB_PATH ?? "coalesce.db");
+const db = initDb(process.env.COALESCE_DB_PATH ?? "coalesce.db", { recover: false }); // attach-only: daemon owns schema/migrations/recovery
 const client = new PterodactylClient(panelUrl, key);
 
 const server = new McpServer({ name: "coalesce-pterodactyl", version: "2026.10-alpha" });

@@ -1,10 +1,30 @@
 import { Database } from "bun:sqlite";
+import { existsSync } from "node:fs";
 
 export type Db = Database;
 
-/** Open (or create) the SQLite store and ensure schema. Idempotent. */
-export function initDb(path: string): Db {
+/** Open (or create) the SQLite store and ensure schema. Idempotent (owner path). */
+export interface InitDbOptions {
+  /**
+   * false = secondary attachment (MCP): validate the daemon-owned schema and
+   * attach WITHOUT initializing, migrating, cleaning, or recovering.
+   */
+  recover?: boolean;
+}
+
+export function initDb(path: string, options: InitDbOptions = {}): Db {
+  const recover = options.recover !== false;
+  // Bun's create:false throws SQLITE_MISUSE even on existing files (verified in
+  // db/attachment.test.ts), so guard with an existence check instead: attach
+  // must fail on a missing store without materializing one.
+  if (!recover && !existsSync(path)) {
+    throw new Error(`coalesce db at '${path}' does not exist - start the daemon first`);
+  }
   const db = new Database(path, { create: true });
+  // Wait briefly on lock contention (daemon + MCP handles share the file)
+  // instead of failing fast; WAL allows one writer + many readers.
+  db.exec("PRAGMA busy_timeout = 5000;");
+  if (!recover) return attachValidated(db, path);
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec(`
     CREATE TABLE IF NOT EXISTS servers (
@@ -111,5 +131,42 @@ export function initDb(path: string): Db {
   db.query("UPDATE chat_runs SET state = 'interrupted', updated_at = ? WHERE state = 'running'").run(
     new Date().toISOString()
   );
+  return db;
+}
+
+/**
+ * Secondary attachment (MCP): the daemon owns schema, migrations, orphan
+ * cleanup, and crash recovery. Validate the store exists and is complete,
+ * then attach WITHOUT writing anything - a missing/partial schema must fail
+ * loudly ("start the daemon first"), never initialize a second owner.
+ */
+function attachValidated(db: Database, path: string): Database {
+  const requiredTables = [
+    "servers",
+    "server_memories",
+    "execution_logs",
+    "chat_sessions",
+    "chat_messages",
+    "server_workspaces",
+    "ptero_access_points",
+    "app_settings",
+    "chat_runs",
+  ];
+  const tables = new Set(
+    (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name)
+  );
+  const missing = requiredTables.filter((t) => !tables.has(t));
+  const runCols = db.query("PRAGMA table_info(chat_runs)").all() as { name?: string }[];
+  const msgCols = db.query("PRAGMA table_info(chat_messages)").all() as { name?: string }[];
+  const missingCols: string[] = [];
+  if (!runCols.some((c) => c.name === "settings")) missingCols.push("chat_runs.settings");
+  if (!msgCols.some((c) => c.name === "run_id")) missingCols.push("chat_messages.run_id");
+  if (missing.length > 0 || missingCols.length > 0) {
+    db.close();
+    throw new Error(
+      `coalesce db at '${path}' is missing schema (${[...missing, ...missingCols].join(", ")}) - start the daemon first`
+    );
+  }
+  db.exec("PRAGMA foreign_keys = ON;");
   return db;
 }

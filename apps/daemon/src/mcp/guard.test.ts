@@ -2,16 +2,27 @@
 // destructive env flag is set. Speaks real JSON-RPC over the stdio transport.
 
 import { test, expect } from "bun:test";
+import { initDb } from "../db/index";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 interface Proc extends ReturnType<typeof Bun.spawn> {}
 
-function startMcp(allowDestructive: string): Proc {
+/** MCP attaches to a daemon-owned schema (I2): it never initializes one itself. */
+function makeOwnedDb(): string {
+  const dir = mkdtempSync(join(tmpdir(), "coalesce-mcp-guard-"));
+  initDb(join(dir, "coalesce.db")).close();
+  return join(dir, "coalesce.db");
+}
+
+function startMcp(allowDestructive: string, dbPath: string): Proc {
   return Bun.spawn(["bun", "run", "./src/mcp/server.ts"], {
     env: {
       ...process.env,
       COALESCE_PANEL_URL: "http://127.0.0.1:1", // unroutable — client calls fail fast
       COALESCE_PTERO_KEY: "ptlc_fake",
-      COALESCE_DB_PATH: ":memory:",
+      COALESCE_DB_PATH: dbPath,
       COALESCE_MCP_ALLOW_DESTRUCTIVE: allowDestructive,
     },
     stdin: "pipe",
@@ -119,7 +130,8 @@ async function callTools(proc: Proc, names: string[], timeoutMs = 15000): Promis
 }
 
 test("remote mutations blocked without the destructive flag", async () => {
-  const proc = startMcp("");
+  const dbPath = makeOwnedDb();
+  const proc = startMcp("", dbPath);
   try {
     const r = await callTools(proc, ["send_command", "files_rename", "startup_variable_update", "console_send"]);
     expect(r.size).toBe(4);
@@ -130,11 +142,21 @@ test("remote mutations blocked without the destructive flag", async () => {
   } finally {
     proc.kill();
     await proc.exited;
+    // Windows: the just-killed child's file handles can linger a beat - retry the temp cleanup.
+    for (let i = 0; i < 10; i++) {
+      try {
+        rmSync(dirname(dbPath), { recursive: true, force: true });
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
   }
 }, 30000);
 
 test("flag enables mutations; reads stay ungated", async () => {
-  const proc = startMcp("1");
+  const dbPath = makeOwnedDb();
+  const proc = startMcp("1", dbPath);
   try {
     const r = await callTools(proc, ["send_command", "file_read"]);
     const send = r.get(1); // id 1 = send_command
@@ -149,5 +171,14 @@ test("flag enables mutations; reads stay ungated", async () => {
   } finally {
     proc.kill();
     await proc.exited;
+    // Windows: the just-killed child's file handles can linger a beat - retry the temp cleanup.
+    for (let i = 0; i < 10; i++) {
+      try {
+        rmSync(dirname(dbPath), { recursive: true, force: true });
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
   }
 }, 30000);
