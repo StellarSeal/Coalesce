@@ -33,6 +33,8 @@ All commits must match the following Conventional Commit specification:
 - **Imperative Voice:** Begin with an active imperative verb (e.g. `add`, `fix`, `update`, `remove`).
 - **No Trailing Dot:** Never end the subject line with a period.
 - **Length Limit:** 50 characters maximum for the subject line.
+- **Public Wording:** Describe the actual product change. Never include internal increment identifiers (e.g. I0, I1A, I1B), phase/task labels, plan filenames, agent/reviewer identities, or orchestration details in commit subjects, bodies, or trailers. Do not copy internal task references from generic commit examples.
+- **Message Review:** Inspect the entire proposed message against the staged diff before committing; reject internal planning references even when the subject format passes.
 
 ## 2. Allowed vs Prohibited Artifacts
 
