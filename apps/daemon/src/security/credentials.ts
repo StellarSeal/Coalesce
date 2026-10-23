@@ -8,7 +8,22 @@
 
 const TARGET_RE = /^[A-Za-z0-9/_.-]+$/; // blocks PS injection via target
 
+/** The target has never been stored (no file). Distinct from a failed read:
+ * only this may trigger first-run bootstrap - a transient failure must not. */
+export class CredentialMissingError extends Error {
+  constructor(target: string) {
+    super(`no credential stored for '${target}'`);
+  }
+}
+
 const PS_TIMEOUT_MS = 10_000;
+const MISSING_EXIT = 3;
+
+class PsExitError extends Error {
+  constructor(readonly code: number, stderr: string) {
+    super(`powershell exited ${code}: ${stderr}`);
+  }
+}
 
 function fileFor(target: string): string {
   if (!TARGET_RE.test(target)) throw new Error(`invalid credential target: ${target}`);
@@ -48,7 +63,7 @@ async function ps(script: string): Promise<PsResult> {
     ]);
     const code = await proc.exited;
     if (timedOut) throw new Error("powershell deadline exceeded");
-    if (code !== 0) throw new Error(`powershell exited ${code}: ${err.trim()}`);
+    if (code !== 0) throw new PsExitError(code, err.trim());
     return { stdout: out, stderr: err };
   } finally {
     clearTimeout(timer);
@@ -79,10 +94,13 @@ export async function readRawCredential(target: string): Promise<string> {
   try {
     out = (
       await ps(
-        `Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes(${psQuote(file)}), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser))`
+        // Exit 3 = never stored (checked inside the child, behind the spawn boundary).
+        `$p=${psQuote(file)}; if (-not (Test-Path -LiteralPath $p)) { exit ${MISSING_EXIT} }; ` +
+          `Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($p), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser))`
       )
     ).stdout;
-  } catch {
+  } catch (e) {
+    if (e instanceof PsExitError && e.code === MISSING_EXIT) throw new CredentialMissingError(target);
     throw new Error(`credential read failed for '${target}'`);
   }
   const b64 = out.trim();

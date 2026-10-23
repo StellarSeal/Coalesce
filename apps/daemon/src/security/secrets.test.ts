@@ -12,15 +12,15 @@ const KEY = "test-jwt-key-0123456789abcdef";
 const realNow = Date.now;
 
 test("concurrent gets share one read; repeats hit the cache", async () => {
-  const store = fakeCredentialStore({ "coalesce/jwt-secret": KEY, "llm/api-key": "sk-test" });
+  const store = fakeCredentialStore({ "coalesce/jwt-secret": KEY, "t/share": "sk-test" });
   try {
-    const [a, b] = await Promise.all([getSecret("llm/api-key"), getSecret("llm/api-key")]);
+    const [a, b] = await Promise.all([getSecret("t/share"), getSecret("t/share")]);
     expect(a).toBe("sk-test");
     expect(b).toBe("sk-test");
-    expect(store.reads().filter((t) => t === "llm/api-key")).toHaveLength(1);
-    await getSecret("llm/api-key");
-    await getSecret("llm/api-key");
-    expect(store.reads().filter((t) => t === "llm/api-key")).toHaveLength(1); // cached
+    expect(store.reads().filter((t) => t === "t/share")).toHaveLength(1);
+    await getSecret("t/share");
+    await getSecret("t/share");
+    expect(store.reads().filter((t) => t === "t/share")).toHaveLength(1); // cached
   } finally {
     store.restore();
   }

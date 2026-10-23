@@ -39,7 +39,8 @@ export function fakeCredentialStore(initial: Record<string, string>): FakeStore 
     reads.push(target);
     const v = files.get(target);
     if (v === undefined) {
-      return { stdout: streamOf(""), stderr: streamOf("missing"), exited: Promise.resolve(1), kill: () => {} } as never;
+      // Exit 3 mirrors the real read script's never-stored signal.
+      return { stdout: streamOf(""), stderr: streamOf("missing"), exited: Promise.resolve(3), kill: () => {} } as never;
     }
     return {
       stdout: streamOf(Buffer.from(v, "utf8").toString("base64")),

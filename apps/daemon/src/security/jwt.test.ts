@@ -47,13 +47,13 @@ test("a failed bootstrap resets the memo - the next call retries (isolated proce
   const body = `
     const { signPayload } = await import(${JSON.stringify(jwtModuleUrl())});
     delete process.env.COALESCE_JWT_SECRET;
-    let calls = 0;
+    let writes = 0;
     const streamOf = (t) => new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(t)); c.close(); } });
     (Bun).spawn = (cmd) => {
-      calls++;
-      // call 1: key read fails; call 2: bootstrap store fails; afterwards: succeed.
-      if (calls <= 2) return { stdout: streamOf(""), stderr: streamOf("x"), exited: Promise.resolve(1), kill: () => {} };
-      return { stdout: streamOf(""), stderr: streamOf(""), exited: Promise.resolve(0), kill: () => {} };
+      // reads: key never stored (exit 3); first bootstrap write fails, later writes succeed.
+      if (!String(cmd[cmd.length - 1]).includes("WriteAllBytes")) return { stdout: streamOf(""), stderr: streamOf(""), exited: Promise.resolve(3), kill: () => {} };
+      writes++;
+      return { stdout: streamOf(""), stderr: streamOf(writes === 1 ? "x" : ""), exited: Promise.resolve(writes === 1 ? 1 : 0), kill: () => {} };
     };
     try {
       await signPayload({ a: 1 });
@@ -70,6 +70,33 @@ test("a failed bootstrap resets the memo - the next call retries (isolated proce
     const out = (await new Response(proc.stdout).text()).trim();
     expect(out).toContain("FIRST-REJECTED");
     expect(out).toContain("RETRY-OK");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a transient key-read failure never bootstraps a new key (isolated process)", async () => {
+  // Overwriting the key on a timeout/DPAPI error would orphan every wrapped secret.
+  const dir = mkdtempSync(join(tmpdir(), "coalesce-jwt-transient-"));
+  const script = join(dir, "run.ts");
+  const body = `
+    const { signPayload } = await import(${JSON.stringify(jwtModuleUrl())});
+    delete process.env.COALESCE_JWT_SECRET;
+    let writes = 0;
+    const streamOf = (t) => new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(t)); c.close(); } });
+    (Bun).spawn = (cmd) => {
+      if (String(cmd[cmd.length - 1]).includes("WriteAllBytes")) writes++;
+      return { stdout: streamOf(""), stderr: streamOf("dpapi"), exited: Promise.resolve(1), kill: () => {} };
+    };
+    try { await signPayload({ a: 1 }); console.log("UNEXPECTED-NO-THROW"); } catch { console.log("REJECTED"); }
+    console.log("WRITES=" + writes);
+  `;
+  writeFileSync(script, body);
+  try {
+    const proc = Bun.spawn(["bun", script], { stdout: "pipe", stderr: "pipe" });
+    const out = (await new Response(proc.stdout).text()).trim();
+    expect(out).toContain("REJECTED");
+    expect(out).toContain("WRITES=0");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
