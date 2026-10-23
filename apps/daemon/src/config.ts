@@ -9,6 +9,7 @@ export interface Config {
   logLevel: "debug" | "info" | "warn" | "error";
   ipcToken: string; // bearer credential from the Tauri bootstrap; empty = not set
   devNoAuth: boolean; // explicit unauthenticated development mode (no wildcard bypass)
+  wsAuthTimeoutMs?: number; // deadline to receive first-frame auth before closing (default 5000ms)
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {

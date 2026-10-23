@@ -583,7 +583,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           else ws.close();
           return;
         }
-        data.authTimer = setTimeout(() => ws.close(), 5000);
+        data.authTimer = setTimeout(() => ws.close(), config.wsAuthTimeoutMs ?? 5000);
       },
       message(ws, msg) {
         const data = ws.data as unknown as { channel?: string; authTimer?: ReturnType<typeof setTimeout> };

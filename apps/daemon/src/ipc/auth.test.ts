@@ -5,10 +5,10 @@ import { test, expect } from "bun:test";
 import { initDb } from "../db/index";
 import { startIpcServer } from "./server";
 
-const start = (ipcToken: string, devNoAuth = false) => {
+const start = (ipcToken: string, devNoAuth = false, wsAuthTimeoutMs?: number) => {
   const db = initDb(":memory:");
   const server = startIpcServer(
-    { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error", ipcToken, devNoAuth },
+    { panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error", ipcToken, devNoAuth, wsAuthTimeoutMs },
     { db, shutdown: () => {} }
   );
   return { server, db };
@@ -83,6 +83,22 @@ test("websocket closes on wrong first-frame token, attaches on correct one", asy
       expect(await attached).toBe(true);
       ws.close();
     }
+  } finally {
+    server.stop();
+    db.close();
+  }
+});
+
+test("websocket closes when auth frame is not sent within deadline", async () => {
+  const { server, db } = start("secret-token", false, 60);
+  try {
+    const base = `ws://localhost:${server.port}/logs`;
+    const ws = new WebSocket(base);
+    const closed = new Promise<boolean>((r) => {
+      ws.onclose = () => r(true);
+    });
+    // Send nothing — socket must be closed by the deadline
+    expect(await closed).toBe(true);
   } finally {
     server.stop();
     db.close();
