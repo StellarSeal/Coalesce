@@ -13,6 +13,10 @@ interface TranscriptProps {
   activity?: AgentEventPayload | null;
   /** Accumulated live reply text for the running turn (streamed deltas). */
   liveText?: string;
+  /** Active interactive approval request for the running turn. */
+  pendingApproval?: AgentEventPayload | null;
+  onGrantApproval?: (approvalId: string) => void;
+  onDenyApproval?: (approvalId: string) => void;
 }
 
 /** One renderer for live and final assistant text — same plugins, same URL policy. */
@@ -76,7 +80,15 @@ function ToolCard({ call }: { call: ToolCallView }) {
   );
 }
 
-export function Transcript({ messages, loading, activity, liveText }: TranscriptProps) {
+export function Transcript({
+  messages,
+  loading,
+  activity,
+  liveText,
+  pendingApproval,
+  onGrantApproval,
+  onDenyApproval,
+}: TranscriptProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Follow-scroll: stick to the bottom while the operator is already there;
@@ -156,6 +168,35 @@ export function Transcript({ messages, loading, activity, liveText }: Transcript
           </div>
         );
       })}
+
+      {pendingApproval && onGrantApproval && onDenyApproval && (
+        <div className="approval-card" style={{ maxWidth: "90%" }}>
+          <div className="approval-header">
+            <span className="badge warning">Action Approval Required</span>
+            <span style={{ fontSize: "11px", color: "var(--text-dim)" }}>one-use</span>
+          </div>
+          <div style={{ marginTop: "6px", fontSize: "13px" }}>
+            The agent requested approval to execute <strong style={{ color: "var(--accent)" }}>{pendingApproval.tool}</strong> on server <code>{pendingApproval.serverUuid}</code>:
+          </div>
+          <pre className="approval-args">
+            {pendingApproval.argsPreview || JSON.stringify(pendingApproval.args ?? {}, null, 2)}
+          </pre>
+          <div className="approval-actions">
+            <button
+              className="approval-btn approve"
+              onClick={() => onGrantApproval(pendingApproval.approvalId!)}
+            >
+              Approve Call
+            </button>
+            <button
+              className="approval-btn deny"
+              onClick={() => onDenyApproval(pendingApproval.approvalId!)}
+            >
+              Deny
+            </button>
+          </div>
+        </div>
+      )}
 
       {loading && (
         <div className="message-box assistant">

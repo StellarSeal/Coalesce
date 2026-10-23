@@ -270,6 +270,8 @@ export interface AgentEventPayload {
   text?: string;
   seq?: number;
   ts?: string;
+  approvalId?: string;
+  args?: Record<string, unknown>;
 }
 
 export function connectAgentEvents(
@@ -460,4 +462,22 @@ export async function agentModels(id: string): Promise<string[]> {
     `/agents/models?id=${encodeURIComponent(id)}`
   );
   return res.data.models;
+}
+
+// --- Exact-call approvals ---
+
+export async function grantApproval(
+  approvalId: string,
+  expected?: { serverUuid?: string; runId?: string; tool?: string; args?: Record<string, unknown> }
+): Promise<void> {
+  await req(`/approvals/${encodeURIComponent(approvalId)}/grant`, {
+    method: "POST",
+    body: JSON.stringify(expected ?? {}),
+  });
+}
+
+export async function denyApproval(approvalId: string): Promise<void> {
+  await req(`/approvals/${encodeURIComponent(approvalId)}/deny`, {
+    method: "POST",
+  });
 }

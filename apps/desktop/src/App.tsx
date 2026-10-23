@@ -19,6 +19,8 @@ import {
   agentModels,
   selectAgent,
   storeCredential,
+  grantApproval,
+  denyApproval,
   pteroConnect,
   addAccessPoint,
   listAccessPoints,
@@ -75,6 +77,8 @@ export default function App() {
   // Live streamed reply text for the running turn — ephemeral, kept out of
   // agentEvents (drawer + activity line stay on durable events only).
   const [liveText, setLiveText] = useState<{ sessionId: string; text: string } | null>(null);
+  // Active interactive approval request for the running turn.
+  const [pendingApproval, setPendingApproval] = useState<AgentEventPayload | null>(null);
 
   // Workspace & Setup state
   const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null);
@@ -207,6 +211,11 @@ export default function App() {
         if (ev.type === "agent:text_delta" && ev.taskId && typeof ev.text === "string") {
           setLiveText({ sessionId: ev.taskId, text: ev.text });
           return;
+        }
+        if (ev.type === "agent:approval_request") {
+          setPendingApproval(ev);
+        } else if (ev.type === "agent:approval_resolved") {
+          setPendingApproval((cur) => (cur?.approvalId === ev.approvalId ? null : cur));
         }
         setAgentEvents((prev) => [...prev.slice(-300), ev]);
       },
@@ -491,6 +500,23 @@ export default function App() {
     } finally {
       setBusySession(sessionId, false);
       setLiveText(null);
+      setPendingApproval(null);
+    }
+  };
+
+  const handleGrantApproval = async (approvalId: string) => {
+    try {
+      await grantApproval(approvalId);
+    } catch (err) {
+      alert(`Approval failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleDenyApproval = async (approvalId: string) => {
+    try {
+      await denyApproval(approvalId);
+    } catch (err) {
+      alert(`Denial failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -576,11 +602,27 @@ export default function App() {
                   messages={tiledMessages}
                   onFocus={handleFocusTile}
                 />
-                <Transcript messages={messages} loading={activeBusy} activity={activity} liveText={activeLiveText} />
+                <Transcript
+                  messages={messages}
+                  loading={activeBusy}
+                  activity={activity}
+                  liveText={activeLiveText}
+                  pendingApproval={pendingApproval}
+                  onGrantApproval={handleGrantApproval}
+                  onDenyApproval={handleDenyApproval}
+                />
               </>
             ) : (
               <>
-                <Transcript messages={messages} loading={activeBusy} activity={activity} liveText={activeLiveText} />
+                <Transcript
+                  messages={messages}
+                  loading={activeBusy}
+                  activity={activity}
+                  liveText={activeLiveText}
+                  pendingApproval={pendingApproval}
+                  onGrantApproval={handleGrantApproval}
+                  onDenyApproval={handleDenyApproval}
+                />
                 <TilePane
                   session={tiledSession}
                   messages={tiledMessages}
@@ -590,7 +632,15 @@ export default function App() {
             )}
           </div>
         ) : (
-          <Transcript messages={messages} loading={activeBusy} activity={activity} liveText={activeLiveText} />
+          <Transcript
+            messages={messages}
+            loading={activeBusy}
+            activity={activity}
+            liveText={activeLiveText}
+            pendingApproval={pendingApproval}
+            onGrantApproval={handleGrantApproval}
+            onDenyApproval={handleDenyApproval}
+          />
         )}
 
         <Composer
