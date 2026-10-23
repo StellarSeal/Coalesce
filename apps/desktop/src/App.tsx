@@ -71,7 +71,7 @@ export default function App() {
   const [logs, setLogs] = useState<string[]>([]);
   const [agentEvents, setAgentEvents] = useState<AgentEventPayload[]>([]);
   // Live streamed reply text for the running turn — ephemeral, kept out of
-  // agentEvents (drawer + event log stay on durable events only).
+  // agentEvents (drawer + activity line stay on durable events only).
   const [liveText, setLiveText] = useState<{ sessionId: string; text: string } | null>(null);
 
   // Workspace & Setup state
@@ -85,10 +85,12 @@ export default function App() {
   const [tile, setTile] = useState<TileState | null>(null);
   const [tiledMessages, setTiledMessages] = useState<ChatMessage[]>([]);
 
-  // Act 2c: agent CLI + model pickers (stage header)
+  // Act 2c: agent CLI + model pickers (bar under the chatbar)
   const [agentClis, setAgentClis] = useState<AgentCliInfo[]>([]);
   const [agentSel, setAgentSel] = useState<AgentCurrent>({ id: null, model: null });
   const [models, setModels] = useState<string[]>([]);
+  // Free-text model entry — CLIs without a `model list` subcommand (e.g. goose)
+  const [modelInput, setModelInput] = useState("");
 
   // Check daemon health
   const checkHealth = useCallback(async () => {
@@ -126,18 +128,32 @@ export default function App() {
     }
   }, []);
 
-  // Fetch sessions for active server
-  const refreshSessions = useCallback(async (serverUuid: string) => {
+  // Fetch sessions for active server. autoCreate: a freshly selected server
+  // always lands in a ready session — no blocking "click + New" step.
+  const sessionsReqRef = useRef(0);
+  const refreshSessions = useCallback(async (serverUuid: string, autoCreate = false) => {
+    const reqId = ++sessionsReqRef.current;
     try {
-      const sess = await listSessions(serverUuid);
-      setSessions(sess);
-      if (sess.length > 0) {
-        setActiveSession(sess[0]);
-      } else {
-        setActiveSession(null);
-        setMessages([]);
+      let sess = await listSessions(serverUuid);
+      if (sessionsReqRef.current !== reqId) return; // stale — server switched mid-flight
+      if (sess.length === 0 && autoCreate) {
+        try {
+          const s = await createSession(serverUuid, "Chat");
+          if (sessionsReqRef.current !== reqId) return;
+          sess = [s];
+        } catch {
+          // daemon offline — composer falls back to send-time creation
+        }
       }
+      setSessions(sess);
+      // Keep focus on the current session when it still exists (post-send
+      // refresh must not yank the operator to another session).
+      setActiveSession((cur) =>
+        cur && sess.some((s) => s.id === cur.id) ? cur : sess[0] ?? null
+      );
+      if (sess.length === 0) setMessages([]);
     } catch {
+      if (sessionsReqRef.current !== reqId) return;
       setSessions([]);
       setActiveSession(null);
       setMessages([]);
@@ -193,7 +209,7 @@ export default function App() {
   // Server switch
   useEffect(() => {
     if (activeServer) {
-      refreshSessions(activeServer.uuid);
+      refreshSessions(activeServer.uuid, true);
       refreshWorkspace(activeServer.uuid);
     } else {
       setSessions([]);
@@ -202,14 +218,15 @@ export default function App() {
     }
   }, [activeServer, refreshSessions, refreshWorkspace]);
 
-  // Session switch
+  // Session switch — skipped while a turn is in flight: the send path's
+  // setActiveSession must not wipe the optimistic user message.
   useEffect(() => {
-    if (activeSession) {
+    if (activeSession && !loading) {
       refreshMessages(activeSession.id);
-    } else {
+    } else if (!activeSession) {
       setMessages([]);
     }
-  }, [activeSession, refreshMessages]);
+  }, [activeSession, loading, refreshMessages]);
 
   // Boot animation done → first-time check
   const handleBootDone = useCallback(() => {
@@ -241,10 +258,40 @@ export default function App() {
     refreshAgentSel();
   }, [refreshServers, refreshAgentSel]);
 
+  // Detect CLIs; auto-select the first installed one so the model picker is
+  // always live (agent.cli stayed unset until a manual pick — dropdown never showed).
   useEffect(() => {
-    detectAgents().then(setAgentClis).catch(() => {});
-    refreshAgentSel();
-  }, [refreshAgentSel]);
+    (async () => {
+      let clis: AgentCliInfo[] = [];
+      try {
+        clis = await detectAgents();
+      } catch {
+        // daemon offline
+      }
+      setAgentClis(clis);
+      let cur: AgentCurrent | null = null;
+      try {
+        cur = await currentAgent();
+      } catch {
+        // daemon offline
+      }
+      if (!cur?.id) {
+        const first = clis.find((c) => c.installed);
+        if (first) {
+          try {
+            await selectAgent(first.id);
+            cur = { id: first.id, model: null };
+          } catch {
+            // daemon offline
+          }
+        }
+      }
+      if (cur?.id) {
+        setAgentSel(cur);
+        agentModels(cur.id).then(setModels).catch(() => setModels([]));
+      }
+    })();
+  }, []);
 
   const handleAgentChange = async (id: string) => {
     try {
@@ -267,6 +314,22 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    setModelInput(agentSel.model ?? "");
+  }, [agentSel.model]);
+
+  // Commit on blur/Enter — no daemon round-trip per keystroke.
+  const commitModelInput = async () => {
+    const m = modelInput.trim();
+    if (!agentSel.id || m === (agentSel.model ?? "")) return;
+    await handleModelChange(m);
+  };
+
+  // Live activity line for the running turn (session-turn events carry taskId = sessionId).
+  const sessionEvents = activeSession
+    ? agentEvents.filter((e) => e.taskId === activeSession.id)
+    : [];
+  const activity = sessionEvents.length > 0 ? sessionEvents[sessionEvents.length - 1] : null;
   // Streamed text renders only for the active session's running turn.
   const activeLiveText =
     loading && liveText && activeSession && liveText.sessionId === activeSession.id
@@ -359,12 +422,25 @@ export default function App() {
   };
 
   const handleSendMessage = async (content: string, confirmDestructive: boolean) => {
-    if (!activeSession) return;
+    // A message with a selected server initiates its own session — never blocked.
+    let session = activeSession;
+    if (!session) {
+      if (!activeServer) return;
+      try {
+        session = await createSession(activeServer.uuid, "Chat");
+        setSessions((prev) => [session!, ...prev]);
+        setActiveSession(session);
+      } catch (err) {
+        alert(`Failed to create session: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
+    }
+    const sessionId = session.id;
     setLoading(true);
 
     const tempUserMsg: ChatMessage = {
       id: Date.now(),
-      sessionId: activeSession.id,
+      sessionId,
       role: "user",
       content,
       agentVisible: true,
@@ -373,8 +449,8 @@ export default function App() {
     setMessages((prev) => [...prev, tempUserMsg]);
 
     try {
-      await sendMessage(activeSession.id, content, confirmDestructive);
-      await refreshMessages(activeSession.id);
+      await sendMessage(sessionId, content, confirmDestructive);
+      await refreshMessages(sessionId);
       if (activeServer) {
         await refreshSessions(activeServer.uuid);
         await refreshWorkspace(activeServer.uuid);
@@ -382,7 +458,7 @@ export default function App() {
     } catch (err) {
       const errMsg: ChatMessage = {
         id: Date.now() + 1,
-        sessionId: activeSession.id,
+        sessionId,
         role: "assistant",
         content: `Error: ${err instanceof Error ? err.message : String(err)}`,
         agentVisible: true,
@@ -432,44 +508,16 @@ export default function App() {
               {activeServer ? activeServer.name : "No server selected"}
             </span>
             {activeSession && (
-              <span style={{ color: "var(--text-dim)", fontSize: "12px" }}>
-                / {activeSession.title}
+              <span
+                style={{ color: "var(--text-dim)", fontSize: "12px" }}
+                title="Operational target bound to this session — Pterodactyl server UUID"
+              >
+                / {activeSession.title} · target {activeSession.serverUuid}
               </span>
             )}
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            {agentClis.some((a) => a.installed) && (
-              <select
-                className="header-select"
-                value={agentSel.id ?? ""}
-                onChange={(e) => handleAgentChange(e.target.value)}
-                title="Agent CLI used for session turns"
-              >
-                {agentClis
-                  .filter((a) => a.installed)
-                  .map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.name}
-                    </option>
-                  ))}
-              </select>
-            )}
-            {agentSel.id && models.length > 0 && (
-              <select
-                className="header-select"
-                value={agentSel.model ?? ""}
-                onChange={(e) => handleModelChange(e.target.value)}
-                title="Model pinned for the agent CLI"
-              >
-                <option value="">model: default</option>
-                {models.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            )}
             {workspaceInfo?.setup_done && (
               <span className="badge" style={{ color: "var(--text-muted)" }}>
                 Setup Configured
@@ -505,11 +553,11 @@ export default function App() {
                   messages={tiledMessages}
                   onFocus={handleFocusTile}
                 />
-                <Transcript messages={messages} loading={loading} liveText={activeLiveText} />
+                <Transcript messages={messages} loading={loading} activity={activity} liveText={activeLiveText} />
               </>
             ) : (
               <>
-                <Transcript messages={messages} loading={loading} liveText={activeLiveText} />
+                <Transcript messages={messages} loading={loading} activity={activity} liveText={activeLiveText} />
                 <TilePane
                   session={tiledSession}
                   messages={tiledMessages}
@@ -519,15 +567,62 @@ export default function App() {
             )}
           </div>
         ) : (
-          <Transcript messages={messages} loading={loading} liveText={activeLiveText} />
+          <Transcript messages={messages} loading={loading} activity={activity} liveText={activeLiveText} />
         )}
 
         <Composer
           onSend={handleSendMessage}
           onCompact={handleCompact}
-          disabled={!activeSession || loading}
+          disabled={!activeServer || loading}
           contextTokens={activeSession?.contextTokens ?? 0}
         />
+
+        <div className="agent-bar">
+          <span className="agent-bar-label">Agent</span>
+          {agentClis.some((a) => a.installed) ? (
+            <select
+              className="header-select"
+              value={agentSel.id ?? ""}
+              onChange={(e) => handleAgentChange(e.target.value)}
+              title="Agent CLI used for session turns"
+            >
+              {agentClis
+                .filter((a) => a.installed)
+                .map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+            </select>
+          ) : (
+            <span style={{ color: "var(--text-dim)" }}>no agent CLI detected</span>
+          )}
+          {agentSel.id && (
+            <>
+              <span className="agent-bar-label">Model</span>
+              <input
+                className="header-select agent-model-input"
+                list="agent-model-options"
+                value={modelInput}
+                placeholder="default"
+                onChange={(e) => setModelInput(e.target.value)}
+                onBlur={commitModelInput}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    (e.target as HTMLInputElement).blur();
+                  }
+                }}
+                title="Model pinned for the agent CLI — pick from the list or type any model name"
+              />
+              <datalist id="agent-model-options">
+                {models.map((m) => (
+                  <option key={m} value={m} />
+                ))}
+              </datalist>
+            </>
+          )}
+        </div>
 
         <ConsoleDrawer
           logs={logs}

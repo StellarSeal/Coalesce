@@ -2,12 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ChatMessage } from "@coalesce/shared";
+import type { AgentEventPayload } from "../lib/ipc";
 import { buildTimeline, redactArgs, truncate, type ToolCallView } from "../lib/timeline";
 import { safeUrl } from "../lib/markdown";
 
 interface TranscriptProps {
   messages: ChatMessage[];
   loading: boolean;
+  /** Latest agent event for the running turn — drives the live activity line. */
+  activity?: AgentEventPayload | null;
   /** Accumulated live reply text for the running turn (streamed deltas). */
   liveText?: string;
 }
@@ -19,6 +22,23 @@ function Markdown({ text }: { text: string }) {
       {text}
     </ReactMarkdown>
   );
+}
+
+function activityLabel(a: AgentEventPayload): string {
+  switch (a.type) {
+    case "agent:task_start":
+      return "Working on it…";
+    case "agent:iteration":
+      return `Thinking (step ${(a.n ?? 0) + 1})…`;
+    case "agent:tool":
+      return `Running tool: ${a.tool ?? "?"}…`;
+    case "agent:tool_result":
+      return `Tool ${a.tool ?? "?"} ${a.ok ? "finished" : "failed"}`;
+    case "agent:done":
+      return "Composing reply…";
+    default:
+      return "Reasoning & executing tools…";
+  }
 }
 
 /** One expandable card per composite tool call (envelope + provider call id).
@@ -56,7 +76,7 @@ function ToolCard({ call }: { call: ToolCallView }) {
   );
 }
 
-export function Transcript({ messages, loading, liveText }: TranscriptProps) {
+export function Transcript({ messages, loading, activity, liveText }: TranscriptProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Follow-scroll: stick to the bottom while the operator is already there;
@@ -106,8 +126,8 @@ export function Transcript({ messages, loading, liveText }: TranscriptProps) {
             </div>
           );
         }
-        // Assistant — text, then one expandable card per tool call, then
-        // orphan results (legacy/malformed records render safely).
+        // Assistant — markdown reply, then one expandable card per tool call,
+        // then orphan results (legacy/malformed records render safely).
         return (
           <div key={it.key} className="message-box assistant">
             <div className="message-meta">
@@ -143,10 +163,20 @@ export function Transcript({ messages, loading, liveText }: TranscriptProps) {
           {liveText ? (
             <div className="message-bubble md">
               <Markdown text={liveText} />
+              <div className="message-meta" style={{ marginTop: "6px" }}>
+                {activity ? activityLabel(activity) : "…"}
+              </div>
             </div>
           ) : (
-            <div className="message-bubble" style={{ color: "var(--text-dim)" }}>
-              Reasoning &amp; executing tools...
+            <div className="message-bubble md thinking-bubble">
+              <span className="think-dots" aria-label="thinking">
+                <i />
+                <i />
+                <i />
+              </span>
+              <span className="think-label">
+                {activity ? activityLabel(activity) : "Reasoning & executing tools…"}
+              </span>
             </div>
           )}
         </div>
