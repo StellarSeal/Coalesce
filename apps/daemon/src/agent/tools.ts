@@ -8,6 +8,7 @@ import type { PterodactylClient } from "../api/pterodactyl";
 import type { MemoryKind } from "@coalesce/shared";
 import { filesTree, fetchFiles, writeDoc, type Workspace } from "../workspace";
 import { scanSkills, loadSkillBody } from "../skills";
+import { consumeApproval, requestInteractiveApproval } from "./approval";
 
 export interface ToolCtx {
   client: PterodactylClient;
@@ -15,6 +16,9 @@ export interface ToolCtx {
   uuid: string;
   ws: Workspace;
   confirmDestructive: boolean;
+  runId?: string;
+  requireExactApproval?: boolean;
+  interactiveApproval?: boolean;
 }
 
 export interface ToolDef {
@@ -196,11 +200,36 @@ export async function runTool(
 ): Promise<{ ok: boolean; content: string }> {
   const tool = TOOLS.find((t) => t.schema.function.name === name);
   if (!tool) return { ok: false, content: `unknown tool: ${name}` };
-  if (tool.destructive && !ctx.confirmDestructive) {
-    return {
-      ok: false,
-      content: "BLOCKED: destructive operation requires task.confirmDestructive=true from the operator.",
-    };
+  if (tool.destructive) {
+    let approved = false;
+
+    // 1. Check exact approval in DB (server + run + tool + canonical args, one-use)
+    if (ctx.runId && ctx.db) {
+      approved = consumeApproval(ctx.db, ctx.uuid, ctx.runId, name, args);
+    }
+
+    // 2. Interactive approval for active turns if not pre-approved
+    if (!approved && ctx.runId && ctx.interactiveApproval !== false) {
+      approved = await requestInteractiveApproval(ctx.uuid, ctx.runId, name, args);
+    }
+
+    // 3. Fallback: if ctx.confirmDestructive is true AND exact approval not strictly required
+    if (!approved && !ctx.requireExactApproval && ctx.confirmDestructive) {
+      approved = true;
+    }
+
+    if (!approved) {
+      if (!ctx.runId && !ctx.confirmDestructive) {
+        return {
+          ok: false,
+          content: "BLOCKED: destructive operation requires task.confirmDestructive=true from the operator.",
+        };
+      }
+      return {
+        ok: false,
+        content: `BLOCKED: destructive operation '${name}' requires exact operator approval for this call (server, run, tool, arguments).`,
+      };
+    }
   }
   try {
     return { ok: true, content: await tool.run(args, ctx) };

@@ -15,6 +15,12 @@ import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
 import { runSessionTurn, compactSession, withSessionLock, SessionBusyError, isSessionBusy } from "../session";
+import {
+  listPendingApprovals,
+  recordApproval,
+  grantPendingApproval,
+  denyPendingApproval,
+} from "../agent/approval";
 import type { AgentTask } from "@coalesce/shared";
 import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
 
@@ -378,6 +384,50 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             throw e;
           }
           return json({ data: result });
+        },
+      },
+      "/approvals/pending": {
+        GET: () => json({ data: listPendingApprovals() }),
+      },
+      "/approvals": {
+        POST: async (req) => {
+          const body = (await req.json()) as {
+            serverUuid?: string;
+            runId?: string;
+            tool?: string;
+            args?: Record<string, unknown>;
+          };
+          if (!body.serverUuid || !body.runId || !body.tool || !body.args) {
+            return json({ error: "missing required approval fields: serverUuid, runId, tool, args" }, 400);
+          }
+          if (!getServer(deps.db, body.serverUuid)) {
+            return json({ error: `no server profile for uuid ${body.serverUuid}` }, 404);
+          }
+          const id = recordApproval(deps.db, body.serverUuid, body.runId, body.tool, body.args);
+          return json({ data: { id, serverUuid: body.serverUuid, runId: body.runId, tool: body.tool } }, 201);
+        },
+      },
+      "/approvals/:id/grant": {
+        POST: async (req) => {
+          let body: { serverUuid?: string; runId?: string; tool?: string; args?: Record<string, unknown> } | undefined;
+          try {
+            const parsed = (await req.json()) as Record<string, unknown>;
+            if (parsed && typeof parsed === "object") body = parsed;
+          } catch {
+            // optional body
+          }
+          const res = grantPendingApproval(req.params.id, deps.db, body);
+          if (!res.ok) {
+            return json({ error: res.reason ?? "failed to grant approval" }, 400);
+          }
+          return json({ data: { granted: true } });
+        },
+      },
+      "/approvals/:id/deny": {
+        POST: (req) => {
+          const ok = denyPendingApproval(req.params.id);
+          if (!ok) return json({ error: "pending approval not found or expired" }, 404);
+          return json({ data: { denied: true } });
         },
       },
       "/sessions/:id/compact": {

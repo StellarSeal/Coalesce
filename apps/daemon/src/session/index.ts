@@ -196,6 +196,8 @@ export async function runSessionTurn(
       instructionsChars: readSetup(ctx.ws).instructions?.length ?? 0,
     };
     const runId = createRun(db, sessionId, ctx.uuid, settingsSnapshot);
+    ctx.runId = runId;
+    ctx.requireExactApproval = true;
     let runState: "succeeded" | "failed" = "succeeded";
     try {
       let compacted = false;

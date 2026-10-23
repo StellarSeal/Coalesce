@@ -104,6 +104,16 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
       updated_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_runs_session ON chat_runs(session_id);
+    CREATE TABLE IF NOT EXISTS tool_approvals (
+      id TEXT PRIMARY KEY,
+      server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+      run_id TEXT NOT NULL,
+      tool TEXT NOT NULL,
+      canonical_args TEXT NOT NULL,
+      consumed_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_approvals_lookup ON tool_approvals(server_uuid, run_id, tool, consumed_at);
   `);
   // Additive column (per-run nonsecret settings snapshot) — guarded for existing DBs.
   const runCols = db.query("PRAGMA table_info(chat_runs)").all() as { name?: string }[];
@@ -124,6 +134,7 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
     DELETE FROM server_memories WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM execution_logs WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM server_workspaces WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM tool_approvals WHERE server_uuid NOT IN (SELECT uuid FROM servers);
   `);
   db.exec("PRAGMA foreign_keys = ON;");
   // Crash recovery: a fresh open never inherits "running" rows — unfinished
