@@ -17,6 +17,10 @@ export interface AgentCliDef {
   modelPos: "pre" | "inline";
   /** Model-listing commands, tried in order until one prints lines. */
   listModelsCmds: string[][];
+  /** Launch restrictions verified against an installed version (flags + stdin transport). */
+  verified: boolean;
+  /** argv with the prompt supplied over stdin: the prompt NEVER enters the command line. */
+  stdinArgs?: string[];
 }
 
 export const AGENT_CLIS: AgentCliDef[] = [
@@ -28,8 +32,13 @@ export const AGENT_CLIS: AgentCliDef[] = [
     modelArgs: (m) => ["--model", m],
     modelPos: "inline",
     listModelsCmds: [["models"]],
+    // verified against 1.18.33: run reads piped stdin as the message
+    verified: true,
+    stdinArgs: ["run"],
   },
   {
+    // ponytail: launch flags unverified against an installed build - operational mode disabled
+    verified: false,
     id: "claude",
     name: "Claude Code",
     cmd: "claude",
@@ -39,6 +48,8 @@ export const AGENT_CLIS: AgentCliDef[] = [
     listModelsCmds: [["model", "list"], ["models"]],
   },
   {
+    // ponytail: launch flags unverified against an installed build - operational mode disabled
+    verified: false,
     id: "codex",
     name: "Codex",
     cmd: "codex",
@@ -49,6 +60,8 @@ export const AGENT_CLIS: AgentCliDef[] = [
   },
   // ponytail: `crush run` / model flags drift across versions — verify against local build on first use.
   {
+    // ponytail: launch flags unverified against an installed build - operational mode disabled
+    verified: false,
     id: "crush",
     name: "Crush",
     cmd: "crush",
@@ -65,6 +78,9 @@ export const AGENT_CLIS: AgentCliDef[] = [
     modelArgs: (m) => ["--model", m],
     modelPos: "inline",
     listModelsCmds: [["model", "list"]],
+    // verified against 1.52.0: run -i - reads instructions from stdin
+    verified: true,
+    stdinArgs: ["run", "-i", "-"],
   },
 ];
 
@@ -153,7 +169,14 @@ export async function runCliAgent(
 ): Promise<string> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
-  const base = def.runArgs(prompt);
+  if (!def.verified) {
+    throw new Error(
+      `${def.name} has no verified launch restrictions (flags/stdin transport unconfirmed against an installed build) - operational mode disabled`
+    );
+  }
+  // Prompt travels via stdin - it NEVER enters the cmd.exe command string,
+  // so embedded quotes/metacharacters cannot alter the launch line.
+  const base = def.stdinArgs ?? [];
   const args =
     model && def.modelArgs
       ? def.modelPos === "pre"
@@ -163,7 +186,12 @@ export async function runCliAgent(
   const proc = Bun.spawn(["cmd", "/c", def.cmd, ...args], {
     stdout: "pipe",
     stderr: "pipe",
+    stdin: "pipe",
   });
+  if (proc.stdin && typeof proc.stdin.write === "function") {
+    proc.stdin.write(prompt);
+    proc.stdin.end();
+  }
   const timer = setTimeout(() => proc.kill(), timeoutMs);
   try {
     const [out, err] = await Promise.all([
