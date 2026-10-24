@@ -174,7 +174,21 @@ export async function runCliAgent(
       `${def.name} has no verified launch restrictions (flags/stdin transport unconfirmed against an installed build) - operational mode disabled`
     );
   }
-  // Prompt travels via stdin - it NEVER enters the cmd.exe command string,
+/** Scrub Coalesce credentials from the child env (P6): the CLI agent must
+ * never see our LLM key, Ptero key, credential ref, or IPC token — its own
+ * provider config (config files or its own env vars) is the user's business.
+ * Everything else passes through untouched (PATH, HOME, its own API keys). */
+const SENSITIVE_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|CRED_REF|IPC_TOKEN))$/i;
+const scrubbedEnv = (): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (SENSITIVE_COALESCE.test(k) || v === undefined) continue;
+    env[k] = v;
+  }
+  return env;
+};
+
+// Prompt travels via stdin - it NEVER enters the cmd.exe command string,
   // so embedded quotes/metacharacters cannot alter the launch line.
   const base = def.stdinArgs ?? [];
   const args =
@@ -187,6 +201,7 @@ export async function runCliAgent(
     stdout: "pipe",
     stderr: "pipe",
     stdin: "pipe",
+    env: scrubbedEnv(),
   });
   if (proc.stdin && typeof proc.stdin.write === "function") {
     proc.stdin.write(prompt);
