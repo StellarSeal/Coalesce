@@ -3,10 +3,16 @@ import { initDb } from "./db";
 import { logger, setLogLevel } from "./log";
 import { startIpcServer } from "./ipc/server";
 import { runAgent } from "./agent";
+import { mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const config = loadConfig();
 setLogLevel(config.logLevel);
-const db = initDb("coalesce.db");
+// Absolute store path: installed apps run the sidecar from Program Files -
+// a cwd-relative db would scatter per-launch-context. Env override for tests.
+const dbPath = process.env.COALESCE_DB_PATH ?? join(process.env.APPDATA ?? ".", "coalesce", "coalesce.db");
+mkdirSync(dirname(dbPath), { recursive: true });
+const db = initDb(dbPath);
 
 let server: ReturnType<typeof startIpcServer> | undefined;
 

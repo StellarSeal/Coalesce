@@ -3,7 +3,7 @@
 // files/ preserves server-root-relative paths (fetch_files).
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, sep } from "node:path";
 import type { Db } from "../db";
 import { ensureWorkspace as ensureWorkspaceRow, getWorkspace, setSetupDone } from "../db/queries";
 import type { PterodactylClient } from "../api/pterodactyl";
@@ -24,7 +24,7 @@ export interface ServerSetup {
 }
 
 const workspacesRoot = (): string =>
-  process.env.COALESCE_WORKSPACES ?? resolve(import.meta.dir, "../../../..", "workspaces");
+  process.env.COALESCE_WORKSPACES ?? join(process.env.APPDATA ?? ".", "coalesce", "workspaces");
 
 // Full sanitized UUID — truncation collided across servers sharing a 12-char
 // prefix. Existing rows keep their stored path; only new roots use this.
