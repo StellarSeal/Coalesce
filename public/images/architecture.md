@@ -1,6 +1,6 @@
 # Coalesce — System Architecture (interactive)
 
-Companion to `architecture.html` — open the HTML in a browser and click through the flows.
+Companion to [`architecture.html`](architecture.html) — open the HTML in a browser and click through the flows.
 Roles: **User/UI** (mint) · **Daemon** (sky) · **Agent CLI** (magenta) · **External API** (amber) · **Datastore** (violet).
 
 ## Components

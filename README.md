@@ -34,7 +34,7 @@
 
 ![Coalesce System Architecture](public/images/architecture.gif)
 
-Companion notes for the diagram live in [`public/images/architecture.md`](public/images/architecture.md).
+Interactive visualization: [`public/images/architecture.html`](public/images/architecture.html) · Companion notes: [`public/images/architecture.md`](public/images/architecture.md)
 
 | Workspace Package | Role | Technology Stack |
 | :--- | :--- | :--- |

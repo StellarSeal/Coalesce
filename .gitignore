@@ -11,4 +11,3 @@ workspaces/
 .env.*
 .testcreds
 .agents/cache/
-public/images/architecture.html 
