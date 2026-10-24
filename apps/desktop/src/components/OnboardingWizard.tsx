@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { PteroAccessPoint, PteroServerSummary, AgentCliInfo } from "@coalesce/shared";
 import {
   detectAgents,
@@ -11,71 +11,30 @@ import {
   upsertServer,
   panelSlug,
   providerConfig,
-  providerCheck,
 } from "../lib/ipc";
 
 type CheckState = { status: "idle" | "checking" | "ok" | "fail"; detail: string };
 
-/** Copy an error message to the clipboard. */
-function CopyBtn({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      type="button"
-      className="copy-btn"
-      title="Copy error to clipboard"
-      onClick={() => {
-        navigator.clipboard.writeText(text).then(
-          () => {
-            setDone(true);
-            setTimeout(() => setDone(false), 1200);
-          },
-          () => {}
-        );
-      }}
-    >
-      {done ? "copied" : "copy"}
-    </button>
-  );
-}
-
-const btnGhost = {
-  padding: "8px 14px",
-  borderRadius: "4px",
-  border: "1px solid var(--border-subtle)",
-  color: "var(--text-muted)",
-} as const;
-
-const btnPrimary = {
-  padding: "8px 16px",
-  background: "var(--text-main)",
-  color: "#000",
-  fontWeight: 600,
-  borderRadius: "4px",
-} as const;
-
-/** First-time setup: local agent CLI detection + Pterodactyl panel access points. */
 export function OnboardingWizard({ onDone }: { onDone: () => void }) {
-  const [step, setStep] = useState(0);
+  const [activeTab, setActiveTab] = useState<"runtime" | "bridge">("runtime");
   const [busy, setBusy] = useState(false);
 
-  // Modal sizes to the ACTIVE pane (both panes stay mounted for the slide —
-  // without this the card keeps the taller pane's height).
-  const paneRefs = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
-  const [viewportH, setViewportH] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    const pane = step === 0 ? paneRefs[0].current : paneRefs[1].current;
-    if (pane) setViewportH(pane.offsetHeight);
-  });
+  // Runtime Mode: "cli" or "native"
+  const [runtimeMode, setRuntimeMode] = useState<"cli" | "native">("cli");
 
-  // Step 1: agent CLI (OpenCode / Claude Code / Codex / Crush / Goose)
+  // Step 1: Agent CLI
   const [agents, setAgents] = useState<AgentCliInfo[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detectMsg, setDetectMsg] = useState("");
   const [check, setCheck] = useState<CheckState>({ status: "idle", detail: "" });
 
-  // Step 2: Pterodactyl
-  const [panelUrl, setPanelUrl] = useState("");
+  // Native Agent: LLM Provider config
+  const [llmKey, setLlmKey] = useState("");
+  const [llmModel, setLlmModel] = useState("seul:/china");
+  const [llmBaseUrl, setLlmBaseUrl] = useState("http://localhost:20128/v1");
+
+  // Step 2: Pterodactyl Bridge
+  const [panelUrl, setPanelUrl] = useState("http://115.146.123.238");
   const [clientKey, setClientKey] = useState("");
   const [appKey, setAppKey] = useState("");
   const [fetched, setFetched] = useState<PteroServerSummary[] | null>(null);
@@ -83,48 +42,35 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
   const [connectOk, setConnectOk] = useState<boolean | null>(null);
   const [accessPoints, setAccessPoints] = useState<PteroAccessPoint[]>([]);
 
-  // LLM provider (built-in agent): stored via providerConfig on finish.
-  const [llmKey, setLlmKey] = useState("");
-  const [llmModel, setLlmModel] = useState("");
-  const [llmBaseUrl, setLlmBaseUrl] = useState("");
-  const [llmMsg, setLlmMsg] = useState("");
   const refreshAgents = () => {
-    setDetectMsg("Scanning machine…");
+    setDetectMsg("Scanning host...");
     detectAgents()
       .then((list) => {
         setAgents(list);
         const installed = list.filter((a) => a.installed);
-        setSelectedId((prev) => prev ?? installed[0]?.id ?? null);
-        setDetectMsg(
-          installed.length > 0
-            ? `${installed.length} agent(s) found on this machine`
-            : "No agent CLIs found — install one, then Rescan"
-        );
+        if (installed.length > 0) {
+          setSelectedId((prev) => prev ?? installed[0].id);
+          setDetectMsg(`${installed.length} runtime(s) detected`);
+        } else {
+          setDetectMsg("No external CLIs detected — use built-in agent");
+          setRuntimeMode("native");
+        }
       })
       .catch((e) => setDetectMsg(e instanceof Error ? e.message : String(e)));
   };
 
   useEffect(() => {
     refreshAgents();
+    listAccessPoints().then(setAccessPoints).catch(() => setAccessPoints([]));
   }, []);
 
-  useEffect(() => {
-    if (step === 1) {
-      listAccessPoints().then(setAccessPoints).catch(() => setAccessPoints([]));
-      // stale errors from an earlier visit must not greet the user on entry
-      setConnectMsg("");
-      setConnectOk(null);
-    }
-  }, [step]);
-
-  const handleSelectAgent = async () => {
-    if (!selectedId) return;
+  const handleSelectAgent = async (id: string) => {
+    setSelectedId(id);
     setBusy(true);
-    setCheck({ status: "checking", detail: "" });
+    setCheck({ status: "checking", detail: "Configuring runtime..." });
     try {
-      await selectAgent(selectedId);
-      setCheck({ status: "ok", detail: "Agent selected — turns will run through it" });
-      setStep(1);
+      await selectAgent(id);
+      setCheck({ status: "ok", detail: `Linked to ${id.toUpperCase()}` });
     } catch (e) {
       setCheck({ status: "fail", detail: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -132,7 +78,6 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
     }
   };
 
-  // Connect → JWT-wrap keys into Credential Manager → verify via daemon → auto-import all servers.
   const handleConnect = async () => {
     setBusy(true);
     setConnectMsg("");
@@ -161,12 +106,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
       await addAccessPoint({ name: s, panelUrl: url, clientKeyRef, appKeyRef });
       listAccessPoints().then(setAccessPoints).catch(() => {});
       setConnectOk(true);
-      setConnectMsg(
-        `Connected — ${r.servers.length} server(s) imported` +
-          (r.appKeyUsed ? " (application key: full panel list)" : "") +
-          (r.clientKeyError ? ` — client list unavailable, using application key` : "") +
-          (r.appKeyError ? ` — app key issue: ${r.appKeyError}` : "")
-      );
+      setConnectMsg(`${r.servers.length} server(s) imported via bridge`);
     } catch (e) {
       setConnectOk(false);
       setConnectMsg(e instanceof Error ? e.message : String(e));
@@ -180,14 +120,13 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
       await deleteAccessPoint(id);
       setAccessPoints((prev) => prev.filter((ap) => ap.id !== id));
     } catch {
-      // daemon offline — list refreshes on next step change
+      // offline
     }
   };
 
-  const finish = async () => {
-    // Store the LLM provider config if the user filled it (built-in agent path).
-    // Failures don't block exit — the user can retry from the wizard next boot.
-    if (llmKey.trim() && llmModel.trim()) {
+  const handleFinish = async () => {
+    setBusy(true);
+    if (runtimeMode === "native" && llmKey.trim() && llmModel.trim()) {
       try {
         await providerConfig({
           provider: "openai-compatible",
@@ -196,270 +135,261 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
           baseUrl: llmBaseUrl.trim() || null,
         });
       } catch {
-        // provider config failure is non-fatal — wizard still exits
+        // non-fatal
       }
     }
+    setBusy(false);
     onDone();
   };
 
   return (
     <div className="modal-overlay">
-      <div className="modal-card wizard-modal" style={{ width: step === 0 ? "520px" : "600px" }}>
-        <div className="modal-header">
-          <div className="modal-title">First-Time Setup</div>
-        </div>
-
-        <div className="wizard-steps">
-          <span className={`wstep${step === 0 ? " active" : ""}`}>1 · Agent CLI</span>
-          <span className="wstep-sep">→</span>
-          <span className={`wstep${step === 1 ? " active" : ""}`}>2 · Pterodactyl Panel</span>
-        </div>
-
-        <div className="wizard-viewport" style={{ height: viewportH ?? undefined }}>
-          <div
-            className="wizard-track"
-            style={{ transform: step === 0 ? "translateX(0)" : "translateX(-50%)" }}
-          >
-            <div className="wizard-pane" ref={paneRefs[0]}>
-              <div className="wizard-body">
-            <p className="wizard-hint">
-              Coalesce drives an agent CLI already installed on this machine — it uses the agent's
-              own provider keys and tool loop (no duplicate API setup). Pterodactyl access flows
-              to the agent through the coalesce MCP bridge.
+      <div className="setup-hub-card anim-in">
+        {/* Hub Header */}
+        <div className="setup-hub-header">
+          <div className="setup-hub-brand">
+            <span className="setup-badge">COALESCE CORE</span>
+            <h2 className="setup-hub-title">System Initialization</h2>
+            <p className="setup-hub-desc">
+              Connect autonomous runtime engines and Pterodactyl infrastructure.
             </p>
-
-            <div className="preset-grid">
-              {agents.map((a, i) => (
-                <div
-                  key={a.id}
-                  className={`preset-card${selectedId === a.id ? " selected" : ""}${
-                    a.installed ? "" : " preset-missing"
-                  } anim-in`}
-                  style={{ animationDelay: `${i * 0.04}s` }}
-                  onClick={() => a.installed && setSelectedId(a.id)}
-                  title={a.path ?? "not found on PATH"}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                    <span
-                      className="status-dot"
-                      style={{
-                        background: a.installed ? "var(--success)" : "var(--border-strong)",
-                        animation: a.installed ? undefined : "none",
-                      }}
-                    />
-                    <span style={{ fontWeight: 700, fontSize: "12px" }}>{a.name}</span>
-                  </div>
-                  <div style={{ fontSize: "10px", color: "var(--text-dim)" }}>
-                    {a.installed ? a.version || "installed" : "not found"}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="status-row">
-              {check.status === "checking" ? (
-                <span className="spinner" />
-              ) : check.status === "ok" ? (
-                <span className="status-dot" style={{ background: "var(--success)" }} />
-              ) : check.status === "fail" ? (
-                <span className="status-dot" style={{ background: "var(--danger)" }} />
-              ) : null}
-              <span
-                style={{
-                  color:
-                    check.status === "ok"
-                      ? "var(--success)"
-                      : check.status === "fail"
-                        ? "var(--danger)"
-                        : "var(--text-dim)",
-                }}
-              >
-                {check.detail || detectMsg}
-              </span>
-              {check.status === "fail" && check.detail && <CopyBtn text={check.detail} />}
-            </div>
-
-            <div className="modal-actions">
-              <button type="button" style={btnGhost} onClick={refreshAgents} disabled={busy}>
-                Rescan
-              </button>
-              <button
-                type="button"
-                style={btnPrimary}
-                onClick={handleSelectAgent}
-                disabled={busy || !selectedId}
-              >
-                Select &amp; Continue
-              </button>
-              <button
-                type="button"
-                style={btnGhost}
-                onClick={() => setStep(1)}
-                disabled={busy}
-                title="Continue without a CLI agent — the built-in agent handles turns via the configured LLM provider"
-              >
-                Skip — use built-in agent
-              </button>
-            </div>
-              </div>
-            </div>
-
-            <div className="wizard-pane" ref={paneRefs[1]}>
-              <form
-            className="wizard-body"
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleConnect();
-            }}
-          >
-            <p className="wizard-hint">
-              Connect a Pterodactyl panel. The client key lists your servers; an application key
-              (optional) fetches every server on the panel. Credentials are JWT-wrapped into
-              Windows Credential Manager, and the daemon validates the API + MCP bridge path.
-            </p>
-
-            <div className="modal-form-group">
-              <label className="modal-label">Panel URL</label>
-              <input
-                className="modal-input"
-                placeholder="https://panel.example.com"
-                value={panelUrl}
-                onChange={(e) => setPanelUrl(e.target.value)}
-              />
-            </div>
-
-            <div className="modal-form-group">
-              <label className="modal-label">Client API Key (ptlc_)</label>
-              <input
-                className="modal-input"
-                type="password"
-                placeholder="ptlc_..."
-                value={clientKey}
-                onChange={(e) => setClientKey(e.target.value)}
-                onCopy={(e) => e.preventDefault()}
-                onCut={(e) => e.preventDefault()}
-                onContextMenu={(e) => e.preventDefault()}
-              />
-            </div>
-
-            <div className="modal-form-group">
-              <label className="modal-label">Application API Key (ptla_, optional — full panel list)</label>
-              <input
-                className="modal-input"
-                type="password"
-                placeholder="ptla_..."
-                value={appKey}
-                onChange={(e) => setAppKey(e.target.value)}
-                onCopy={(e) => e.preventDefault()}
-                onCut={(e) => e.preventDefault()}
-                onContextMenu={(e) => e.preventDefault()}
-              />
-            </div>
-
-            <button type="submit" style={btnPrimary} disabled={busy}>
-              {busy ? "Connecting..." : "Connect & Fetch Servers"}
+          </div>
+          <div className="setup-nav-tabs">
+            <button
+              type="button"
+              className={`setup-nav-tab ${activeTab === "runtime" ? "active" : ""}`}
+              onClick={() => setActiveTab("runtime")}
+            >
+              <span className="setup-nav-index">01</span>
+              <span>Agent Runtime</span>
             </button>
+            <button
+              type="button"
+              className={`setup-nav-tab ${activeTab === "bridge" ? "active" : ""}`}
+              onClick={() => setActiveTab("bridge")}
+            >
+              <span className="setup-nav-index">02</span>
+              <span>Pterodactyl Bridge</span>
+              {accessPoints.length > 0 && (
+                <span className="setup-tab-pill">{accessPoints.length}</span>
+              )}
+            </button>
+          </div>
+        </div>
 
-            {connectMsg && (
-              <div className="status-row">
-                <span
-                  className="status-dot"
-                  style={{
-                    background: connectOk ? "var(--success)" : "var(--danger)",
-                  }}
-                />
-                <span style={{ color: connectOk ? "var(--success)" : "var(--danger)" }}>
-                  {connectMsg}
-                </span>
-                {!connectOk && <CopyBtn text={connectMsg} />}
+        {/* Hub Body */}
+        <div className="setup-hub-body">
+          {activeTab === "runtime" && (
+            <div className="setup-section anim-in">
+              <div className="setup-mode-toggle">
+                <button
+                  type="button"
+                  className={`setup-toggle-opt ${runtimeMode === "cli" ? "active" : ""}`}
+                  onClick={() => setRuntimeMode("cli")}
+                >
+                  External CLI Agent
+                </button>
+                <button
+                  type="button"
+                  className={`setup-toggle-opt ${runtimeMode === "native" ? "active" : ""}`}
+                  onClick={() => setRuntimeMode("native")}
+                >
+                  Built-in Autonomous Agent
+                </button>
               </div>
-            )}
 
-            {fetched && fetched.length > 0 && (
-              <div className="modal-form-group">
-                <label className="modal-label">Fetched Servers ({fetched.length}) — auto-imported</label>
-                <div className="server-list">
-                  {fetched.map((s, i) => (
-                    <div key={s.uuid} className="server-row" style={{ animationDelay: `${i * 0.03}s` }}>
-                      <span>{s.name}</span>
-                      <span style={{ color: "var(--text-dim)" }}>
-                        {s.uuid.slice(0, 8)}
-                        {s.nodeId ? ` · node ${s.nodeId}` : ""}
-                      </span>
-                    </div>
-                  ))}
+              {runtimeMode === "cli" ? (
+                <div className="setup-runtime-pane">
+                  <div className="setup-grid">
+                    {agents.map((a) => (
+                      <div
+                        key={a.id}
+                        className={`setup-runtime-card ${selectedId === a.id ? "selected" : ""} ${
+                          !a.installed ? "disabled" : ""
+                        }`}
+                        onClick={() => a.installed && handleSelectAgent(a.id)}
+                      >
+                        <div className="setup-card-top">
+                          <span
+                            className="status-dot"
+                            style={{
+                              background: a.installed ? "var(--success)" : "var(--border-strong)",
+                              boxShadow: a.installed ? "0 0 8px var(--success)" : "none",
+                            }}
+                          />
+                          <span className="setup-card-name">{a.name}</span>
+                        </div>
+                        <div className="setup-card-meta">
+                          {a.installed ? a.version || "Active" : "Not Found"}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="setup-status-bar">
+                    <span className="setup-status-text">
+                      {check.detail || detectMsg}
+                    </span>
+                    <button
+                      type="button"
+                      className="setup-btn-ghost"
+                      onClick={refreshAgents}
+                      disabled={busy}
+                    >
+                      Rescan Host
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              ) : (
+                <div className="setup-native-pane">
+                  <div className="setup-field-group">
+                    <label className="setup-field-label">OpenAI-Compatible API Key</label>
+                    <input
+                      className="setup-field-input"
+                      type="password"
+                      placeholder="sk-..."
+                      value={llmKey}
+                      onChange={(e) => setLlmKey(e.target.value)}
+                    />
+                  </div>
+                  <div className="setup-field-row">
+                    <div className="setup-field-group" style={{ flex: 1 }}>
+                      <label className="setup-field-label">Model Identifier</label>
+                      <input
+                        className="setup-field-input"
+                        placeholder="e.g. seul:/china, gpt-4o"
+                        value={llmModel}
+                        onChange={(e) => setLlmModel(e.target.value)}
+                      />
+                    </div>
+                    <div className="setup-field-group" style={{ flex: 1 }}>
+                      <label className="setup-field-label">Base URL (Optional)</label>
+                      <input
+                        className="setup-field-input"
+                        placeholder="http://localhost:20128/v1"
+                        value={llmBaseUrl}
+                        onChange={(e) => setLlmBaseUrl(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
-            <div className="modal-form-group">
-              <label className="modal-label">Access Points ({accessPoints.length}) — multiple panels supported</label>
-              {accessPoints.map((ap) => (
-                <div key={ap.id} className="ap-row">
-                  <span>
-                    {ap.name}{" "}
-                    <span style={{ color: "var(--text-dim)", fontSize: "10px" }}>{ap.panelUrl}</span>
-                  </span>
+          {activeTab === "bridge" && (
+            <div className="setup-section anim-in">
+              <div className="setup-bridge-form">
+                <div className="setup-field-group">
+                  <label className="setup-field-label">Pterodactyl Panel Endpoint</label>
+                  <input
+                    className="setup-field-input"
+                    placeholder="https://panel.example.com"
+                    value={panelUrl}
+                    onChange={(e) => setPanelUrl(e.target.value)}
+                  />
+                </div>
+                <div className="setup-field-row">
+                  <div className="setup-field-group" style={{ flex: 1 }}>
+                    <label className="setup-field-label">Client API Key (ptlc_)</label>
+                    <input
+                      className="setup-field-input"
+                      type="password"
+                      placeholder="ptlc_..."
+                      value={clientKey}
+                      onChange={(e) => setClientKey(e.target.value)}
+                    />
+                  </div>
+                  <div className="setup-field-group" style={{ flex: 1 }}>
+                    <label className="setup-field-label">Application Key (ptla_, optional)</label>
+                    <input
+                      className="setup-field-input"
+                      type="password"
+                      placeholder="ptla_..."
+                      value={appKey}
+                      onChange={(e) => setAppKey(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="setup-bridge-actions">
                   <button
                     type="button"
-                    style={{ color: "var(--danger)", fontSize: "10px" }}
-                    onClick={() => handleDeleteAp(ap.id)}
+                    className="setup-btn-primary"
+                    onClick={handleConnect}
+                    disabled={busy || !clientKey.trim()}
                   >
-                    remove
+                    {busy ? "Establishing Link..." : "Sync Panel Infrastructure"}
                   </button>
+                  {connectMsg && (
+                    <span
+                      className="setup-connect-badge"
+                      style={{ color: connectOk ? "var(--success)" : "var(--danger)" }}
+                    >
+                      {connectMsg}
+                    </span>
+                  )}
                 </div>
-              ))}
-              {accessPoints.length === 0 && (
-                <span style={{ fontSize: "11px", color: "var(--text-dim)" }}>
-                  None yet — connect a panel above. Add another any time by changing the URL and
-                  connecting again.
-                </span>
-              )}
-            </div>
 
-            <div className="modal-form-group">
-              <label className="modal-label">LLM Provider (built-in agent — skip if using a CLI agent)</label>
-              <input
-                className="modal-input"
-                type="password"
-                placeholder="API key (sk-...)"
-                value={llmKey}
-                onChange={(e) => setLlmKey(e.target.value)}
-                onCopy={(e) => e.preventDefault()}
-                onCut={(e) => e.preventDefault()}
-                onContextMenu={(e) => e.preventDefault()}
-              />
-              <input
-                className="modal-input"
-                placeholder="Model (e.g. gpt-4o, seul:/china)"
-                value={llmModel}
-                onChange={(e) => setLlmModel(e.target.value)}
-                style={{ marginTop: "6px" }}
-              />
-              <input
-                className="modal-input"
-                placeholder="Base URL (optional — OpenAI-compatible endpoint)"
-                value={llmBaseUrl}
-                onChange={(e) => setLlmBaseUrl(e.target.value)}
-                style={{ marginTop: "6px" }}
-              />
-              {llmMsg && (
-                <span style={{ fontSize: "11px", color: "var(--text-dim)", marginTop: "4px" }}>
-                  {llmMsg}
-                </span>
-              )}
+                {accessPoints.length > 0 && (
+                  <div className="setup-linked-list">
+                    <span className="setup-section-subtitle">Connected Nodes & Panels</span>
+                    {accessPoints.map((ap) => (
+                      <div key={ap.id} className="setup-linked-item">
+                        <span className="setup-linked-name">{ap.name}</span>
+                        <span className="setup-linked-url">{ap.panelUrl}</span>
+                        <button
+                          type="button"
+                          className="setup-btn-remove"
+                          onClick={() => handleDeleteAp(ap.id)}
+                        >
+                          Unlink
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
+          )}
+        </div>
 
-            <div className="modal-actions">
-              <button type="button" style={btnGhost} onClick={() => setStep(0)}>
-                Back
-              </button>
-              <button type="button" style={btnPrimary} onClick={finish}>
-                Finish
-              </button>
-            </div>
-              </form>
-            </div>
+        {/* Hub Footer */}
+        <div className="setup-hub-footer">
+          <div className="setup-readiness-indicator">
+            <span
+              className="status-dot"
+              style={{
+                background:
+                  selectedId || (runtimeMode === "native" && llmKey)
+                    ? "var(--success)"
+                    : "var(--accent)",
+              }}
+            />
+            <span className="setup-readiness-label">
+              {runtimeMode === "cli" && selectedId
+                ? `Engine: ${selectedId.toUpperCase()} CLI`
+                : runtimeMode === "native" && llmKey
+                  ? `Engine: Built-in (${llmModel || "configured"})`
+                  : "Engine: Select an option"}
+            </span>
+            <span className="setup-readiness-sep">•</span>
+            <span className="setup-readiness-label">
+              {accessPoints.length > 0
+                ? `Bridge: ${accessPoints.length} Panel(s) Connected`
+                : "Bridge: Pending setup"}
+            </span>
+          </div>
+
+          <div className="setup-hub-actions">
+            <button
+              type="button"
+              className="setup-btn-launch"
+              onClick={handleFinish}
+              disabled={busy}
+            >
+              Enter Coalesce &rarr;
+            </button>
           </div>
         </div>
       </div>
