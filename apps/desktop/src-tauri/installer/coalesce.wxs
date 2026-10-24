@@ -103,7 +103,7 @@
             <Publish Dialog="InstallDirDlg"
                      Control="Back"
                      Event="NewDialog"
-                     Value="WelcomeDlg"
+                     Value="CoalesceWelcomeDlg"
                      Order="2">1</Publish>
             {{/unless}}
         </UI>
@@ -111,6 +111,7 @@
         <!-- Tauri's WiX UI common library remains responsible for standard progress, error,
              cancel, maintenance, and directory dialogs. This local welcome dialog supplies
              the branded first impression without changing MSI execute sequencing. -->
+        <Binary Id="coalesce_dialog.bmp" SourceFile="{{dialog_image_path}}" />
         <UI>
             <Dialog Id="CoalesceWelcomeDlg" Width="493" Height="312" Title="Coalesce Setup">
                 <Control Id="BrandPanel" Type="Bitmap" X="0" Y="0" Width="147" Height="312" TabSkip="yes" Text="coalesce_dialog.bmp" />
@@ -139,10 +140,12 @@
             <DialogRef Id="ResumeDlg" />
             <DialogRef Id="UserExit" />
             <InstallUISequence>
-                <Show Dialog="CoalesceWelcomeDlg" Before="ProgressDlg" Overridable="yes">NOT Installed OR PATCH</Show>
+                <Show Dialog="CoalesceWelcomeDlg" Before="ProgressDlg">NOT Installed OR PATCH</Show>
+                <!-- Suppress the stock welcome dialog; CoalesceWelcomeDlg replaces it. -->
+                <Show Dialog="WelcomeDlg" Before="ProgressDlg">0</Show>
             </InstallUISequence>
         </UI>
-        <UIRef Id="WixUI_Common" />
+        <UIRef Id="WixUI_InstallDir" />
 
         <Directory Id="TARGETDIR" Name="SourceDir">
             <Directory Id="DesktopFolder" Name="Desktop">
