@@ -9,6 +9,7 @@ export type AgentEvent =
   | { type: "agent:tool_result"; taskId: string; tool: string; ok: boolean; toolCallId?: string }
   | { type: "agent:status"; taskId: string; status: string }
   | { type: "agent:done"; taskId: string; summary: string; runId?: string }
+  | { type: "agent:usage"; taskId: string; contextTokens: number; limit: number }
   | { type: "agent:approval_request"; taskId: string; approvalId: string; serverUuid: string; runId: string; tool: string; argsPreview: string; args?: unknown }
   | { type: "agent:approval_resolved"; taskId: string; approvalId: string; approved: boolean };
 

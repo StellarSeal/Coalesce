@@ -86,6 +86,7 @@ interface SessionRow {
   updated_at: string;
   compacted_at: string | null;
   context_tokens: number;
+  pinned: number;
 }
 
 function toSession(r: SessionRow): ChatSession {
@@ -97,21 +98,22 @@ function toSession(r: SessionRow): ChatSession {
     updatedAt: r.updated_at,
     compactedAt: r.compacted_at,
     contextTokens: r.context_tokens,
+    pinned: r.pinned === 1,
   };
 }
 
-export function createSession(db: Db, serverUuid: string, title = "New session"): ChatSession {
+export function createSession(db: Db, serverUuid: string, title = "New chat"): ChatSession {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
   db.query(
     "INSERT INTO chat_sessions (id, server_uuid, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
   ).run(id, serverUuid, title, now, now);
-  return { id, serverUuid, title, createdAt: now, updatedAt: now, compactedAt: null, contextTokens: 0 };
+  return { id, serverUuid, title, createdAt: now, updatedAt: now, compactedAt: null, contextTokens: 0, pinned: false };
 }
 
 export function listSessions(db: Db, serverUuid: string): ChatSession[] {
   return (db
-    .query("SELECT * FROM chat_sessions WHERE server_uuid = ? ORDER BY updated_at DESC")
+    .query("SELECT * FROM chat_sessions WHERE server_uuid = ? ORDER BY pinned DESC, updated_at DESC")
     .all(serverUuid) as SessionRow[]).map(toSession);
 }
 
@@ -126,6 +128,10 @@ export function touchSession(db: Db, id: string): void {
 
 export function setSessionTitle(db: Db, id: string, title: string): void {
   db.query("UPDATE chat_sessions SET title = ? WHERE id = ?").run(title, id);
+}
+
+export function setSessionPinned(db: Db, id: string, pinned: boolean): void {
+  db.query("UPDATE chat_sessions SET pinned = ? WHERE id = ?").run(pinned ? 1 : 0, id);
 }
 
 export function markCompacted(db: Db, id: string, contextTokens: number): void {
@@ -277,6 +283,30 @@ export function setSetting(db: Db, key: string, value: string): void {
   db.query(
     "INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
   ).run(key, value);
+}
+
+export interface ContextSettings {
+  limit: number;
+  autoCompact: boolean;
+  threshold: number;
+}
+
+/** Stored under app_settings "context" (JSON); env COALESCE_CONTEXT_LIMIT is the fallback limit. */
+export function getContextSettings(db: Db): ContextSettings {
+  const def: ContextSettings = {
+    limit: Math.trunc(Number(process.env.COALESCE_CONTEXT_LIMIT ?? 128000)) || 128000,
+    autoCompact: true,
+    threshold: 0.8,
+  };
+  try {
+    return { ...def, ...(JSON.parse(getSetting(db, "context") ?? "{}") as Partial<ContextSettings>) };
+  } catch {
+    return def;
+  }
+}
+
+export function setContextSettings(db: Db, s: ContextSettings): void {
+  setSetting(db, "context", JSON.stringify(s));
 }
 
 interface AccessPointRow {

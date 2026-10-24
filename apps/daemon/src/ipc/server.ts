@@ -7,9 +7,10 @@ import { logger, onLog } from "../log";
 import { onAgentEvent, replaySince, eventEpoch, emitAgentEvent } from "../agent/events";
 import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from "../db/queries";
 import { listSessions, createSession, deleteSessions, getSession, listMessages, addMessage, touchSession } from "../db/queries";
+import { setSessionTitle, setSessionPinned, getContextSettings, setContextSettings } from "../db/queries";
 import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
 import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
-import { buildSessionSystemPrompt } from "../session/index";
+import { buildSessionSystemPrompt, updateContextTokens, maybeAutoTitle } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
@@ -30,7 +31,7 @@ import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDo
 // stops cross-origin browser reads from pages that hold no token.
 const CORS_BASE: Record<string, string> = {
   "access-control-allow-headers": "content-type, authorization",
-  "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+  "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
 };
 const CORS_ORIGINS = new Set([
   "http://tauri.localhost", // Tauri webview (Windows)
@@ -324,6 +325,40 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           return json({ data: { deleted: deleteSessions(deps.db, ids) } });
         },
       },
+      "/sessions/:id": {
+        PATCH: async (req) => {
+          const body = await req.json().catch(() => null);
+          if (!body || typeof body !== "object") return json({ error: "json body required" }, 400);
+          const title = typeof body.title === "string" ? body.title.trim() : undefined;
+          if (body.title !== undefined && (title === undefined || title.length < 1 || title.length > 100)) {
+            return json({ error: "title must be a 1-100 char string" }, 400);
+          }
+          if (body.pinned !== undefined && typeof body.pinned !== "boolean") {
+            return json({ error: "pinned must be boolean" }, 400);
+          }
+          if (!getSession(deps.db, req.params.id)) return new Response(null, { status: 404 });
+          if (title !== undefined) setSessionTitle(deps.db, req.params.id, title);
+          if (body.pinned !== undefined) setSessionPinned(deps.db, req.params.id, body.pinned);
+          return json({ data: getSession(deps.db, req.params.id) });
+        },
+      },
+      "/settings/context": {
+        GET: () => json({ data: getContextSettings(deps.db) }),
+        PUT: async (req) => {
+          const body = await req.json().catch(() => null);
+          const { limit, autoCompact, threshold } = (body ?? {}) as Record<string, unknown>;
+          if (!Number.isInteger(limit) || (limit as number) < 4096 || (limit as number) > 2_000_000) {
+            return json({ error: "limit must be an integer 4096..2000000" }, 400);
+          }
+          if (typeof autoCompact !== "boolean") return json({ error: "autoCompact must be boolean" }, 400);
+          if (typeof threshold !== "number" || !(threshold >= 0.5 && threshold <= 0.95)) {
+            return json({ error: "threshold must be a number 0.5..0.95" }, 400);
+          }
+          const s = { limit: limit as number, autoCompact, threshold };
+          setContextSettings(deps.db, s);
+          return json({ data: s });
+        },
+      },
       "/sessions/:id/messages": {
         GET: (req) => json({ data: listMessages(deps.db, req.params.id) }),
         POST: async (req) => {
@@ -346,7 +381,8 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             try {
               const reply = await withSessionLock(session.id, async () => {
                 const wsRow = getWorkspace(deps.db, session.serverUuid);
-                const setup = wsRow ? readSetup(openWorkspace(wsRow.path)) : {};
+                const ws = wsRow ? openWorkspace(wsRow.path) : undefined;
+                const setup = ws ? readSetup(ws) : {};
                 const prompt = `${buildCliContextPrefix(session.serverUuid, setup)}\n\n[Task]\n${body.content}`;
                 addMessage(deps.db, session.id, "user", body.content);
                 // Live mirror for CLI turns: goose stream-json events are normalized
@@ -374,6 +410,8 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                   emitAgentEvent({ type: "agent:done", taskId: session.id, summary: reply.slice(0, 500) });
                 }
                 addMessage(deps.db, session.id, "assistant", reply);
+                updateContextTokens(deps.db, session.id, ws, session.serverUuid);
+                if (reply) maybeAutoTitle(deps.db, session.id);
                 touchSession(deps.db, session.id);
                 return reply;
               });

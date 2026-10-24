@@ -47,6 +47,7 @@ export interface ChatSession {
   updatedAt: string;
   compactedAt: string | null;
   contextTokens: number;
+  pinned: boolean;
 }
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";

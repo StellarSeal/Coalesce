@@ -6,6 +6,7 @@ import type { Provider } from "./provider";
 import type { ToolCtx } from "./tools";
 import { runTool, toolSchemas } from "./tools";
 import { emitAgentEvent } from "./events";
+import { getContextSettings } from "../db/queries";
 import { TARGET_POLICY, targetLine } from "./policy";
 import { scanSkills, skillsCatalog } from "../skills";
 import { readSetup, type Workspace } from "../workspace";
@@ -56,6 +57,10 @@ export async function runToolLoop(
     const msg = (await provider.chat(messages as never, toolSchemas(), onDelta, signal)) as unknown as LoopMessage;
     if (taskId && streamedText) {
       emitAgentEvent({ type: "agent:text_delta", taskId, text: streamedText });
+    }
+    const usage = taskId ? provider.usage?.() : undefined;
+    if (taskId && usage) {
+      emitAgentEvent({ type: "agent:usage", taskId, contextTokens: usage, limit: getContextSettings(ctx.db).limit });
     }
     messages.push(msg);
     newMessages.push(msg);

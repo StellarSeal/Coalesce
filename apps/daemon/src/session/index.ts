@@ -14,6 +14,9 @@ import {
   markCompacted,
   setContextTokens,
   touchSession,
+  getSession,
+  setSessionTitle,
+  getContextSettings,
   createRun,
   finishRun,
 } from "../db/queries";
@@ -22,6 +25,7 @@ import { scanSkills, skillsCatalog } from "../skills";
 import { emitAgentEvent } from "../agent/events";
 import { TARGET_POLICY, targetLine } from "../agent/policy";
 import { providerStatus } from "../agent";
+import { autoTitle } from "./title";
 
 export interface SessionDeps {
   db: Db;
@@ -32,14 +36,38 @@ export interface SessionDeps {
   signal?: AbortSignal;
 }
 
-export const contextLimit = (): number =>
-  Math.trunc(Number(process.env.COALESCE_CONTEXT_LIMIT ?? 128000)) || 128000;
+export const contextLimit = (db: Db): number => getContextSettings(db).limit;
 
 // ponytail: chars/4 estimate — no tokenizer dep; swap if estimates misbehave.
 export const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
 
 export function sessionTokens(db: Db, sessionId: string): number {
   return listMessages(db, sessionId, true).reduce((n, m) => n + estimateTokens(m.content), 0);
+}
+
+/** Estimated context: visible history + system prompt (no workspace → history only). */
+export function estimateContext(db: Db, sessionId: string, ws?: Workspace, uuid?: string): number {
+  const sys = ws && uuid ? estimateTokens(buildSessionSystemPrompt(db, ws, uuid)) : 0;
+  return sessionTokens(db, sessionId) + sys;
+}
+
+/** Persist context_tokens (provider-reported usage preferred) + emit agent:usage. */
+export function updateContextTokens(db: Db, sessionId: string, ws?: Workspace, uuid?: string, usage?: number): number {
+  const contextTokens = usage || estimateContext(db, sessionId, ws, uuid);
+  setContextTokens(db, sessionId, contextTokens);
+  emitAgentEvent({ type: "agent:usage", taskId: sessionId, contextTokens, limit: contextLimit(db) });
+  return contextTokens;
+}
+
+/** After the first successful reply: replace a default title with the first user message. */
+export function maybeAutoTitle(db: Db, sessionId: string): void {
+  const s = getSession(db, sessionId);
+  const users = listMessages(db, sessionId).filter((m) => m.role === "user");
+  // Earliest user message, not "exactly one": a failed first turn must not
+  // block titling. autoTitle only replaces default titles, so this is idempotent.
+  if (!s || users.length === 0) return;
+  const t = autoTitle(s.title, users[0].content);
+  if (t) setSessionTitle(db, sessionId, t);
 }
 
 // --- message packing (assistant tool_calls + tool results survive the DB round-trip) ---
@@ -178,6 +206,7 @@ async function compactSessionCore(deps: SessionDeps, manual: boolean): Promise<s
     "Your context was compacted. The previous message contains a summary of the conversation so far. Continue from it; do not mention that you read a summary."
   );
   markCompacted(db, sessionId, sessionTokens(db, sessionId));
+  updateContextTokens(db, sessionId, deps.ctx.ws, deps.ctx.uuid);
   return summaryText;
 }
 
@@ -203,7 +232,10 @@ export async function runSessionTurn(
     let runState: "succeeded" | "failed" = "succeeded";
     try {
       let compacted = false;
-      if (sessionTokens(db, sessionId) >= 0.8 * contextLimit()) {
+      const cs = getContextSettings(db);
+      // Same number the UI shows (stored, provider usage preferred) — or the estimate if higher.
+      const ctxNow = Math.max(getSession(db, sessionId)?.contextTokens ?? 0, estimateContext(db, sessionId, ctx.ws, ctx.uuid));
+      if (cs.autoCompact && ctxNow >= cs.threshold * cs.limit) {
         await compactSessionCore(deps, false);
         compacted = true;
       }
@@ -244,7 +276,8 @@ export async function runSessionTurn(
       const { finalContent, hitLimit } = await runToolLoop(provider, ctx, messages, 12, sessionId, persist, deps.signal);
       const reply = hitLimit ? "(stopped: tool iteration limit reached — try a narrower request)" : finalContent;
       if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []), true, runId);
-      setContextTokens(db, sessionId, sessionTokens(db, sessionId));
+      updateContextTokens(db, sessionId, ctx.ws, ctx.uuid, provider.usage?.());
+      if (!hitLimit) maybeAutoTitle(db, sessionId);
       touchSession(db, sessionId);
       emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: reply.slice(0, 500), runId });
       return { reply, compacted };

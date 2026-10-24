@@ -11,7 +11,13 @@ export interface LlmConfig {
 
 export function createProvider(cfg: LlmConfig) {
   const client = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.baseUrl });
+  let lastUsage: number | undefined;
+  const takeUsage = (u?: OpenAI.CompletionUsage | null) => {
+    if (u?.prompt_tokens) lastUsage = u.prompt_tokens + (u.completion_tokens ?? 0);
+  };
   return {
+    /** prompt + completion tokens of the last chat() call, when the vendor reported usage. */
+    usage: (): number | undefined => lastUsage,
     async chat(
       messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[],
       tools?: OpenAI.Chat.Completions.ChatCompletionTool[],
@@ -22,6 +28,7 @@ export function createProvider(cfg: LlmConfig) {
        * gone — stops SSE iteration + billing. Propagates as an AbortError. */
       signal?: AbortSignal
     ): Promise<OpenAI.Chat.Completions.ChatCompletionMessage> {
+      lastUsage = undefined;
       if (!onDelta) {
         const res = await client.chat.completions.create(
           {
@@ -31,6 +38,7 @@ export function createProvider(cfg: LlmConfig) {
           },
           { signal }
         );
+        takeUsage(res.usage);
         return res.choices[0].message;
       }
       // Streaming path: accumulate content + tool-call fragments into one message.
@@ -50,6 +58,8 @@ export function createProvider(cfg: LlmConfig) {
         function: { name: string; arguments: string };
       }[] = [];
       for await (const chunk of stream) {
+        // ponytail: no stream_options.include_usage (some compatible vendors reject it); usage used when sent anyway.
+        takeUsage(chunk.usage);
         const delta = chunk.choices?.[0]?.delta as
           | {
               content?: string | null;
