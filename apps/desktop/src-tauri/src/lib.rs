@@ -130,14 +130,29 @@ pub fn run() {
             // ponytail: spawns bun daemon from workspace relative path in dev mode
             let ipc_token = uuid::Uuid::new_v4().to_string();
             app.manage(IpcToken(ipc_token.clone()));
-            if let Ok(child) = Command::new("bun")
-                .args(["run", "../../apps/daemon/src/index.ts"])
+            // bun resolves `run <path>` against the workspace root, not the cwd -
+            // pass an absolute path so the daemon boots from any cwd.
+            // npm-global installs ship a bun.cmd shim, not bun.exe - CreateProcess
+            // will not resolve "bun" to it. Fall back to the shim before giving up.
+            let daemon_src = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../daemon/src/index.ts"
+            );
+            let child = Command::new("bun")
+                .args(["run", daemon_src])
                 .env("COALESCE_IPC_TOKEN", &ipc_token)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
-            {
-                let mut child = child;
+                .or_else(|_| {
+                    Command::new("bun.cmd")
+                        .args(["run", daemon_src])
+                        .env("COALESCE_IPC_TOKEN", &ipc_token)
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped())
+                        .spawn()
+                });
+            if let Ok(mut child) = child {
                 if let Some(out) = child.stdout.take() {
                     drain_pipe(out);
                 }
@@ -145,6 +160,8 @@ pub fn run() {
                     drain_pipe(err);
                 }
                 *app.state::<DaemonState>().0.lock().unwrap() = Some(child);
+            } else {
+                log::warn!("daemon spawn failed: bun/bun.cmd not runnable on PATH");
             }
 
             Ok(())
