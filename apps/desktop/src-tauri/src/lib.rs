@@ -1,3 +1,4 @@
+mod daemon_job;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::windows::process::CommandExt;
@@ -11,8 +12,18 @@ use tauri::Manager;
 
 struct DaemonState(Mutex<Option<Child>>);
 
-/// Set once graceful shutdown starts; a second ExitRequested is the final exit.
+/// Exit requests remain blocked until the cleanup worker finishes.
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static SHUTDOWN_COMPLETE: AtomicBool = AtomicBool::new(false);
+
+// None permits exit; Some says whether this request must start cleanup.
+fn shutdown_gate(started: &AtomicBool, complete: &AtomicBool) -> Option<bool> {
+    if complete.load(Ordering::SeqCst) {
+        None
+    } else {
+        Some(!started.swap(true, Ordering::SeqCst))
+    }
+}
 
 /// Random per-app-run IPC credential. Passed to the daemon child through its
 /// environment and to the webview through `get_ipc_token` — never a file, URL,
@@ -71,6 +82,7 @@ fn drain_pipe<R: Read + Send + 'static>(mut pipe: R) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    daemon_job::own_process_tree().expect("cannot own desktop process tree safely");
     let app = tauri::Builder::default()
         .manage(DaemonState(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
@@ -139,10 +151,7 @@ pub fn run() {
             // bun resolves `run <path>` against the workspace root, not the cwd -
             // pass an absolute path so the daemon boots from any cwd. npm-global
             // installs ship a bun.cmd shim, not bun.exe - fall back to it too.
-            let daemon_src = concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../daemon/src/index.ts"
-            );
+            let daemon_src = concat!(env!("CARGO_MANIFEST_DIR"), "/../../daemon/src/index.ts");
             let child = match sidecar {
                 Some(bin) => Command::new(bin)
                     .env("COALESCE_IPC_TOKEN", &ipc_token)
@@ -183,7 +192,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                window.hide().ok();
+                window.app_handle().exit(0);
                 api.prevent_close();
             }
         })
@@ -192,11 +201,14 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
-            // Re-entry after the guard is set is the worker's own exit - allow it.
-            if SHUTTING_DOWN.swap(true, Ordering::SeqCst) {
+            // Only completed cleanup permits exit; repeated Quit cannot bypass it.
+            let Some(start_cleanup) = shutdown_gate(&SHUTTING_DOWN, &SHUTDOWN_COMPLETE) else {
+                return;
+            };
+            api.prevent_exit();
+            if !start_cleanup {
                 return;
             }
-            api.prevent_exit();
             let handle = app_handle.clone();
             let token = app_handle.state::<IpcToken>().0.clone();
             let port: u16 = std::env::var("COALESCE_IPC_PORT")
@@ -209,7 +221,8 @@ pub fn run() {
                 if let Some(child) = child.as_mut() {
                     graceful_shutdown_worker(child, &token, port);
                 }
-                handle.exit(0); // re-enters ExitRequested; guard set -> final exit
+                SHUTDOWN_COMPLETE.store(true, Ordering::SeqCst);
+                handle.exit(0);
             });
         }
     });
@@ -226,22 +239,41 @@ fn graceful_shutdown_worker(child: &mut Child, token: &str, port: u16) {
             return; // exited on its own (graceful or otherwise)
         }
         if !asked {
-            asked = true;
             let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-            if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) {
-                let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+            if let Ok(mut stream) = TcpStream::connect_timeout(
+                &addr,
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(100)),
+            ) {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                if stream
+                    .set_write_timeout(Some(remaining.min(Duration::from_millis(100))))
+                    .is_err()
+                {
+                    continue;
+                }
                 // The token travels only in the Authorization header - never a log line.
                 let req = format!(
                     "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 );
-                let _ = stream.write_all(req.as_bytes());
+                asked = stream.write_all(req.as_bytes()).is_ok();
                 // The daemon may exit before flushing a response - ignore it entirely.
             }
         }
         std::thread::sleep(Duration::from_millis(50));
     }
     let _ = child.kill();
-    let _ = child.wait();
+    let kill_deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < kill_deadline {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[cfg(test)]
@@ -249,27 +281,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shutdown_request_is_wellformed_and_deadline_bounded() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        // A child that ignores the shutdown request: the deadline must kill it.
-        let mut child = Command::new("cmd")
-            .args(["/c", "ping -n 10 127.0.0.1 > nul"])
-            .spawn()
-            .unwrap();
-        let start = Instant::now();
-        let req = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 1024];
-            let _ = stream.read(&mut buf);
-            String::from_utf8_lossy(&buf).to_string()
-        });
-        graceful_shutdown_worker(&mut child, "secret-token", port);
-        let elapsed = start.elapsed();
-        let req = req.join().unwrap();
-        assert!(req.contains("POST /shutdown HTTP/1.1"));
-        assert!(req.contains("Authorization: Bearer secret-token"));
-        assert!(elapsed < Duration::from_secs(4)); // 2s deadline + kill margin
-        assert!(child.try_wait().unwrap().is_some()); // fallback kill reaped
+    fn repeated_quit_waits_for_cleanup() {
+        let started = AtomicBool::new(false);
+        let complete = AtomicBool::new(false);
+        assert_eq!(shutdown_gate(&started, &complete), Some(true));
+        for _ in 0..10 {
+            assert_eq!(shutdown_gate(&started, &complete), Some(false));
+        }
+        complete.store(true, Ordering::SeqCst);
+        assert_eq!(shutdown_gate(&started, &complete), None);
+    }
+
+    #[test]
+    fn shutdown_child() {
+        let Ok(mode) = std::env::var("COALESCE_SHUTDOWN_TEST") else {
+            return;
+        };
+        if mode == "ignore" {
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+        // Delayed listener proves startup connection failures are retried.
+        std::thread::sleep(Duration::from_millis(300));
+        let port = std::env::var("COALESCE_SHUTDOWN_TEST_PORT").unwrap();
+        let listener = std::net::TcpListener::bind(format!("127.0.0.1:{port}")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Ok((mut stream, _)) = listener.accept() {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(1)))
+                    .unwrap();
+                let mut request = String::new();
+                stream.read_to_string(&mut request).unwrap();
+                assert!(request.starts_with("POST /shutdown HTTP/1.1"));
+                assert!(request.contains("Authorization: Bearer secret-token"));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("shutdown request missing");
+    }
+
+    #[test]
+    fn shutdown_retries_then_exits_gracefully_or_kills_within_deadline() {
+        for mode in ["graceful", "ignore"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            drop(listener);
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::shutdown_child", "--nocapture"])
+                .env("COALESCE_SHUTDOWN_TEST", mode)
+                .env("COALESCE_SHUTDOWN_TEST_PORT", port.to_string())
+                .spawn()
+                .unwrap();
+            let start = Instant::now();
+            graceful_shutdown_worker(&mut child, "secret-token", port);
+            assert!(start.elapsed() < Duration::from_secs(3));
+            let status = child.try_wait().unwrap().expect("child still running");
+            if mode == "graceful" {
+                assert!(status.success());
+            } else {
+                assert!(!status.success());
+            }
+        }
     }
 }
