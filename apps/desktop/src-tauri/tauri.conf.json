@@ -1,7 +1,7 @@
 {
   "$schema": "../../../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Coalesce",
-  "version": "2026.10.0",
+  "version": "26.10.0",
   "identifier": "vn.lucky.coalesce.desktop",
   "build": {
     "frontendDist": "../dist",
