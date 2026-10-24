@@ -1,5 +1,6 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -147,12 +148,14 @@ pub fn run() {
                     .env("COALESCE_IPC_TOKEN", &ipc_token)
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
+                    .creation_flags(0x08000000) // CREATE_NO_WINDOW — hide daemon terminal
                     .spawn(),
                 None => Command::new("bun")
                     .args(["run", daemon_src])
                     .env("COALESCE_IPC_TOKEN", &ipc_token)
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
+                    .creation_flags(0x08000000) // CREATE_NO_WINDOW
                     .spawn()
                     .or_else(|_| {
                         Command::new("bun.cmd")
@@ -160,6 +163,7 @@ pub fn run() {
                             .env("COALESCE_IPC_TOKEN", &ipc_token)
                             .stdout(Stdio::piped())
                             .stderr(Stdio::piped())
+                            .creation_flags(0x08000000) // CREATE_NO_WINDOW
                             .spawn()
                     }),
             };
