@@ -193,7 +193,9 @@ export async function runCliAgent(
   timeoutMs = 600_000,
   onEvent?: (ev: CliStreamEvent) => void,
   /** Backend session continuity flags (see cli-session.ts), appended last. */
-  extraArgs: string[] = []
+  extraArgs: string[] = [],
+  /** Server conversation folder, never the daemon/development working directory. */
+  cwd?: string
 ): Promise<string> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
@@ -239,6 +241,7 @@ const scrubbedEnv = (): Record<string, string> => {
     stderr: "pipe",
     stdin: "pipe",
     env: scrubbedEnv(),
+    cwd,
   });
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; proc.kill(); }, timeoutMs);

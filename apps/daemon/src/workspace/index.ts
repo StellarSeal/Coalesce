@@ -36,6 +36,21 @@ export function openWorkspace(root: string): Workspace {
   return { root, filesDir: join(root, "files"), docsDir: join(root, "docs"), setupFile: join(root, "setup.json") };
 }
 
+/** Dedicated backend conversation folder; only internally-generated IDs are accepted. */
+export function ensureChatDirectory(ws: Workspace, sessionId: string): string {
+  if (!/^[a-zA-Z0-9-]+$/.test(sessionId)) throw new Error("invalid conversation id");
+  const chats = join(ws.root, "chats");
+  const dir = join(chats, sessionId);
+  mkdirSync(chats, { recursive: true });
+  // Validate the parent before creating a child through an existing junction.
+  const root = realpathSync(ws.root);
+  const chatsReal = realpathSync(chats);
+  if (!chatsReal.startsWith(root + sep)) throw new Error("conversation folder escapes server workspace");
+  mkdirSync(dir, { recursive: true });
+  if (!realpathSync(dir).startsWith(chatsReal + sep)) throw new Error("conversation folder escapes server workspace");
+  return dir;
+}
+
 /** Lazy-create the workspace folder + registry row. Idempotent. */
 export function ensureWorkspace(db: Db, serverUuid: string): Workspace {
   let row = getWorkspace(db, serverUuid);

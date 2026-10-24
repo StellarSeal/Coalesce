@@ -1,4 +1,8 @@
 import { test, expect } from "bun:test";
+import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ensureWorkspace as registerWorkspace } from "../db/queries";
 import { initDb } from "../db";
 import { createSession, upsertServer, getSession, getServer, setAgentLink, getAgentLink, setSetting, listMessages } from "../db/queries";
 import { withSessionLock } from "../session";
@@ -8,6 +12,8 @@ function fixture() {
   const db = initDb(":memory:");
   const uuid = crypto.randomUUID();
   upsertServer(db, { uuid, name: "test", panelUrl: "https://example.com", credentialsRef: "test" });
+  const root = mkdtempSync(join(tmpdir(), "coalesce-mirror-"));
+  registerWorkspace(db, uuid, root);
   const session = createSession(db, uuid);
   const cli: NonNullable<IpcDeps["cli"]> = {
     resolveRef: async () => null,
@@ -20,7 +26,7 @@ function fixture() {
     `http://127.0.0.1:${server.port}${path}`,
     { method, headers: { "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }
   );
-  return { db, uuid, session, cli, request, close() { server.stop(true); db.close(); } };
+  return { db, uuid, root, session, cli, request, close() { server.stop(true); db.close(); rmSync(root, { recursive: true, force: true }); } };
 }
 
 test("pending binding cleanup retains failed lookup, then resolves backend before deletion", async () => {
@@ -189,5 +195,47 @@ test("partial backend batch removal retains mappings; retry purges remainder", a
     expect((await f.request("/sessions", "DELETE", { ids })).status).toBe(200);
     expect(existing.size).toBe(0);
     expect(getSession(f.db, f.session.id)).toBeNull(); expect(getSession(f.db, second.id)).toBeNull();
+  } finally { f.close(); }
+});
+
+
+test("first turn injects context once; resumed turns and management use server chat cwd", async () => {
+  const f = fixture();
+  try {
+    setSetting(f.db, "agent.cli", "opencode");
+    let ref: string | null = null;
+    const cwd = join(f.root, "chats", f.session.id);
+    f.cli.resolveRef = async (_cli, _id, dir) => { expect(dir).toBe(cwd); return ref; };
+    f.cli.backendSessionExists = async (_cli, _ref, dir) => { expect(dir).toBe(cwd); return true; };
+    let turn = 0;
+    f.cli.runCliAgent = async (_cli, prompt, _model, _timeout, _event, args, dir) => {
+      expect(dir).toBe(cwd); expect(existsSync(cwd)).toBe(true);
+      if (turn++ === 0) {
+        expect(prompt).toContain("[Task]\ninitial question");
+        expect(prompt).toContain(f.uuid);
+        expect(args).toEqual(["--title", "coalesce-" + f.session.id]);
+        ref = "backend";
+      } else {
+        expect(prompt).toBe("follow-up");
+        expect(args).toEqual(["--session", "backend"]);
+      }
+      return "reply";
+    };
+    const path = `/sessions/${f.session.id}/messages`;
+    expect((await f.request(path, "POST", { content: "initial question" })).status).toBe(200);
+    expect((await f.request(path, "POST", { content: "follow-up" })).status).toBe(200);
+    expect(turn).toBe(2);
+    f.cli.deleteBackendSession = async (_cli, _ref, dir) => { expect(dir).toBe(cwd); };
+    expect((await f.request("/sessions", "DELETE", { ids: [f.session.id] })).status).toBe(200);
+  } finally { f.close(); }
+});
+
+test("recovered pending backend does not receive context a second time", async () => {
+  const f = fixture();
+  try {
+    setAgentLink(f.db, f.session.id, "opencode", null);
+    f.cli.resolveRef = async () => "recovered";
+    f.cli.runCliAgent = async (_cli, prompt) => { expect(prompt).toBe("follow-up"); return "reply"; };
+    expect((await f.request(`/sessions/${f.session.id}/messages`, "POST", { content: "follow-up" })).status).toBe(200);
   } finally { f.close(); }
 });

@@ -25,7 +25,7 @@ import {
   denyPendingApproval,
 } from "../agent/approval";
 import type { AgentTask } from "@coalesce/shared";
-import { ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
+import { ensureChatDirectory, ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
 
 
 // CORS: allow-list the desktop webview + dev server origins; allow-origin is
@@ -69,8 +69,10 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
     for (const id of ids) {
       const link = getAgentLink(deps.db, id);
       if (!link) continue;
-      const ref = link.ref ?? await cliBackend.resolveRef(link.cli, id);
-      if (ref) await cliBackend.deleteBackendSession(link.cli, ref);
+      const session = getSession(deps.db, id)!;
+      const cwd = ensureChatDirectory(ensureWorkspace(deps.db, session.serverUuid), id);
+      const ref = link.ref ?? await cliBackend.resolveRef(link.cli, id, cwd);
+      if (ref) await cliBackend.deleteBackendSession(link.cli, ref, cwd);
     }
   };
   const deletionError = (e: unknown) => json({ error: e instanceof Error ? e.message : String(e) }, e instanceof SessionBusyError ? 409 : 502);
@@ -403,6 +405,8 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
               const reply = await withSessionLock(session.id, async () => {
                 if (!getSession(deps.db, session.id) || !getServer(deps.db, session.serverUuid)) return json({ error: "session or server no longer exists" }, 404);
                 if (isServerDeleting(session.serverUuid)) return json({ error: "server deletion in progress" }, 409);
+                const ws = ensureWorkspace(deps.db, session.serverUuid);
+                const cwd = ensureChatDirectory(ws, session.id);
                 let link = getAgentLink(deps.db, session.id);
                 if (!link) {
                   setAgentLink(deps.db, session.id, cli, null, model);
@@ -410,15 +414,13 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 }
                 let ref = link.ref;
                 if (ref) {
-                  if (!(await cliBackend.backendSessionExists(cli, ref))) return json({ error: "linked backend session is missing; create a new conversation" }, 409);
+                  if (!(await cliBackend.backendSessionExists(cli, ref, cwd))) return json({ error: "linked backend session is missing; create a new conversation" }, 409);
                 } else {
-                  ref = await cliBackend.resolveRef(cli, session.id);
+                  ref = await cliBackend.resolveRef(cli, session.id, cwd);
                   if (ref) setAgentLink(deps.db, session.id, cli, ref, model ?? "");
                 }
-                const wsRow = getWorkspace(deps.db, session.serverUuid);
-                const ws = wsRow ? openWorkspace(wsRow.path) : undefined;
-                const setup = ws ? readSetup(ws) : {};
-                const prompt = `${buildCliContextPrefix(session.serverUuid, setup)}\n\n[Task]\n${body.content}`;
+                // Inject context once per backend conversation, including recovered pending bindings.
+                const prompt = ref ? body.content : `${buildCliContextPrefix(session.serverUuid, readSetup(ws))}\n\n[Task]\n${body.content}`;
                 addMessage(deps.db, session.id, "user", body.content);
                 // Live mirror for CLI turns: goose stream-json events are normalized
                 // onto the same agent event bus the native loop uses, so the
@@ -440,13 +442,14 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                         emitAgentEvent({ type: "agent:text_delta", taskId: session.id, text: ev.text });
                       }
                     },
-                    sessionArgs(cli, session.id, ref)
+                    sessionArgs(cli, session.id, ref),
+                    cwd
                   );
                 } finally {
                   emitAgentEvent({ type: "agent:done", taskId: session.id, summary: reply.slice(0, 500) });
                   if (!ref) {
                     try {
-                      const resolved = await cliBackend.resolveRef(cli, session.id);
+                      const resolved = await cliBackend.resolveRef(cli, session.id, cwd);
                       if (resolved) setAgentLink(deps.db, session.id, cli, resolved, model);
                     } catch (e) {
                       // A completed reply must survive lookup failure; the pending binding is recoverable.

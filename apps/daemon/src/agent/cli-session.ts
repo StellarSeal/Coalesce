@@ -12,10 +12,10 @@ export function sessionArgs(cli: string, sessionId: string, ref: string | null):
   return [];
 }
 
-async function exec(cmd: string, args: string[], timeoutMs = 20_000): Promise<string> {
+async function exec(cmd: string, args: string[], cwd?: string, timeoutMs = 20_000): Promise<string> {
   const path = resolveCmd(cmd);
   if (!path) throw new Error(cmd + " not found");
-  const proc = Bun.spawn(["cmd", "/c", path, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const proc = Bun.spawn(["cmd", "/c", path, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let finished = false;
   try {
@@ -40,10 +40,10 @@ async function exec(cmd: string, args: string[], timeoutMs = 20_000): Promise<st
   }
 }
 
-async function listSessions(cli: string): Promise<{ id: string; name: string }[]> {
+async function listSessions(cli: string, cwd?: string): Promise<{ id: string; name: string }[]> {
   if (cli !== "goose" && cli !== "opencode") throw new Error("unsupported CLI: " + cli);
   const out = await exec(cli, cli === "goose"
-    ? ["session", "list", "-f", "json"] : ["session", "list", "--format", "json"]);
+    ? ["session", "list", "-f", "json"] : ["session", "list", "--format", "json"], cwd);
   const list: unknown = JSON.parse(out);
   const field = cli === "goose" ? "name" : "title";
   if (!Array.isArray(list) || list.some((s) => !s || typeof s !== "object"
@@ -54,16 +54,16 @@ async function listSessions(cli: string): Promise<{ id: string; name: string }[]
 }
 
 /** Resolve only sessions confirmed by a successful, complete listing. */
-export async function resolveRef(cli: string, sessionId: string): Promise<string | null> {
-  const session = (await listSessions(cli)).find((s) => s.name === backendName(sessionId));
+export async function resolveRef(cli: string, sessionId: string, cwd?: string): Promise<string | null> {
+  const session = (await listSessions(cli, cwd)).find((s) => s.name === backendName(sessionId));
   return session ? (cli === "goose" ? session.name : session.id) : null;
 }
 
 /** goose session remove requires a TTY; ACP supports headless deletion. */
-async function gooseAcpDelete(gooseId: string): Promise<void> {
+async function gooseAcpDelete(gooseId: string, cwd?: string): Promise<void> {
   const path = resolveCmd("goose");
   if (!path) throw new Error("goose not found");
-  const proc = Bun.spawn(["cmd", "/c", path, "acp"], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const proc = Bun.spawn(["cmd", "/c", path, "acp"], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd });
   const reader = proc.stdout.getReader();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -120,14 +120,14 @@ async function gooseAcpDelete(gooseId: string): Promise<void> {
 }
 
 /** Delete a mirrored session; a confirmed absence is already purged. */
-export async function deleteBackendSession(cli: string, ref: string): Promise<void> {
-  const session = (await listSessions(cli)).find((s) => cli === "goose" ? s.name === ref : s.id === ref);
+export async function deleteBackendSession(cli: string, ref: string, cwd?: string): Promise<void> {
+  const session = (await listSessions(cli, cwd)).find((s) => cli === "goose" ? s.name === ref : s.id === ref);
   if (!session) return;
-  if (cli === "goose") await gooseAcpDelete(session.id);
-  else await exec(cli, ["session", "delete", session.id]);
+  if (cli === "goose") await gooseAcpDelete(session.id, cwd);
+  else await exec(cli, ["session", "delete", session.id], cwd);
 }
 
 /** Does the backend still hold this session? */
-export async function backendSessionExists(cli: string, ref: string): Promise<boolean> {
-  return (await listSessions(cli)).some((s) => cli === "goose" ? s.name === ref : s.id === ref);
+export async function backendSessionExists(cli: string, ref: string, cwd?: string): Promise<boolean> {
+  return (await listSessions(cli, cwd)).some((s) => cli === "goose" ? s.name === ref : s.id === ref);
 }
