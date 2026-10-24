@@ -143,6 +143,18 @@ export function setContextTokens(db: Db, id: string, contextTokens: number): voi
   db.query("UPDATE chat_sessions SET context_tokens = ? WHERE id = ?").run(contextTokens, id);
 }
 
+/** Backend agent session mirrored by a Coalesce session (null = never ran on a CLI). */
+export function getAgentLink(db: Db, id: string): { cli: string; ref: string } | null {
+  const r = db.query("SELECT agent_cli, agent_ref FROM chat_sessions WHERE id = ?").get(id) as
+    | { agent_cli: string | null; agent_ref: string | null }
+    | null;
+  return r?.agent_cli && r.agent_ref ? { cli: r.agent_cli, ref: r.agent_ref } : null;
+}
+
+export function setAgentLink(db: Db, id: string, cli: string, ref: string): void {
+  db.query("UPDATE chat_sessions SET agent_cli = ?, agent_ref = ? WHERE id = ?").run(cli, ref, id);
+}
+
 /** Multi-delete. Returns deleted count. */
 /** Atomic session deletion: runs + messages + sessions in one transaction.
  * Returns messages + sessions removed (documented count semantics). */

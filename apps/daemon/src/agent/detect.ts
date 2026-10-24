@@ -103,7 +103,7 @@ export const AGENT_CLIS: AgentCliDef[] = [
  * installer never registers its bin dir, and npm shims live in %APPDATA%\npm.
  * ponytail: minimal location list - extend when a real install reports missing.
  */
-function resolveCmd(cmd: string): string | null {
+export function resolveCmd(cmd: string): string | null {
   const direct = Bun.which(cmd);
   if (direct) return direct;
   if (process.platform !== "win32") return null;
@@ -196,7 +196,9 @@ export async function runCliAgent(
   prompt: string,
   model?: string,
   timeoutMs = 600_000,
-  onEvent?: (ev: CliStreamEvent) => void
+  onEvent?: (ev: CliStreamEvent) => void,
+  /** Backend session continuity flags (see cli-session.ts), appended last. */
+  extraArgs: string[] = []
 ): Promise<string> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
@@ -234,8 +236,9 @@ const scrubbedEnv = (): Record<string, string> => {
         : def.modelPos === "pre"
           ? [...def.modelArgs(model), ...base]
           : [...base.slice(0, -1), ...def.modelArgs(model), base[base.length - 1]]
-      : base;
+      : [...base]; // copy: pushing onto def.stdinArgs leaked flags across turns
   if (def.streamJson) args.push("--output-format", "stream-json");
+  args.push(...extraArgs);
   const proc = Bun.spawn(["cmd", "/c", resolved, ...args], {
     stdout: "pipe",
     stderr: "pipe",

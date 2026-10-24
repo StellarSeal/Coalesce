@@ -468,7 +468,10 @@ export default function App() {
   const handleDeleteSessions = async (ids: string[]) => {
     if (!activeServer || ids.length === 0) return;
     try {
-      await deleteSessions(ids);
+      const { backendFailed } = await deleteSessions(ids);
+      if (backendFailed.length > 0) {
+        setToast(`Deleted locally, but ${backendFailed.length} agent-side conversation(s) could not be removed — see daemon logs`);
+      }
       await refreshSessions(activeServer.uuid);
     } catch (err) {
       fail("Failed to delete sessions", err);

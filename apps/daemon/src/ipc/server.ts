@@ -8,6 +8,8 @@ import { onAgentEvent, replaySince, eventEpoch, emitAgentEvent } from "../agent/
 import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from "../db/queries";
 import { listSessions, createSession, deleteSessions, getSession, listMessages, addMessage, touchSession } from "../db/queries";
 import { setSessionTitle, setSessionPinned, getContextSettings, setContextSettings } from "../db/queries";
+import { getAgentLink, setAgentLink } from "../db/queries";
+import { sessionArgs, resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
 import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
 import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt, updateContextTokens, maybeAutoTitle } from "../session/index";
@@ -322,7 +324,20 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             : [];
           const busy = ids.find((id) => isSessionBusy(id));
           if (busy) return json({ error: `session has an active turn: ${busy}` }, 409);
-          return json({ data: { deleted: deleteSessions(deps.db, ids) } });
+          // Mirror the delete to the backend agent first. A backend failure is
+          // reported, not fatal: the operator asked for the conversation gone here.
+          const backendFailed: string[] = [];
+          for (const id of ids) {
+            const link = getAgentLink(deps.db, id);
+            if (!link) continue;
+            try {
+              await deleteBackendSession(link.cli, link.ref);
+            } catch (e) {
+              backendFailed.push(id);
+              logger.warn("backend session delete failed", { id, cli: link.cli, err: String(e) });
+            }
+          }
+          return json({ data: { deleted: deleteSessions(deps.db, ids), backendFailed } });
         },
       },
       "/sessions/:id": {
@@ -389,6 +404,14 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 // onto the same agent event bus the native loop uses, so the
                 // transcript streams text + tool activity instead of one final blob.
                 emitAgentEvent({ type: "agent:task_start", taskId: session.id, serverUuid: session.serverUuid, prompt: body.content });
+                // 1 Coalesce session = 1 backend session: resume the mapped one;
+                // start fresh if never linked, the CLI changed, or it was removed backend-side.
+                let link = getAgentLink(deps.db, session.id);
+                if (link && link.cli !== cli) {
+                  await deleteBackendSession(link.cli, link.ref).catch(() => {});
+                  link = null;
+                }
+                if (link && !(await backendSessionExists(cli, link.ref).catch(() => true))) link = null;
                 let reply = "";
                 try {
                   reply = await runCliAgent(
@@ -404,10 +427,16 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                       } else {
                         emitAgentEvent({ type: "agent:text_delta", taskId: session.id, text: ev.text });
                       }
-                    }
+                    },
+                    sessionArgs(cli, session.id, link?.ref ?? null)
                   );
                 } finally {
                   emitAgentEvent({ type: "agent:done", taskId: session.id, summary: reply.slice(0, 500) });
+                  // Link even on failure: a backend session may exist and must stay deletable.
+                  if (!link) {
+                    const ref = await resolveRef(cli, session.id).catch(() => null);
+                    if (ref) setAgentLink(deps.db, session.id, cli, ref);
+                  }
                 }
                 addMessage(deps.db, session.id, "assistant", reply);
                 updateContextTokens(deps.db, session.id, ws, session.serverUuid);

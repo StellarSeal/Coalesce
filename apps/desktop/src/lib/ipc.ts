@@ -138,12 +138,14 @@ export async function createSession(serverUuid: string, title?: string): Promise
   return res.data;
 }
 
-export async function deleteSessions(ids: string[]): Promise<number> {
-  const res = await req<{ data: { deleted: number } }>("/sessions", {
+/** Deletes locally + the mirrored backend agent session. backendFailed = ids whose
+ * backend copy could not be removed (local copy is still gone). */
+export async function deleteSessions(ids: string[]): Promise<{ deleted: number; backendFailed: string[] }> {
+  const res = await req<{ data: { deleted: number; backendFailed?: string[] } }>("/sessions", {
     method: "DELETE",
     body: JSON.stringify({ ids }),
   });
-  return res.data.deleted;
+  return { deleted: res.data.deleted, backendFailed: res.data.backendFailed ?? [] };
 }
 
 export async function updateSession(
