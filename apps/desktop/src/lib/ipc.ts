@@ -146,6 +146,35 @@ export async function deleteSessions(ids: string[]): Promise<number> {
   return res.data.deleted;
 }
 
+export async function updateSession(
+  id: string,
+  patch: { title?: string; pinned?: boolean }
+): Promise<ChatSession> {
+  const res = await req<{ data: ChatSession }>(`/sessions/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return res.data;
+}
+
+export interface ContextSettings {
+  limit: number;
+  autoCompact: boolean;
+  threshold: number;
+}
+
+export async function getContextSettings(): Promise<ContextSettings> {
+  return (await req<{ data: ContextSettings }>("/settings/context")).data;
+}
+
+export async function saveContextSettings(s: ContextSettings): Promise<ContextSettings> {
+  const res = await req<{ data: ContextSettings }>("/settings/context", {
+    method: "PUT",
+    body: JSON.stringify(s),
+  });
+  return res.data;
+}
+
 // Chat Messages & Turn Execution
 export async function listMessages(sessionId: string): Promise<ChatMessage[]> {
   const res = await req<{ data: ChatMessage[] }>(`/sessions/${sessionId}/messages`);
@@ -276,6 +305,9 @@ export interface AgentEventPayload {
   ts?: string;
   approvalId?: string;
   args?: Record<string, unknown>;
+  /** agent:usage — live context size for the session (taskId). */
+  contextTokens?: number;
+  limit?: number;
 }
 
 export function connectAgentEvents(

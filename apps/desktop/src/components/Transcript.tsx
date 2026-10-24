@@ -3,8 +3,9 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ChatMessage } from "@coalesce/shared";
 import type { AgentEventPayload } from "../lib/ipc";
-import { buildTimeline, redactArgs, truncate, type ToolCallView } from "../lib/timeline";
+import { buildTimeline, truncate, type ToolCallView } from "../lib/timeline";
 import { safeUrl } from "../lib/markdown";
+import { ToolHistory } from "./ToolHistory";
 
 interface TranscriptProps {
   messages: ChatMessage[];
@@ -13,6 +14,8 @@ interface TranscriptProps {
   activity?: AgentEventPayload | null;
   /** Accumulated live reply text for the running turn (streamed deltas). */
   liveText?: string;
+  /** Tool calls made so far in the running turn (from live agent events). */
+  liveCalls?: ToolCallView[];
   /** Active interactive approval request for the running turn. */
   pendingApproval?: AgentEventPayload | null;
   onGrantApproval?: (approvalId: string) => void;
@@ -45,46 +48,12 @@ function activityLabel(a: AgentEventPayload): string {
   }
 }
 
-/** One expandable card per composite tool call (envelope + provider call id).
- * Native <details> keeps expansion keyboard-accessible; previews are bounded. */
-function ToolCard({ call }: { call: ToolCallView }) {
-  return (
-    <details className="message-tool" style={{ marginTop: "6px" }}>
-      <summary style={{ cursor: "pointer", display: "inline-flex", gap: "10px", alignItems: "baseline" }}>
-        <span style={{ color: "var(--accent)" }}>{call.name}</span>
-        {call.ok !== null && (
-          <span style={{ color: call.ok ? "var(--success)" : "var(--danger)" }}>
-            {call.ok ? "ok" : "failed"}
-          </span>
-        )}
-        {call.durationMs !== null && (
-          <span style={{ color: "var(--text-dim)" }}>{(call.durationMs / 1000).toFixed(1)}s</span>
-        )}
-        {call.result === null && <span style={{ color: "var(--text-dim)" }}>no result recorded</span>}
-      </summary>
-      <div style={{ marginTop: "6px" }}>
-        <div className="message-meta">Arguments</div>
-        <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", margin: "2px 0 8px" }}>
-          {redactArgs(call.args)}
-        </pre>
-        {call.result !== null && (
-          <>
-            <div className="message-meta">Result</div>
-            <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-all", margin: "2px 0 0" }}>
-              {truncate(call.result, 4000)}
-            </pre>
-          </>
-        )}
-      </div>
-    </details>
-  );
-}
-
 export function Transcript({
   messages,
   loading,
   activity,
   liveText,
+  liveCalls = [],
   pendingApproval,
   onGrantApproval,
   onDenyApproval,
@@ -156,9 +125,7 @@ export function Transcript({
                 <Markdown text={it.text} />
               </div>
             )}
-            {it.calls.map((call) => (
-              <ToolCard key={call.key} call={call} />
-            ))}
+            <ToolHistory calls={it.calls} />
             {it.orphanResults.map((o) => (
               <div key={o.key} className="message-tool">
                 <div className="message-meta">Tool Result</div>
@@ -201,6 +168,7 @@ export function Transcript({
       {loading && (
         <div className="message-box assistant">
           <div className="message-meta">Coalesce Agent</div>
+          {liveCalls.length > 0 && <ToolHistory calls={liveCalls} label="Tool activity" defaultOpen />}
           {liveText ? (
             <div className="message-bubble md">
               <Markdown text={liveText} />

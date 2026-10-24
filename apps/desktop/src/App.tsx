@@ -25,9 +25,14 @@ import {
   addAccessPoint,
   listAccessPoints,
   panelSlug,
+  updateSession,
+  getContextSettings,
   type AgentEventPayload,
   type WorkspaceInfo,
 } from "./lib/ipc";
+import { liveToolCalls } from "./lib/timeline";
+import { SettingsModal, applyPrefs, loadPrefs } from "./components/SettingsModal";
+import { Toast } from "./components/ui";
 import { Sidebar } from "./components/Sidebar";
 import { Transcript } from "./components/Transcript";
 import { Composer } from "./components/Composer";
@@ -98,6 +103,19 @@ export default function App() {
   // Free-text model entry — CLIs without a `model list` subcommand (e.g. goose)
   const [modelInput, setModelInput] = useState("");
 
+  // Client settings + non-blocking error toast (replaces window.alert).
+  const [showSettings, setShowSettings] = useState(false);
+  const [contextLimit, setContextLimit] = useState(128000);
+  const [toast, setToast] = useState<string | null>(null);
+  const clearToast = useCallback(() => setToast(null), []);
+  const fail = (what: string, err: unknown) =>
+    setToast(`${what}: ${err instanceof Error ? err.message : String(err)}`);
+
+  useEffect(() => {
+    applyPrefs(loadPrefs());
+    getContextSettings().then((c) => setContextLimit(c.limit)).catch(() => {});
+  }, []);
+
   // Busy-set write helper + derived flag for the active session.
   const setBusySession = (id: string, on: boolean) =>
     setBusy((prev) => {
@@ -153,7 +171,7 @@ export default function App() {
       if (sessionsReqRef.current !== reqId) return; // stale — server switched mid-flight
       if (sess.length === 0 && autoCreate) {
         try {
-          const s = await createSession(serverUuid, "Chat");
+          const s = await createSession(serverUuid, "New chat");
           if (sessionsReqRef.current !== reqId) return;
           sess = [s];
         } catch {
@@ -209,6 +227,16 @@ export default function App() {
       (ev) => {
         if (ev.type === "agent:text_delta" && ev.taskId && typeof ev.text === "string") {
           setLiveText({ sessionId: ev.taskId, text: ev.text });
+          return;
+        }
+        if (ev.type === "agent:usage" && ev.taskId && typeof ev.contextTokens === "number") {
+          // Live context size from the daemon — patch the session in place.
+          const patch = (s: ChatSession) =>
+            s.id === ev.taskId ? { ...s, contextTokens: ev.contextTokens! } : s;
+          // Not activeSession: a new object identity would re-trigger the
+          // session-switch load mid-turn. Composer reads tokens from `sessions`.
+          setSessions((prev) => prev.map(patch));
+          if (typeof ev.limit === "number") setContextLimit(ev.limit);
           return;
         }
         if (ev.type === "agent:approval_request") {
@@ -366,6 +394,13 @@ export default function App() {
       ? liveText.text
       : undefined;
 
+  // Live tool history for the running turn: events since its last task_start.
+  const turnStart = sessionEvents.map((e) => e.type).lastIndexOf("agent:task_start");
+  const activeLiveCalls = activeBusy ? liveToolCalls(sessionEvents.slice(Math.max(0, turnStart))) : [];
+  // Context tokens: `sessions` carries live agent:usage patches.
+  const activeContextTokens =
+    sessions.find((s) => s.id === activeSession?.id)?.contextTokens ?? activeSession?.contextTokens ?? 0;
+
   // Tiling: the mirrored session shown beside the active one
   const tiledSession = tile ? sessions.find((s) => s.id === tile.sessionId) ?? null : null;
 
@@ -414,19 +449,19 @@ export default function App() {
       await addAccessPoint({ name: s, panelUrl: url, clientKeyRef, appKeyRef });
       await refreshServers();
     } catch (err) {
-      alert(`Panel connect failed: ${err instanceof Error ? err.message : String(err)}`);
+      fail("Panel connect failed", err);
     }
   };
 
   const handleCreateSession = async () => {
     if (!activeServer) return;
     try {
-      const sess = await createSession(activeServer.uuid, "Investigation");
+      const sess = await createSession(activeServer.uuid, "New chat");
       setSessions((prev) => [sess, ...prev]);
       setActiveSession(sess);
       setMessages([]);
     } catch (err) {
-      alert(`Failed to create session: ${err instanceof Error ? err.message : String(err)}`);
+      fail("Failed to create session", err);
     }
   };
 
@@ -436,7 +471,17 @@ export default function App() {
       await deleteSessions(ids);
       await refreshSessions(activeServer.uuid);
     } catch (err) {
-      alert(`Failed to delete sessions: ${err instanceof Error ? err.message : String(err)}`);
+      fail("Failed to delete sessions", err);
+    }
+  };
+
+  const handleUpdateSession = async (id: string, patch: { title?: string; pinned?: boolean }) => {
+    try {
+      const updated = await updateSession(id, patch);
+      setActiveSession((cur) => (cur?.id === id ? updated : cur));
+      if (activeServer) await refreshSessions(activeServer.uuid); // re-sort pinned first
+    } catch (err) {
+      fail("Failed to update conversation", err);
     }
   };
 
@@ -447,7 +492,7 @@ export default function App() {
       setShowSetupModal(false);
       await refreshWorkspace(activeServer.uuid);
     } catch (err) {
-      alert(`Failed to save setup: ${err instanceof Error ? err.message : String(err)}`);
+      fail("Failed to save setup", err);
     }
   };
 
@@ -457,12 +502,12 @@ export default function App() {
     if (!session) {
       if (!activeServer) return;
       try {
-        session = await createSession(activeServer.uuid, "Chat");
+        session = await createSession(activeServer.uuid, "New chat");
         setSessions((prev) => [session!, ...prev]);
         skipNextLoadRef.current = session.id; // keep the optimistic message below
         setActiveSession(session);
       } catch (err) {
-        alert(`Failed to create session: ${err instanceof Error ? err.message : String(err)}`);
+        fail("Failed to create session", err);
         return;
       }
     }
@@ -507,7 +552,7 @@ export default function App() {
     try {
       await grantApproval(approvalId);
     } catch (err) {
-      alert(`Approval failed: ${err instanceof Error ? err.message : String(err)}`);
+      fail("Approval failed", err);
     }
   };
 
@@ -515,7 +560,7 @@ export default function App() {
     try {
       await denyApproval(approvalId);
     } catch (err) {
-      alert(`Denial failed: ${err instanceof Error ? err.message : String(err)}`);
+      fail("Denial failed", err);
     }
   };
 
@@ -527,7 +572,7 @@ export default function App() {
       await refreshMessages(activeSession.id);
       if (activeServer) await refreshSessions(activeServer.uuid);
     } catch (err) {
-      alert(`Compaction failed: ${err instanceof Error ? err.message : String(err)}`);
+      fail("Compaction failed", err);
     } finally {
       setBusySession(activeSession.id, false);
     }
@@ -545,8 +590,11 @@ export default function App() {
         onSelectSession={setActiveSession}
         onCreateSession={handleCreateSession}
         onDeleteSessions={handleDeleteSessions}
+        onRenameSession={(id, title) => handleUpdateSession(id, { title })}
+        onPinSession={(id, pinned) => handleUpdateSession(id, { pinned })}
         onOpenDocs={() => setShowDocsModal(true)}
         onOpenSetup={() => setShowSetupModal(true)}
+        onOpenSettings={() => setShowSettings(true)}
       />
 
       <main className="main-stage">
@@ -560,7 +608,7 @@ export default function App() {
                 style={{ color: "var(--text-dim)", fontSize: "12px" }}
                 title="Operational target bound to this session — Pterodactyl server UUID"
               >
-                / {activeSession.title} · target {activeSession.serverUuid}
+                / {sessions.find((x) => x.id === activeSession.id)?.title ?? activeSession.title} · target {activeSession.serverUuid}
               </span>
             )}
           </div>
@@ -606,6 +654,7 @@ export default function App() {
                   loading={activeBusy}
                   activity={activity}
                   liveText={activeLiveText}
+                  liveCalls={activeLiveCalls}
                   pendingApproval={pendingApproval}
                   onGrantApproval={handleGrantApproval}
                   onDenyApproval={handleDenyApproval}
@@ -618,6 +667,7 @@ export default function App() {
                   loading={activeBusy}
                   activity={activity}
                   liveText={activeLiveText}
+                  liveCalls={activeLiveCalls}
                   pendingApproval={pendingApproval}
                   onGrantApproval={handleGrantApproval}
                   onDenyApproval={handleDenyApproval}
@@ -636,6 +686,7 @@ export default function App() {
             loading={activeBusy}
             activity={activity}
             liveText={activeLiveText}
+                  liveCalls={activeLiveCalls}
             pendingApproval={pendingApproval}
             onGrantApproval={handleGrantApproval}
             onDenyApproval={handleDenyApproval}
@@ -646,7 +697,8 @@ export default function App() {
           onSend={handleSendMessage}
           onCompact={handleCompact}
           disabled={!activeServer || activeBusy}
-          contextTokens={activeSession?.contextTokens ?? 0}
+          contextTokens={activeContextTokens}
+          maxContextTokens={contextLimit}
         />
 
         <div className="agent-bar">
@@ -723,6 +775,12 @@ export default function App() {
           onDocUpdated={() => refreshWorkspace(activeServer.uuid)}
         />
       )}
+
+      {showSettings && (
+        <SettingsModal onClose={() => setShowSettings(false)} onContextSaved={(c) => setContextLimit(c.limit)} />
+      )}
+
+      {toast && <Toast message={toast} onClose={clearToast} />}
 
       {showWizard && <OnboardingWizard onDone={handleWizardDone} />}
 

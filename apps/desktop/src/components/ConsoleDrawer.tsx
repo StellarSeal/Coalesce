@@ -12,6 +12,12 @@ export function ConsoleDrawer({ logs, events, onClear }: ConsoleDrawerProps) {
   const [activeTab, setActiveTab] = useState<"events" | "logs">("events");
   const streamEndRef = useRef<HTMLDivElement>(null);
 
+  // Clicking the active tab toggles the drawer; another tab switches + opens.
+  const clickTab = (tab: "events" | "logs") => {
+    setExpanded(tab === activeTab ? !expanded : true);
+    setActiveTab(tab);
+  };
+
   useEffect(() => {
     if (expanded) {
       streamEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -22,24 +28,20 @@ export function ConsoleDrawer({ logs, events, onClear }: ConsoleDrawerProps) {
     <div className={`console-drawer ${expanded ? "expanded" : "collapsed"}`}>
       <div className="console-bar" onClick={() => setExpanded(!expanded)}>
         <div className="console-tabs" onClick={(e) => e.stopPropagation()}>
-          <span
+          <button
             className={`console-tab ${activeTab === "events" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("events");
-              if (!expanded) setExpanded(true);
-            }}
+            aria-expanded={expanded && activeTab === "events"}
+            onClick={() => clickTab("events")}
           >
             ● Live Agent Mirror ({events.length})
-          </span>
-          <span
+          </button>
+          <button
             className={`console-tab ${activeTab === "logs" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("logs");
-              if (!expanded) setExpanded(true);
-            }}
+            aria-expanded={expanded && activeTab === "logs"}
+            onClick={() => clickTab("logs")}
           >
             Daemon Logs ({logs.length})
-          </span>
+          </button>
         </div>
 
         <div

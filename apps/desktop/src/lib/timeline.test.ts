@@ -2,7 +2,20 @@
 // matching, orphan/malformed legacy records, bounded previews, display redaction.
 
 import { test, expect } from "bun:test";
-import { buildTimeline, parseEnvelope, parseToolMessage, redactArgs, truncate } from "./timeline";
+import { buildTimeline, liveToolCalls, parseEnvelope, parseToolMessage, redactArgs, truncate } from "./timeline";
+
+test("liveToolCalls pairs results by id, falls back to latest open call by name", () => {
+  const calls = liveToolCalls([
+    { type: "agent:tool", tool: "read_file", argsPreview: "{}", toolCallId: "a", ts: "2026-10-24T00:00:00Z" },
+    { type: "agent:tool", tool: "power", argsPreview: "{}" },
+    { type: "agent:tool_result", tool: "read_file", ok: true, toolCallId: "a", ts: "2026-10-24T00:00:02Z" },
+    { type: "agent:tool_result", tool: "power", ok: false },
+  ]);
+  expect(calls.map((c) => [c.name, c.ok, c.durationMs])).toEqual([
+    ["read_file", true, 2000],
+    ["power", false, null],
+  ]);
+});
 
 const msg = (id: number, role: string, content: string, createdAt = "2026-10-22T10:00:00Z") => ({
   id,

@@ -59,13 +59,20 @@ test("tool cards retain expansion across live updates; orphans and redacted args
   ] })), message(2, JSON.stringify({ tool_call_id: "same", content: "file contents", ok: true }), "tool"),
     message(3, "orphan output", "tool")];
   await act(async () => root.render(<Transcript messages={messages} loading />));
-  const details = host.querySelector("details")!;
-  expect(details.querySelector("summary")!.textContent).toContain("ok");
-  expect(details.textContent).not.toContain("hidden-value");
+  const header = host.querySelector<HTMLButtonElement>(".tool-history-header")!;
+  expect(header.textContent).toContain("1 tool call");
   expect(host.textContent).toContain("orphan output");
-  details.open = true;
+  await act(async () => header.click());
+  const row = host.querySelector(".tool-row")!;
+  expect(row.querySelector(".tool-dot.ok")).not.toBeNull();
+  expect(row.textContent).not.toContain("hidden-value");
   await act(async () => root.render(<Transcript messages={messages} loading liveText="New partial" />));
-  expect(host.querySelector("details")).toBe(details); expect(details.open).toBe(true);
+  expect(host.querySelector(".tool-row")).toBe(row); // expansion survives live updates
+  // Only the icon opens the full-call modal; result shown there, secrets still masked.
+  await act(async () => row.querySelector<HTMLButtonElement>('[aria-label="Show full read_file call"]')!.click());
+  const dialog = host.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("file contents");
+  expect(dialog.textContent).not.toContain("hidden-value");
 });
 
 test("follow-scroll pauses while reading up, jump restores it, near-bottom resumes it", async () => {

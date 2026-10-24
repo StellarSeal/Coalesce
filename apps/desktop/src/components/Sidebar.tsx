@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ServerProfile, ChatSession } from "@coalesce/shared";
+import { ConfirmDialog, ContextMenu, PromptDialog } from "./ui";
 
 interface SidebarProps {
   servers: ServerProfile[];
@@ -12,9 +13,12 @@ interface SidebarProps {
   onSelectSession: (session: ChatSession) => void;
   onCreateSession: () => void;
   onDeleteSessions: (ids: string[]) => void;
+  onRenameSession: (id: string, title: string) => void;
+  onPinSession: (id: string, pinned: boolean) => void;
 
   onOpenDocs: () => void;
   onOpenSetup: () => void;
+  onOpenSettings: () => void;
 }
 
 export function Sidebar({
@@ -27,9 +31,16 @@ export function Sidebar({
   onSelectSession,
   onCreateSession,
   onDeleteSessions,
+  onRenameSession,
+  onPinSession,
   onOpenDocs,
   onOpenSetup,
+  onOpenSettings,
 }: SidebarProps) {
+  const [menu, setMenu] = useState<{ x: number; y: number; session: ChatSession } | null>(null);
+  const [renaming, setRenaming] = useState<ChatSession | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<string[] | null>(null);
+
   const [showAddServer, setShowAddServer] = useState(false);
   const [panelUrl, setPanelUrl] = useState("");
   const [clientKey, setClientKey] = useState("");
@@ -69,11 +80,15 @@ export function Sidebar({
 
   const handleDeleteSelected = () => {
     if (selectedSessionIds.size === 0) return;
-    if (confirm(`Delete ${selectedSessionIds.size} selected session(s)?`)) {
-      onDeleteSessions(Array.from(selectedSessionIds));
-      setSelectedSessionIds(new Set());
-      setMultiSelectMode(false);
-    }
+    setPendingDelete(Array.from(selectedSessionIds));
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    onDeleteSessions(pendingDelete);
+    setSelectedSessionIds(new Set());
+    setMultiSelectMode(false);
+    setPendingDelete(null);
   };
 
   return (
@@ -279,6 +294,10 @@ export function Sidebar({
                 onSelectSession(sess);
               }
             }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              setMenu({ x: e.clientX, y: e.clientY, session: sess });
+            }}
           >
             <div style={{ display: "flex", alignItems: "center", gap: "8px", overflow: "hidden" }}>
               {multiSelectMode && (
@@ -289,6 +308,11 @@ export function Sidebar({
                   onClick={(e) => toggleSelectSession(sess.id, e)}
                   style={{ cursor: "pointer" }}
                 />
+              )}
+              {sess.pinned && (
+                <span role="img" title="Pinned" aria-label="Pinned" style={{ color: "var(--accent)" }}>
+                  📌
+                </span>
               )}
               <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {sess.title}
@@ -310,6 +334,54 @@ export function Sidebar({
           </div>
         )}
       </div>
+
+      <div className="sidebar-footer">
+        <button className="sidebar-footer-btn" onClick={onOpenSettings} title="Client settings">
+          ⚙ Settings
+        </button>
+      </div>
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={[
+            { label: "Open", onSelect: () => onSelectSession(menu.session) },
+            { label: "Rename…", onSelect: () => setRenaming(menu.session) },
+            {
+              label: menu.session.pinned ? "Unpin" : "Pin",
+              onSelect: () => onPinSession(menu.session.id, !menu.session.pinned),
+            },
+            { label: "Delete…", danger: true, onSelect: () => setPendingDelete([menu.session.id]) },
+          ]}
+        />
+      )}
+
+      {renaming && (
+        <PromptDialog
+          title="Rename conversation"
+          initial={renaming.title}
+          onCancel={() => setRenaming(null)}
+          onSubmit={(title) => {
+            onRenameSession(renaming.id, title);
+            setRenaming(null);
+          }}
+        />
+      )}
+
+      {pendingDelete && (
+        <ConfirmDialog
+          title={pendingDelete.length === 1 ? "Delete conversation?" : `Delete ${pendingDelete.length} conversations?`}
+          message={
+            pendingDelete.length === 1
+              ? `"${sessions.find((s) => s.id === pendingDelete[0])?.title ?? "This conversation"}" and its history will be permanently removed.`
+              : "Selected conversations and their history will be permanently removed."
+          }
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={confirmDelete}
+        />
+      )}
     </aside>
   );
 }

@@ -186,3 +186,40 @@ export function buildTimeline(messages: MinimalMessage[]): TimelineItem[] {
   }
   return items;
 }
+
+interface LiveToolEvent {
+  type: string;
+  tool?: string;
+  argsPreview?: string;
+  ok?: boolean;
+  toolCallId?: string;
+  ts?: string;
+}
+
+/** Live tool history for a running turn from agent:tool / agent:tool_result
+ * events. Results pair by toolCallId, else the latest open call of that tool. */
+export function liveToolCalls(events: LiveToolEvent[]): ToolCallView[] {
+  const calls: (ToolCallView & { startTs?: string })[] = [];
+  events.forEach((e, i) => {
+    if (e.type === "agent:tool") {
+      calls.push({
+        key: e.toolCallId ?? `live-${i}`,
+        callId: e.toolCallId ?? null,
+        name: e.tool ?? "tool",
+        args: e.argsPreview ?? "",
+        result: null,
+        ok: null,
+        durationMs: null,
+        startTs: e.ts,
+      });
+    } else if (e.type === "agent:tool_result") {
+      const c = e.toolCallId
+        ? calls.find((x) => x.callId === e.toolCallId)
+        : [...calls].reverse().find((x) => x.ok === null && x.name === e.tool);
+      if (!c) return;
+      c.ok = e.ok ?? null;
+      if (c.startTs && e.ts) c.durationMs = Math.max(0, Date.parse(e.ts) - Date.parse(c.startTs));
+    }
+  });
+  return calls.map(({ startTs: _s, ...c }) => c);
+}

@@ -1602,3 +1602,75 @@ button {
 .agent-model-input {
   max-width: 220px;
 }
+
+/* --- Modals, context menu, toast, tool history, settings --- */
+.modal-card.wide { width: 820px; max-height: 85vh; overflow: auto; }
+.icon-btn {
+  background: transparent; color: var(--text-dim); cursor: pointer;
+  padding: 1px 6px; border-radius: 3px; border: 1px solid transparent;
+}
+.icon-btn:hover, .icon-btn:focus-visible { color: var(--text-main); border-color: var(--border-strong); }
+.btn {
+  padding: 6px 14px; border-radius: 4px; cursor: pointer;
+  background: var(--bg-card); border: 1px solid var(--border-subtle); color: var(--text-muted);
+}
+.btn:hover { background: var(--bg-hover); color: var(--text-main); }
+.btn.primary { background: var(--text-main); color: #000; font-weight: 600; border-color: transparent; }
+.btn.primary.danger { background: var(--danger); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+
+.context-menu {
+  position: fixed; z-index: 200; min-width: 160px; padding: 4px;
+  background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: 6px;
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column;
+  animation: modal-in 0.12s ease-out;
+}
+.context-menu-item {
+  text-align: left; padding: 6px 10px; border-radius: 4px; background: transparent; cursor: pointer;
+}
+.context-menu-item:hover, .context-menu-item:focus-visible { background: var(--bg-hover); outline: none; }
+.context-menu-item.danger { color: var(--danger); }
+
+.toast {
+  position: fixed; right: 16px; bottom: 16px; z-index: 300; max-width: 420px;
+  display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px;
+  background: var(--bg-panel); border: 1px solid var(--danger); border-radius: 6px;
+  animation: modal-in 0.18s ease-out;
+}
+
+.tool-history { margin-top: 6px; border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--bg-card); font-size: 11px; }
+.tool-history-header {
+  width: 100%; display: flex; gap: 8px; align-items: center; padding: 4px 10px;
+  background: transparent; color: var(--text-muted); cursor: pointer; text-align: left;
+}
+.tool-history-header:disabled { cursor: default; }
+.tool-history-caret { width: 10px; color: var(--text-dim); }
+.tool-history-list { list-style: none; border-top: 1px solid var(--border-subtle); max-height: 220px; overflow-y: auto; }
+.tool-row { display: flex; gap: 8px; align-items: center; padding: 3px 10px; }
+.tool-row:hover { background: var(--bg-hover); }
+.tool-row-name { color: var(--accent); flex-shrink: 0; }
+.tool-row-args { flex: 1; min-width: 0; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-row-dur { color: var(--text-dim); flex-shrink: 0; }
+.tool-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+.tool-dot.ok { background: var(--success); }
+.tool-dot.fail { background: var(--danger); }
+.tool-dot.pending { background: var(--warning); animation: pulse-dot 1s ease-in-out infinite; }
+.tool-detail-pre {
+  white-space: pre-wrap; word-break: break-all; user-select: text; font-size: 11px;
+  background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: 4px;
+  padding: 8px; max-height: 40vh; overflow: auto;
+}
+
+button.console-tab { background: transparent; cursor: pointer; }
+
+.sidebar-footer { margin-top: auto; border-top: 1px solid var(--border-subtle); padding: 6px 8px; }
+.sidebar-footer-btn {
+  width: 100%; text-align: left; padding: 6px 8px; border-radius: 4px;
+  background: transparent; color: var(--text-muted); cursor: pointer;
+}
+.sidebar-footer-btn:hover { background: var(--bg-hover); color: var(--text-main); }
+.settings-section {
+  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+  color: var(--text-dim); border-bottom: 1px solid var(--border-subtle); padding-bottom: 4px;
+}
