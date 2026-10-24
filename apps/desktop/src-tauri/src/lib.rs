@@ -162,6 +162,9 @@ pub fn run() {
                 .ok()
                 .and_then(|p| p.parent().map(|d| d.join("coalesce-daemon.exe")))
                 .filter(|p| p.exists());
+            // Daemon watchdog: the daemon polls this PID and self-terminates
+            // when the desktop dies, so it can never orphan on the IPC port.
+            let parent_pid = std::process::id().to_string();
             // bun resolves `run <path>` against the workspace root, not the cwd -
             // pass an absolute path so the daemon boots from any cwd. npm-global
             // installs ship a bun.cmd shim, not bun.exe - fall back to it too.
@@ -169,6 +172,7 @@ pub fn run() {
             let child = match sidecar {
                 Some(bin) => Command::new(bin)
                     .env("COALESCE_IPC_TOKEN", &ipc_token)
+                    .env("COALESCE_PARENT_PID", &parent_pid)
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .creation_flags(0x08000000) // CREATE_NO_WINDOW — hide daemon terminal
@@ -176,6 +180,7 @@ pub fn run() {
                 None => Command::new("bun")
                     .args(["run", daemon_src])
                     .env("COALESCE_IPC_TOKEN", &ipc_token)
+                    .env("COALESCE_PARENT_PID", &parent_pid)
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .creation_flags(0x08000000) // CREATE_NO_WINDOW
@@ -184,6 +189,7 @@ pub fn run() {
                         Command::new("bun.cmd")
                             .args(["run", daemon_src])
                             .env("COALESCE_IPC_TOKEN", &ipc_token)
+                            .env("COALESCE_PARENT_PID", &parent_pid)
                             .stdout(Stdio::piped())
                             .stderr(Stdio::piped())
                             .creation_flags(0x08000000) // CREATE_NO_WINDOW

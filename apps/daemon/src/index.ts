@@ -3,6 +3,7 @@ import { initDb } from "./db";
 import { logger, setLogLevel } from "./log";
 import { startIpcServer } from "./ipc/server";
 import { runAgent } from "./agent";
+import { watchParent } from "./watchdog";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -29,6 +30,14 @@ process.on("SIGINT", () => shutdown("sigint"));
 
 server = startIpcServer(config, { db, shutdown });
 logger.info("daemon ready", { port: config.ipcPort, panel: config.panelUrl });
+
+// Parent watchdog: the desktop passes its PID; if it dies (crash, installer
+// replacement, taskkill), self-terminate so we never orphan on the IPC port.
+const parentPid = Number(process.env.COALESCE_PARENT_PID ?? "");
+if (Number.isInteger(parentPid) && parentPid > 0) {
+  watchParent(parentPid, () => shutdown("parent-exit"));
+  logger.info("parent watchdog armed", { pid: parentPid });
+}
 
 // CLI task trigger (pre-IPC): bun src/index.ts --task "investigate TPS drops"
 if (process.argv.includes("--task")) {
