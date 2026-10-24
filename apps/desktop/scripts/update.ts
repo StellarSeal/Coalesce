@@ -31,12 +31,17 @@ export function isOutdated(installed: string, current: string): boolean {
   return false;
 }
 
-/** Installed exe path: Tauri NSIS per-user default is Programs\<productName>. */
+/** Installed exe path: Tauri NSIS per-user default is %LOCALAPPDATA%\<productName>
+ * (some installers use Programs\<productName> — check both). */
 function installedExe(): string | null {
   const local = process.env.LOCALAPPDATA ?? "";
   for (const name of [`${PRODUCT}.exe`, `${PRODUCT.toLowerCase()}.exe`]) {
-    const p = join(local, "Programs", PRODUCT, name);
+    // Tauri NSIS default: %LOCALAPPDATA%\<productName>\<exe>
+    const p = join(local, PRODUCT, name);
     if (existsSync(p)) return p;
+    // Some installers/configs: %LOCALAPPDATA%\Programs\<productName>\<exe>
+    const p2 = join(local, "Programs", PRODUCT, name);
+    if (existsSync(p2)) return p2;
   }
   // Registry fallback (per-user then per-machine), key = product name.
   for (const hive of ["HKCU", "HKLM"]) {
@@ -46,8 +51,10 @@ function installedExe(): string | null {
       );
       const m = out.match(/InstallLocation\s+REG_SZ\s+(.+)/);
       if (m) {
+        // reg query output quotes the value — strip them or the path is invalid.
+        const dir = m[1].trim().replace(/^"|"$/g, "");
         for (const name of [`${PRODUCT}.exe`, `${PRODUCT.toLowerCase()}.exe`]) {
-          const p = join(m[1].trim(), name);
+          const p = join(dir, name);
           if (existsSync(p)) return p;
         }
       }
