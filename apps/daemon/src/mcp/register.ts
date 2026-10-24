@@ -17,6 +17,19 @@ const NAME = "coalesce";
 const serverPath = join(import.meta.dir, "server.ts").replace(/\\/g, "/");
 const repoRoot = resolve(import.meta.dir, "../../../..").replace(/\\/g, "/");
 
+/** Compiled MCP sidecar (installed apps): prefer over bun+source when present. */
+const mcpExe = [
+  // beside the daemon/app exe (installed layout)
+  join(import.meta.dir, "..", "..", "..", "..", "..", "src-tauri", "binaries", "coalesce-mcp-x86_64-pc-windows-msvc.exe"),
+  // dev build output (repo layout)
+  join(repoRoot, "apps", "desktop", "src-tauri", "binaries", "coalesce-mcp-x86_64-pc-windows-msvc.exe"),
+].find((p) => existsSync(p));
+
+/** Command array for the CLI config: compiled exe or bun+source fallback. */
+const mcpCommand: string[] = mcpExe
+  ? [mcpExe.replace(/\\/g, "/")]
+  : ["bun", "run", serverPath];
+
 function buildEnv(): Record<string, string> {
   const e: Record<string, string> = {};
   const panel = process.env.COALESCE_PANEL_URL;
@@ -29,7 +42,13 @@ function buildEnv(): Record<string, string> {
     e.COALESCE_MCP_ALLOW_DESTRUCTIVE = "1";
   }
   // Absolute db path — provider spawn cwd is unpredictable.
-  e.COALESCE_DB_PATH = process.env.COALESCE_DB_PATH ?? `${repoRoot}/coalesce.db`;
+  // Installed apps anchor under %APPDATA%\coalesce (same as the daemon); dev
+  // falls back to the repo root.
+  e.COALESCE_DB_PATH =
+    process.env.COALESCE_DB_PATH ??
+    (process.env.APPDATA
+      ? join(process.env.APPDATA, "coalesce", "coalesce.db").replace(/\\/g, "/")
+      : `${repoRoot}/coalesce.db`);
   return e;
 }
 
@@ -49,7 +68,7 @@ function registerOpencode(env: Record<string, string>, project: boolean): string
     }
   }
   const mcp = (cfg.mcp ?? {}) as Record<string, unknown>;
-  mcp[NAME] = { type: "local", command: ["bun", "run", serverPath], environment: env, enabled: true };
+  mcp[NAME] = { type: "local", command: mcpCommand, environment: env, enabled: true };
   cfg.mcp = mcp;
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
@@ -60,7 +79,7 @@ function registerCrush(env: Record<string, string>): string {
   const home = process.env.USERPROFILE ?? process.env.HOME ?? "";
   const file = join(home, ".config", "crush", "crushrc");
   const envFlags = Object.entries(env).map(([k, v]) => `--env ${k} ${v}`).join(" ");
-  const line = `mcp add ${NAME} --type stdio --command bun --args run --args ${serverPath} ${envFlags}`;
+  const line = `mcp add ${NAME} --type stdio --command ${mcpCommand[0]} ${mcpCommand.slice(1).map((a) => `--args ${a}`).join(" ")} ${envFlags}`;
   let content = existsSync(file) ? readFileSync(file, "utf8") : "";
   content = content
     .split("\n")
@@ -87,8 +106,8 @@ function registerGoose(env: Record<string, string>): string {
     display_name: "Coalesce",
     type: "stdio",
     enabled: true,
-    cmd: "bun",
-    args: ["run", serverPath],
+    cmd: mcpCommand[0],
+    args: mcpCommand.slice(1),
     envs: env,
     timeout: 300,
   };

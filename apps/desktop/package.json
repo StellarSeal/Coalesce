@@ -9,8 +9,9 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "build:daemon": "bun build --compile ../../apps/daemon/src/index.ts --outfile src-tauri/binaries/coalesce-daemon-x86_64-pc-windows-msvc.exe",
+    "build:mcp": "bun build --compile ../../apps/daemon/src/mcp/server.ts --outfile src-tauri/binaries/coalesce-mcp-x86_64-pc-windows-msvc.exe",
     "update": "bun run scripts/update.ts",
-    "tauri:build": "bun run build:daemon && tauri build && bun run scripts/update.ts"
+    "tauri:build": "bun run build:daemon && bun run build:mcp && tauri build && bun run scripts/update.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",
