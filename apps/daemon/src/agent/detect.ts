@@ -4,6 +4,8 @@
 // MCP server (see .agents/docs/mcp-setup.md), so no duplicate provider setup.
 
 import type { AgentCliInfo } from "@coalesce/shared";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 export interface AgentCliDef {
   id: string;
@@ -85,6 +87,24 @@ export const AGENT_CLIS: AgentCliDef[] = [
 ];
 
 /**
+ * Resolve a CLI to a runnable absolute path: PATH first, then known Windows
+ * install locations. The desktop app inherits the registry PATH (Explorer
+ * launch), which misses installs that only a shell profile sees - Goose's
+ * installer never registers its bin dir, and npm shims live in %APPDATA%\npm.
+ * ponytail: minimal location list - extend when a real install reports missing.
+ */
+function resolveCmd(cmd: string): string | null {
+  const direct = Bun.which(cmd);
+  if (direct) return direct;
+  if (process.platform !== "win32") return null;
+  const cands = [
+    join(process.env.ProgramFiles ?? "", "Goose", "dist-windows", "resources", "bin", `${cmd}.exe`),
+    join(process.env.APPDATA ?? "", "npm", `${cmd}.cmd`),
+  ];
+  return cands.find((p) => existsSync(p)) ?? null;
+}
+
+/**
  * Bounded async child probe (I5): drain both pipes concurrently while the
  * child runs, kill at the deadline. A timeout reports code null - callers
  * decide what that means. The old spawnSync blocked the event loop ~0.5-1s
@@ -117,12 +137,12 @@ let detectCache: Promise<AgentCliInfo[]> | undefined;
 export function detectAgents(): Promise<AgentCliInfo[]> {
   detectCache ??= Promise.all(
     AGENT_CLIS.map(async (a) => {
-      const path = Bun.which(a.cmd) ?? null;
+      const path = resolveCmd(a.cmd);
       let version: string | null = null;
       if (path) {
         // A missing/failed/timed-out probe is version null - NOT installed false
-        // (Bun.which resolved the binary; only the version string is unknown).
-        const r = await probe([a.cmd, "--version"], 3_000);
+        // (the binary resolved; only the version string is unknown).
+        const r = await probe([path, "--version"], 3_000);
         version = r.code === 0 ? r.stdout.trim().split("\n")[0] || null : null;
       }
       return { id: a.id, name: a.name, installed: path !== null, version, path };
@@ -144,7 +164,7 @@ export async function listAgentModels(id: string): Promise<string[]> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
   for (const cmdArgs of def.listModelsCmds) {
-    const r = await probe([def.cmd, ...cmdArgs], 10_000);
+    const r = await probe([resolveCmd(def.cmd) ?? def.cmd, ...cmdArgs], 10_000);
     if (r.code !== 0) continue;
     const lines = r.stdout
       .split(/\r?\n/)
@@ -190,6 +210,8 @@ const scrubbedEnv = (): Record<string, string> => {
 
 // Prompt travels via stdin - it NEVER enters the cmd.exe command string,
   // so embedded quotes/metacharacters cannot alter the launch line.
+  const resolved = resolveCmd(def.cmd);
+  if (!resolved) throw new Error(`${def.name} not found on PATH or in known install locations`);
   const base = def.stdinArgs ?? [];
   const args =
     model && def.modelArgs
@@ -197,7 +219,7 @@ const scrubbedEnv = (): Record<string, string> => {
         ? [...def.modelArgs(model), ...base]
         : [...base.slice(0, -1), ...def.modelArgs(model), base[base.length - 1]]
       : base;
-  const proc = Bun.spawn(["cmd", "/c", def.cmd, ...args], {
+  const proc = Bun.spawn(["cmd", "/c", resolved, ...args], {
     stdout: "pipe",
     stderr: "pipe",
     stdin: "pipe",
