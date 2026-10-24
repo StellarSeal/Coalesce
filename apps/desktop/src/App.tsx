@@ -136,9 +136,8 @@ export default function App() {
     try {
       const ws = await getWorkspace(serverUuid);
       setWorkspaceInfo(ws);
-      if (!ws.setup_done) {
-        setShowSetupModal(true);
-      }
+      // No forced setup screen: a server without customized setup just runs
+      // on defaults (policy + target line). Per-server ⚙ in the sidebar opens it.
     } catch {
       setWorkspaceInfo(null);
     }
@@ -441,7 +440,7 @@ export default function App() {
     }
   };
 
-  const handleSaveSetup = async (setup: { description?: string; context?: string; conventions?: string }) => {
+  const handleSaveSetup = async (setup: { description?: string; context?: string; conventions?: string; instructions?: string }) => {
     if (!activeServer) return;
     try {
       await saveWorkspaceSetup(activeServer.uuid, setup);

@@ -179,10 +179,30 @@ export function Sidebar({
             className={`sidebar-item ${activeServer?.uuid === s.uuid ? "active" : ""}`}
             onClick={() => onSelectServer(s)}
           >
-            <span>{s.name}</span>
-            <span style={{ fontSize: "10px", color: "var(--text-dim)" }}>
-              {s.uuid.slice(0, 6)}
-            </span>
+            <div style={{ display: "flex", alignItems: "baseline", gap: "8px", overflow: "hidden" }}>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{s.name}</span>
+              <span style={{ fontSize: "10px", color: "var(--text-dim)" }}>{s.uuid.slice(0, 6)}</span>
+            </div>
+            <button
+              title="Server settings (description, conventions, custom instructions)"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectServer(s);
+                onOpenSetup();
+              }}
+              style={{
+                fontSize: "12px",
+                color: "var(--text-dim)",
+                padding: "1px 6px",
+                borderRadius: "3px",
+                border: "1px solid transparent",
+                cursor: "pointer",
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.borderColor = "var(--border-subtle)")}
+              onMouseLeave={(e) => (e.currentTarget.style.borderColor = "transparent")}
+            >
+              ⚙
+            </button>
           </div>
         ))}
         {servers.length === 0 && (

@@ -52,7 +52,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
           setSelectedId((prev) => prev ?? installed[0].id);
           setDetectMsg(`${installed.length} runtime(s) detected`);
         } else {
-          setDetectMsg("No external CLIs detected — use built-in agent");
+          setDetectMsg("No external CLIs detected — use the Coalesce agent");
           setRuntimeMode("native");
         }
       })
@@ -194,7 +194,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                   className={`setup-toggle-opt ${runtimeMode === "native" ? "active" : ""}`}
                   onClick={() => setRuntimeMode("native")}
                 >
-                  Built-in Autonomous Agent
+                  Coalesce
                 </button>
               </div>
 
@@ -370,7 +370,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
               {runtimeMode === "cli" && selectedId
                 ? `Engine: ${selectedId.toUpperCase()} CLI`
                 : runtimeMode === "native" && llmKey
-                  ? `Engine: Built-in (${llmModel || "configured"})`
+                  ? `Engine: Coalesce (${llmModel || "configured"})`
                   : "Engine: Select an option"}
             </span>
             <span className="setup-readiness-sep">•</span>
