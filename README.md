@@ -26,7 +26,10 @@
 - **Autonomous Investigation & Patching Loop:** Evaluates real-time server log streams, diagnoses TPS degradation, exceptions, and exploit attempts, and formulates verifiable remediation patches.
 - **Persistent Server-Specific Memory:** Embedded SQLite store with WAL mode preserving contextual knowledge chunks, recurring anomaly patterns, historical bug-fix patches, and action audits across sessions.
 - **Remote Pterodactyl Infrastructure Control:** Direct client API integration covering remote server state (start, stop, restart, kill), command dispatch, and remote filesystem read/write operations.
-- **Hardened Security & Credential Isolation:** Payloads protected via `jose` HS256 JWT encryption with zero plaintext token exposure, leveraging Windows Credential Manager for local secret storage.
+- **Backend Agent Mirroring:** 1:1 conversations with installed CLI agents (Goose, Antigravity) over ACP stdio — every Coalesce chat maps to one backend session, executed in an isolated `chats/<sessionId>` workspace and purged on delete; the Coalesce context prefix is injected on the first turn only.
+- **Hardened Security & Credential Isolation:** Payloads protected via `jose` HS256 JWT encryption with zero plaintext token exposure, leveraging Windows Credential Manager for local secret storage. Desktop↔daemon IPC uses a per-run bearer token that never touches disk.
+- **Self-Cleaning Daemon Lifecycle:** The bundled sidecar is tied to the app's lifetime three ways — a Windows job object (kill-on-close), a parent watchdog (daemon polls the desktop PID and self-terminates), and IPC port reclaim (stale sidecars are terminated before spawn) — so an orphaned daemon can never hold the loopback port against the next run.
+- **Branded Installers:** One-command production bundles (`bun run installer`) emit a custom NSIS `.exe` and WiX `.msi` with Coalesce-branded welcome wizards, plus SHA256 checksums.
 
 ---
 
@@ -76,6 +79,11 @@ Direct interface with Pterodactyl client endpoints:
 - Panel API keys are resolved from the local Windows Credential Manager (`credentials_ref`), never persisted in plaintext configurations.
 - Inter-process communication and local payloads are signed and verified using HS256 JWTs via `jose`.
 
+### 4. Backend Agent Bridge (`apps/daemon/src/agent`)
+- Detects installed agent CLIs (Goose, Antigravity) and drives them over ACP stdio JSON-RPC 2.0.
+- Conversations mirror 1:1: one Coalesce chat = one backend session, bound in SQLite (`agent_links`) and executed inside the server workspace's `chats/<sessionId>` directory.
+- Deleting a chat (or server) purges the mirrored backend session; the Coalesce context prefix rides only the first turn of a conversation.
+
 ---
 
 ## Building from Source
@@ -101,6 +109,14 @@ npm run daemon
 # Run the desktop UI in development mode
 npm run desktop
 ```
+
+### Production Installers
+```bash
+# Windows x64: branded NSIS .exe + WiX .msi into ./installer (gitignored)
+cd apps/desktop
+bun run installer
+```
+Compiles the daemon/MCP sidecars into an isolated scratch dir, builds both bundles with the custom Coalesce welcome wizards, and publishes them with a `SHA256SUMS` file. Requires the Tauri prerequisites above; NSIS/WiX toolchains are fetched automatically on first run.
 
 ---
 
