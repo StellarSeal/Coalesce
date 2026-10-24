@@ -16,7 +16,7 @@
 **Coalesce** is an autonomous desktop agent for Windows engineered to maintain, investigate, and repair remote Pterodactyl-managed Minecraft servers. It pairs an autonomous agentic loop with server-specific persistent memory, reading live server logs and stack traces, diagnosing performance anomalies and crash loops, synthesizing local configuration or plugin patches, and deploying validated remediation payloads directly to remote server nodes.
 
 > [!NOTE]
-> **Active Alpha Development:** Coalesce is currently in `v2026.10-alpha`. Core daemon architecture, SQLite persistence schemas, Pterodactyl API wrappers, and React desktop shells are scaffolded. Automated tool loops and Tauri v2 native bindings are under active iteration.
+> **Active Alpha Development:** Coalesce is currently in `v2026.10-alpha`. The core loop is operational end to end: an installable Windows desktop app with a bundled daemon sidecar and auto-updates, authenticated loopback IPC, streaming agent chat with approval gates on destructive actions, persistent SQLite memory, and full Pterodactyl power, command, and file control — covered by e2e tests across desktop, daemon, and agent. Interfaces and schemas may still shift between releases.
 
 ---
 
@@ -34,7 +34,7 @@
 
 ![Coalesce System Architecture](public/images/architecture.gif)
 
-**Interactive version:** open [`public/images/architecture.html`](public/images/architecture.html) — click through four animated flows (**First Boot** · **Panel Onboarding** · **Session Turn** · **Agent Tool Call via MCP**) with per-step payloads and chips in the side panel. Companion notes live in [`public/images/architecture.md`](public/images/architecture.md).
+Companion notes for the diagram live in [`public/images/architecture.md`](public/images/architecture.md).
 
 | Workspace Package | Role | Technology Stack |
 | :--- | :--- | :--- |
@@ -46,7 +46,7 @@
 
 ## Agent Task Pipeline & Remediation Workflow
 
-The pipeline is best explored interactively: open [`public/images/architecture.html`](public/images/architecture.html) and step through **Session Turn** and **Agent Tool Call (MCP)** — animated packets trace the operator → UI → daemon → agent CLI → Pterodactyl round trip, including credential unwrapping (JWT → DPAPI), headless CLI dispatch, and SQLite persistence. The stage table below maps each animated step to its implementation.
+The stage table below maps each execution stage to its implementation, tracing the operator → UI → daemon → agent CLI → Pterodactyl round trip, including credential unwrapping (JWT → DPAPI), headless CLI dispatch, and SQLite persistence.
 
 | Execution Stage | Pipeline Action | Implementation Detail |
 | :---: | :--- | :--- |
@@ -104,14 +104,9 @@ npm run desktop
 
 ---
 
-## AI Assistance & Model Ground Rules
+## AI Assistance
 
-Coalesce enforces strict operational boundaries for autonomous AI models working on the codebase:
-
-- **Isolated AI Artifacts:** All AI-generated tools, internal agent workflows, skills, task scratchpads, and execution configurations must reside exclusively within the [`.agents/`](.agents/) directory or outside the repository.
-- **VoltAgent Standards:** Commits authored by or with agentic assistance must adhere strictly to VoltAgent commit conventions (`<type>(<scope>): <description>`) with non-empty scope and imperative phrasing.
-- **No Agent Sprawl:** Scratchpad reports, temporary scripts, raw prompts, and prompt traces must never be committed to source directories or published.
-- Detailed agent instructions and workspace rules are maintained in [**`AGENTS.md`**](AGENTS.md) and [**`.agents/rules/coalesce-core.md`**](.agents/rules/coalesce-core.md).
+Portions of Coalesce are developed with the aid of AI coding assistants. All AI-assisted changes are reviewed, tested, and approved by the project team before release.
 
 ---
 
