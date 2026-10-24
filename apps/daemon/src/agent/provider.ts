@@ -17,24 +17,32 @@ export function createProvider(cfg: LlmConfig) {
       tools?: OpenAI.Chat.Completions.ChatCompletionTool[],
       /** Live-text hook: receives the accumulated text so far. Present → the
        * request streams and the assembled message is returned at the end. */
-      onDelta?: (text: string) => void
+      onDelta?: (text: string) => void,
+      /** Abort the provider request (P2): fires when the requesting client is
+       * gone — stops SSE iteration + billing. Propagates as an AbortError. */
+      signal?: AbortSignal
     ): Promise<OpenAI.Chat.Completions.ChatCompletionMessage> {
       if (!onDelta) {
-        const res = await client.chat.completions.create({
-          model: cfg.model,
-          messages,
-          ...(tools?.length ? { tools, tool_choice: "auto" as const } : {}),
-        });
+        const res = await client.chat.completions.create(
+          {
+            model: cfg.model,
+            messages,
+            ...(tools?.length ? { tools, tool_choice: "auto" as const } : {}),
+          },
+          { signal }
+        );
         return res.choices[0].message;
       }
       // Streaming path: accumulate content + tool-call fragments into one message.
-      // ponytail: no abort on client disconnect — the loop is turn-scoped anyway.
-      const stream = await client.chat.completions.create({
-        model: cfg.model,
-        messages,
-        ...(tools?.length ? { tools, tool_choice: "auto" as const } : {}),
-        stream: true,
-      });
+      const stream = await client.chat.completions.create(
+        {
+          model: cfg.model,
+          messages,
+          ...(tools?.length ? { tools, tool_choice: "auto" as const } : {}),
+          stream: true,
+        },
+        { signal }
+      );
       let content = "";
       const toolCalls: {
         id: string;

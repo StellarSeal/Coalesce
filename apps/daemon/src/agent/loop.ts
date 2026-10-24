@@ -31,7 +31,9 @@ export async function runToolLoop(
   /** Durable-persistence hook: called for each generated message as soon as
    * it exists — assistant envelope BEFORE its tools execute, each tool result
    * right after execution. A later failure cannot lose the transcript. */
-  onMessage?: (m: LoopMessage) => void
+  onMessage?: (m: LoopMessage) => void,
+  /** Abort the provider stream (P2): requester gone → stop iterating + billing. */
+  signal?: AbortSignal
 ): Promise<{ finalContent: string; newMessages: LoopMessage[]; hitLimit: boolean }> {
   const newMessages: LoopMessage[] = [];
   let finalContent = "";
@@ -51,7 +53,7 @@ export async function runToolLoop(
           }
         }
       : undefined;
-    const msg = (await provider.chat(messages as never, toolSchemas(), onDelta)) as unknown as LoopMessage;
+    const msg = (await provider.chat(messages as never, toolSchemas(), onDelta, signal)) as unknown as LoopMessage;
     if (taskId && streamedText) {
       emitAgentEvent({ type: "agent:text_delta", taskId, text: streamedText });
     }

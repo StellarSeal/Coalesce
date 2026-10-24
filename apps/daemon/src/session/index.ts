@@ -28,6 +28,8 @@ export interface SessionDeps {
   provider: Provider;
   ctx: ToolCtx;
   sessionId: string;
+  /** Abort the provider stream (P2): requester gone → stop iterating + billing. */
+  signal?: AbortSignal;
 }
 
 export const contextLimit = (): number =>
@@ -239,7 +241,7 @@ export async function runSessionTurn(
           );
         }
       };
-      const { finalContent, hitLimit } = await runToolLoop(provider, ctx, messages, 12, sessionId, persist);
+      const { finalContent, hitLimit } = await runToolLoop(provider, ctx, messages, 12, sessionId, persist, deps.signal);
       const reply = hitLimit ? "(stopped: tool iteration limit reached — try a narrower request)" : finalContent;
       if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []), true, runId);
       setContextTokens(db, sessionId, sessionTokens(db, sessionId));

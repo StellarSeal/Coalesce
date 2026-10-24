@@ -374,7 +374,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           let result;
           try {
             result = await runSessionTurn(
-              { db: deps.db, provider, ctx, sessionId: session.id },
+              { db: deps.db, provider, ctx, sessionId: session.id, signal: req.signal ?? undefined },
               body.content
             );
           } catch (e) {
