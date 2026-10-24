@@ -132,9 +132,13 @@ test("failed first turn retains pending binding; retry resolves and resumes; dia
     f.cli.runCliAgent = async () => { spawned = true; throw new Error("turn failed"); };
     const path = `/sessions/${f.session.id}/messages`;
     const failed = await f.request(path, "POST", { content: "hi" });
-    expect(failed.status).toBe(502); expect(await failed.text()).toContain("turn failed");
+    // Failed CLI turn: durable error reply (200) instead of a vanishing 502 —
+    // the transcript must still show the failure after a reload.
+    expect(failed.status).toBe(200);
     expect(getAgentLink(f.db, f.session.id)).toEqual({ cli: "opencode", ref: null, model: "bound-model" });
-    expect(listMessages(f.db, f.session.id).filter((m) => m.role === "assistant")).toHaveLength(0);
+    const failureReply = listMessages(f.db, f.session.id).filter((m) => m.role === "assistant").at(-1);
+    expect(failureReply?.content).toContain("turn failed");
+    expect(failureReply?.content).toContain("opencode");
     setSetting(f.db, "agent.cli", "goose"); setSetting(f.db, "agent.model", "other");
     f.cli.resolveRef = async () => "recovered";
     f.cli.runCliAgent = async (cli, _prompt, model, _signal, _event, args) => {

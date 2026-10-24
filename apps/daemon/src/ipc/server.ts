@@ -445,6 +445,14 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                     sessionArgs(cli, session.id, ref),
                     cwd
                   );
+                } catch (e) {
+                  // Durable failure record: after a reload a vanished reply is
+                  // indistinguishable from a hang. Persist a marked error reply
+                  // (thrown message only - CLI stderr stays drained) and leave
+                  // an audit line in the daemon log.
+                  const msg = e instanceof Error ? e.message : String(e);
+                  logger.error("cli agent turn failed", { id: session.id, cli, error: msg });
+                  reply = `Error: agent CLI (${cli}) failed - ${msg}. No reply was produced; resend to retry.`;
                 } finally {
                   emitAgentEvent({ type: "agent:done", taskId: session.id, summary: reply.slice(0, 500) });
                   if (!ref) {
@@ -491,6 +499,8 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             if (e instanceof SessionBusyError) {
               return json({ error: "session busy — wait for the active turn to finish" }, 409);
             }
+            // Audit line only: the failed run row + missing reply are the durable record.
+            logger.error("native agent turn failed", { id: session.id, error: e instanceof Error ? e.message : String(e) });
             throw e;
           }
           return json({ data: result });
