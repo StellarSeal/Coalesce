@@ -135,6 +135,9 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
     db.query("ALTER TABLE chat_sessions ADD COLUMN agent_cli TEXT").run();
     db.query("ALTER TABLE chat_sessions ADD COLUMN agent_ref TEXT").run();
   }
+  if (!sessCols.some((c) => c.name === "agent_model")) {
+    db.query("ALTER TABLE chat_sessions ADD COLUMN agent_model TEXT").run();
+  }
   // Orphan cleanup (idempotent): legacy rows from the FK-off era cannot survive
   // enforcement — remove them before the flag goes on.
   db.exec(`
@@ -183,6 +186,7 @@ function attachValidated(db: Database, path: string): Database {
   const missingCols: string[] = [];
   if (!sessCols.some((c) => c.name === "pinned")) missingCols.push("chat_sessions.pinned");
   if (!sessCols.some((c) => c.name === "agent_ref")) missingCols.push("chat_sessions.agent_ref");
+  if (!sessCols.some((c) => c.name === "agent_model")) missingCols.push("chat_sessions.agent_model");
   if (!runCols.some((c) => c.name === "settings")) missingCols.push("chat_runs.settings");
   if (!msgCols.some((c) => c.name === "run_id")) missingCols.push("chat_messages.run_id");
   if (missing.length > 0 || missingCols.length > 0) {

@@ -159,19 +159,48 @@ export const isSessionBusy = (sessionId: string): boolean => activeRuns.has(sess
  * must not leak the lock.
  */
 export async function withSessionLock<T>(sessionId: string, action: () => Promise<T>): Promise<T> {
-  if (activeRuns.has(sessionId)) throw new SessionBusyError(sessionId);
-  activeRuns.add(sessionId);
+  return withSessionLocks([sessionId], action);
+}
+
+/** Acquire the whole batch synchronously: conflict before any side effects. */
+export async function withSessionLocks<T>(sessionIds: string[], action: () => Promise<T>): Promise<T> {
+  const ids = [...new Set(sessionIds)].sort();
+  const busy = ids.find((id) => activeRuns.has(id));
+  if (busy) throw new SessionBusyError(busy);
+  ids.forEach((id) => activeRuns.add(id));
   try {
     return await action();
   } finally {
-    activeRuns.delete(sessionId);
+    ids.forEach((id) => activeRuns.delete(id));
   }
+}
+
+const deletingServers = new Set<string>();
+export const isServerDeleting = (uuid: string): boolean => deletingServers.has(uuid);
+
+/** Block session creation/turns while the server's backend mirrors are purged. */
+export async function withServerDeletion<T>(uuid: string, action: () => Promise<T>): Promise<T> {
+  if (deletingServers.has(uuid)) throw new SessionBusyError(uuid);
+  deletingServers.add(uuid);
+  try {
+    return await action();
+  } finally {
+    deletingServers.delete(uuid);
+  }
+}
+
+function checkSession(deps: SessionDeps): void {
+  if (isServerDeleting(deps.ctx.uuid)) throw new SessionBusyError(deps.sessionId);
+  if (!getSession(deps.db, deps.sessionId)) throw new Error("session no longer exists");
 }
 
 // --- compact (goose port) ---
 
 export async function compactSession(deps: SessionDeps, manual: boolean): Promise<string> {
-  return withSessionLock(deps.sessionId, () => compactSessionCore(deps, manual));
+  return withSessionLock(deps.sessionId, () => {
+    checkSession(deps);
+    return compactSessionCore(deps, manual);
+  });
 }
 
 async function compactSessionCore(deps: SessionDeps, manual: boolean): Promise<string> {
@@ -220,6 +249,7 @@ export async function runSessionTurn(
   // The lock covers snapshot + run-row creation too: a throw there releases
   // via the helper finally and leaves no run row behind.
   return withSessionLock(sessionId, async () => {
+    checkSession(deps);
     // Nonsecret settings snapshot at run start — audit which config a run used.
     // Edits to setup/settings apply from the next run (prompts are built per turn).
     const settingsSnapshot = {

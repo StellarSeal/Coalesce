@@ -17,7 +17,7 @@ import { buildCliContextPrefix } from "../agent/policy";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
-import { runSessionTurn, compactSession, withSessionLock, SessionBusyError, isSessionBusy } from "../session";
+import { runSessionTurn, compactSession, withSessionLock, withSessionLocks, withServerDeletion, isServerDeleting, SessionBusyError } from "../session";
 import {
   listPendingApprovals,
   recordApproval,
@@ -60,9 +60,20 @@ const json = (data: unknown, status = 200): Response => Response.json(data, { st
 export interface IpcDeps {
   db: Db;
   shutdown: (reason: string) => void;
+  cli?: { resolveRef: typeof resolveRef; deleteBackendSession: typeof deleteBackendSession; backendSessionExists: typeof backendSessionExists; runCliAgent: typeof runCliAgent };
 }
 
 export function startIpcServer(config: Config, deps: IpcDeps) {
+  const cliBackend = deps.cli ?? { resolveRef, deleteBackendSession, backendSessionExists, runCliAgent };
+  const purgeBackends = async (ids: string[]) => {
+    for (const id of ids) {
+      const link = getAgentLink(deps.db, id);
+      if (!link) continue;
+      const ref = link.ref ?? await cliBackend.resolveRef(link.cli, id);
+      if (ref) await cliBackend.deleteBackendSession(link.cli, ref);
+    }
+  };
+  const deletionError = (e: unknown) => json({ error: e instanceof Error ? e.message : String(e) }, e instanceof SessionBusyError ? 409 : 502);
   /** Post-auth (or dev-mode) stream attach: subscribe + confirm line. */
   const attachStream = (ws: {
     subscribe: (channel: string) => void;
@@ -314,6 +325,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           if (!getServer(deps.db, body.serverUuid)) {
             return json({ error: "unknown serverUuid" }, 400);
           }
+          if (isServerDeleting(body.serverUuid)) return json({ error: "server deletion in progress" }, 409);
           const s = createSession(deps.db, body.serverUuid, typeof body.title === "string" ? body.title : undefined);
           return json({ data: s }, 201);
         },
@@ -322,22 +334,12 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const ids = Array.isArray(body?.ids)
             ? (body.ids as unknown[]).filter((x): x is string => typeof x === "string")
             : [];
-          const busy = ids.find((id) => isSessionBusy(id));
-          if (busy) return json({ error: `session has an active turn: ${busy}` }, 409);
-          // Mirror the delete to the backend agent first. A backend failure is
-          // reported, not fatal: the operator asked for the conversation gone here.
-          const backendFailed: string[] = [];
-          for (const id of ids) {
-            const link = getAgentLink(deps.db, id);
-            if (!link) continue;
-            try {
-              await deleteBackendSession(link.cli, link.ref);
-            } catch (e) {
-              backendFailed.push(id);
-              logger.warn("backend session delete failed", { id, cli: link.cli, err: String(e) });
-            }
-          }
-          return json({ data: { deleted: deleteSessions(deps.db, ids), backendFailed } });
+          try {
+            return await withSessionLocks(ids, async () => {
+              await purgeBackends(ids);
+              return json({ data: { deleted: deleteSessions(deps.db, ids) } });
+            });
+          } catch (e) { return deletionError(e); }
         },
       },
       "/sessions/:id": {
@@ -383,7 +385,11 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           }
           const session = getSession(deps.db, req.params.id);
           if (!session) return new Response(null, { status: 404 });
-          const cli = getSetting(deps.db, "agent.cli");
+          const linked = getAgentLink(deps.db, session.id);
+          const globalCli = getSetting(deps.db, "agent.cli");
+          const globalModel = getSetting(deps.db, "agent.model");
+          const cli = linked?.cli ?? globalCli;
+          const model = linked ? linked.model : globalModel; // null = backend default, not current global model
           if (cli) {
             // CLI agent mode: the installed agent (own keys, own tool loop, coalesce
             // MCP for Pterodactyl) executes the turn; we mirror prompt + reply.
@@ -395,6 +401,20 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             // must conflict (409) instead of interleaving persisted messages.
             try {
               const reply = await withSessionLock(session.id, async () => {
+                if (!getSession(deps.db, session.id) || !getServer(deps.db, session.serverUuid)) return json({ error: "session or server no longer exists" }, 404);
+                if (isServerDeleting(session.serverUuid)) return json({ error: "server deletion in progress" }, 409);
+                let link = getAgentLink(deps.db, session.id);
+                if (!link) {
+                  setAgentLink(deps.db, session.id, cli, null, model);
+                  link = getAgentLink(deps.db, session.id)!;
+                }
+                let ref = link.ref;
+                if (ref) {
+                  if (!(await cliBackend.backendSessionExists(cli, ref))) return json({ error: "linked backend session is missing; create a new conversation" }, 409);
+                } else {
+                  ref = await cliBackend.resolveRef(cli, session.id);
+                  if (ref) setAgentLink(deps.db, session.id, cli, ref, model ?? "");
+                }
                 const wsRow = getWorkspace(deps.db, session.serverUuid);
                 const ws = wsRow ? openWorkspace(wsRow.path) : undefined;
                 const setup = ws ? readSetup(ws) : {};
@@ -404,20 +424,12 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 // onto the same agent event bus the native loop uses, so the
                 // transcript streams text + tool activity instead of one final blob.
                 emitAgentEvent({ type: "agent:task_start", taskId: session.id, serverUuid: session.serverUuid, prompt: body.content });
-                // 1 Coalesce session = 1 backend session: resume the mapped one;
-                // start fresh if never linked, the CLI changed, or it was removed backend-side.
-                let link = getAgentLink(deps.db, session.id);
-                if (link && link.cli !== cli) {
-                  await deleteBackendSession(link.cli, link.ref).catch(() => {});
-                  link = null;
-                }
-                if (link && !(await backendSessionExists(cli, link.ref).catch(() => true))) link = null;
                 let reply = "";
                 try {
-                  reply = await runCliAgent(
+                  reply = await cliBackend.runCliAgent(
                     cli,
                     prompt,
-                    getSetting(deps.db, "agent.model") || undefined,
+                    model || undefined,
                     undefined,
                     (ev) => {
                       if (ev.kind === "tool") {
@@ -428,14 +440,18 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                         emitAgentEvent({ type: "agent:text_delta", taskId: session.id, text: ev.text });
                       }
                     },
-                    sessionArgs(cli, session.id, link?.ref ?? null)
+                    sessionArgs(cli, session.id, ref)
                   );
                 } finally {
                   emitAgentEvent({ type: "agent:done", taskId: session.id, summary: reply.slice(0, 500) });
-                  // Link even on failure: a backend session may exist and must stay deletable.
-                  if (!link) {
-                    const ref = await resolveRef(cli, session.id).catch(() => null);
-                    if (ref) setAgentLink(deps.db, session.id, cli, ref);
+                  if (!ref) {
+                    try {
+                      const resolved = await cliBackend.resolveRef(cli, session.id);
+                      if (resolved) setAgentLink(deps.db, session.id, cli, resolved, model);
+                    } catch (e) {
+                      // A completed reply must survive lookup failure; the pending binding is recoverable.
+                      logger.warn("backend binding recovery failed", { id: session.id, error: String(e) });
+                    }
                   }
                 }
                 addMessage(deps.db, session.id, "assistant", reply);
@@ -444,12 +460,10 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 touchSession(deps.db, session.id);
                 return reply;
               });
+              if (reply instanceof Response) return reply;
               return json({ data: { reply, compacted: false } });
             } catch (e) {
-              if (e instanceof SessionBusyError) {
-                return json({ error: "session busy - wait for the active turn to finish" }, 409);
-              }
-              throw e;
+              return json({ error: e instanceof Error ? e.message : String(e) }, e instanceof SessionBusyError ? 409 : 502);
             }
           }
           let built: Awaited<ReturnType<typeof buildAgentContext>>;
@@ -641,10 +655,17 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const profile = getServer(deps.db, req.params.uuid);
           return profile ? json({ data: profile }) : new Response(null, { status: 404 });
         },
-        DELETE: (req) =>
-          deleteServer(deps.db, req.params.uuid)
-            ? new Response(null, { status: 204 })
-            : new Response(null, { status: 404 }),
+        DELETE: async (req) => {
+          try {
+            return await withServerDeletion(req.params.uuid, async () => {
+              const ids = listSessions(deps.db, req.params.uuid).map((s) => s.id);
+              return withSessionLocks(ids, async () => {
+                await purgeBackends(ids);
+                return new Response(null, { status: deleteServer(deps.db, req.params.uuid) ? 204 : 404 });
+              });
+            });
+          } catch (e) { return deletionError(e); }
+        },
       },
   };
   const server = Bun.serve({

@@ -1,9 +1,5 @@
 // Conversation mirroring: 1 Coalesce session = 1 backend agent CLI session.
-// The backend session is named after the Coalesce id, so it can always be
-// found again (resume) and purged (delete) without trusting CLI output parsing.
-// ponytail: goose 1.52.0 + opencode 1.18.33 only (the verified CLIs); add a
-// case per CLI when another one gets verified launch flags.
-
+// ponytail: goose 1.52.0 + opencode 1.18.33 only; verify other CLIs before adding.
 import { resolveCmd } from "./detect";
 
 export const backendName = (sessionId: string) => `coalesce-${sessionId}`;
@@ -16,86 +12,122 @@ export function sessionArgs(cli: string, sessionId: string, ref: string | null):
   return [];
 }
 
-async function exec(cmd: string, args: string[], timeoutMs = 20_000): Promise<{ code: number | null; out: string }> {
+async function exec(cmd: string, args: string[], timeoutMs = 20_000): Promise<string> {
   const path = resolveCmd(cmd);
-  if (!path) throw new Error(`${cmd} not found`);
+  if (!path) throw new Error(cmd + " not found");
   const proc = Bun.spawn(["cmd", "/c", path, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const timer = setTimeout(() => proc.kill(), timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let finished = false;
   try {
-    const [out] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-    return { code: await proc.exited, out };
+    return await Promise.race([
+      (async () => {
+        // Drain stderr without exposing provider/config diagnostics (may contain secrets).
+        const [out, , code] = await Promise.all([
+          new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
+        ]);
+        if (code !== 0) throw new Error(cmd + " exited " + code);
+        finished = true;
+        return out;
+      })(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(cmd + " timed out")), timeoutMs);
+      }),
+    ]);
   } finally {
     clearTimeout(timer);
+    if (!finished) proc.kill();
+    await proc.exited;
   }
 }
 
-/** After a turn: the backend ref to store (goose resumes by name; opencode needs its id). */
+async function listSessions(cli: string): Promise<{ id: string; name: string }[]> {
+  if (cli !== "goose" && cli !== "opencode") throw new Error("unsupported CLI: " + cli);
+  const out = await exec(cli, cli === "goose"
+    ? ["session", "list", "-f", "json"] : ["session", "list", "--format", "json"]);
+  const list: unknown = JSON.parse(out);
+  const field = cli === "goose" ? "name" : "title";
+  if (!Array.isArray(list) || list.some((s) => !s || typeof s !== "object"
+    || typeof s.id !== "string" || !s.id.trim() || typeof s[field] !== "string" || !s[field].trim())) {
+    throw new Error(cli + " invalid session list");
+  }
+  return list.map((s) => ({ id: s.id, name: s[field] }));
+}
+
+/** Resolve only sessions confirmed by a successful, complete listing. */
 export async function resolveRef(cli: string, sessionId: string): Promise<string | null> {
-  const name = backendName(sessionId);
-  if (cli === "goose") return name;
-  if (cli === "opencode") {
-    const r = await exec("opencode", ["session", "list", "--format", "json", "-n", "50"]);
-    const list = JSON.parse(r.out || "[]") as { id: string; title?: string }[];
-    return list.find((s) => s.title === name)?.id ?? null;
-  }
-  return null;
+  const session = (await listSessions(cli)).find((s) => s.name === backendName(sessionId));
+  return session ? (cli === "goose" ? session.name : session.id) : null;
 }
 
-/** goose ACP `session/delete` — `goose session remove` needs a TTY ("not connected"). */
+/** goose session remove requires a TTY; ACP supports headless deletion. */
 async function gooseAcpDelete(gooseId: string): Promise<void> {
   const path = resolveCmd("goose");
   if (!path) throw new Error("goose not found");
   const proc = Bun.spawn(["cmd", "/c", path, "acp"], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
-  const timer = setTimeout(() => proc.kill(), 20_000);
+  const reader = proc.stdout.getReader();
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const send = (id: number, method: string, params: unknown) =>
-      proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    send(1, "initialize", { protocolVersion: 1, clientCapabilities: {} });
-    send(2, "session/delete", { sessionId: gooseId });
-    proc.stdin.flush();
-    const reader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
-    const dec = new TextDecoder();
-    let buf = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) throw new Error("goose acp exited before delete reply");
-      buf += dec.decode(value, { stream: true });
-      for (const line of buf.split("\n")) {
-        if (!line.includes('"id":2')) continue;
-        const msg = JSON.parse(line) as { error?: { message?: string } };
-        if (msg.error) throw new Error(`goose acp delete: ${msg.error.message ?? "error"}`);
-        return;
-      }
-    }
+    await Promise.race([
+      (async () => {
+        const send = async (id: number, method: string, params: unknown) => {
+          proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+          await proc.stdin.flush();
+        };
+        await send(1, "initialize", { protocolVersion: 1, clientCapabilities: {} });
+        const dec = new TextDecoder();
+        let buf = "";
+        let expected = 1;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) throw new Error("goose acp exited before reply");
+          buf += dec.decode(value, { stream: true });
+          let end: number;
+          while ((end = buf.indexOf("\n")) !== -1) {
+            const line = buf.slice(0, end).trim();
+            buf = buf.slice(end + 1);
+            if (!line) continue;
+            const msg = JSON.parse(line);
+            if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.jsonrpc !== "2.0") {
+              throw new Error("goose acp invalid reply");
+            }
+            if (!("id" in msg) && typeof msg.method === "string") continue;
+            if (msg.id !== expected) throw new Error("goose acp unexpected reply id");
+            if ("error" in msg) throw new Error("goose acp: " + (msg.error?.message ?? "protocol error"));
+            if (!msg.result || typeof msg.result !== "object" || Array.isArray(msg.result)) {
+              throw new Error("goose acp invalid result");
+            }
+            if (expected === 2) return;
+            if (msg.result.protocolVersion !== 1) throw new Error("goose acp invalid initialize result");
+            expected = 2;
+            await send(2, "session/delete", { sessionId: gooseId });
+          }
+        }
+      })(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("goose acp timed out")), 20_000);
+      }),
+    ]);
   } finally {
     clearTimeout(timer);
     proc.kill();
+    try {
+      await reader.cancel();
+    } finally {
+      reader.releaseLock();
+      await proc.exited;
+    }
   }
 }
 
-/** Delete the mirrored backend session. No-op when the session never ran on a CLI. */
+/** Delete a mirrored session; a confirmed absence is already purged. */
 export async function deleteBackendSession(cli: string, ref: string): Promise<void> {
-  if (cli === "goose") {
-    const r = await exec("goose", ["session", "list", "-f", "json"]);
-    const s = (JSON.parse(r.out || "[]") as { id: string; name?: string }[]).find((x) => x.name === ref);
-    if (s) await gooseAcpDelete(s.id);
-    return;
-  }
-  if (cli === "opencode") {
-    const r = await exec("opencode", ["session", "delete", ref]);
-    if (r.code !== 0) throw new Error(`opencode session delete exited ${r.code}`);
-  }
+  const session = (await listSessions(cli)).find((s) => cli === "goose" ? s.name === ref : s.id === ref);
+  if (!session) return;
+  if (cli === "goose") await gooseAcpDelete(session.id);
+  else await exec(cli, ["session", "delete", session.id]);
 }
 
-/** Does the backend still hold this session? (tests + purge verification) */
+/** Does the backend still hold this session? */
 export async function backendSessionExists(cli: string, ref: string): Promise<boolean> {
-  if (cli === "goose") {
-    const r = await exec("goose", ["session", "list", "-f", "json"]);
-    return (JSON.parse(r.out || "[]") as { name?: string }[]).some((x) => x.name === ref);
-  }
-  if (cli === "opencode") {
-    const r = await exec("opencode", ["session", "list", "--format", "json", "-n", "200"]);
-    return (JSON.parse(r.out || "[]") as { id: string }[]).some((x) => x.id === ref);
-  }
-  return false;
+  return (await listSessions(cli)).some((s) => cli === "goose" ? s.name === ref : s.id === ref);
 }

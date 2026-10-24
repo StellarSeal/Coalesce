@@ -185,3 +185,47 @@ test("cli turn conflicts with an active native turn (409), nothing persisted", a
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test("native turn and compact reject sessions deleted during context preparation", async () => {
+  const { compactSession } = await import("./index");
+  const { deleteSessions } = await import("../db/queries");
+  const db = initDb(":memory:");
+  const root = mkdtempSync(join(tmpdir(), "coalesce-deleted-"));
+  try {
+    mkdirSync(join(root, "docs"));
+    upsertServer(db, { name: "n", panelUrl: "http://p", uuid: "fake-server", credentialsRef: "r" });
+    const s = createSession(db, "fake-server");
+    let calls = 0;
+    const deps = mkDeps(db, root, { chat: async () => { calls++; return { role: "assistant", content: "reply" }; } }, s.id);
+    // Context is prepared, then deletion wins before native service takes its lock.
+    deleteSessions(db, [s.id]);
+    await expect(runSessionTurn(deps, "late send")).rejects.toThrow("session no longer exists");
+    await expect(compactSession(deps, true)).rejects.toThrow("session no longer exists");
+    expect(calls).toBe(0);
+    expect((db.query("SELECT COUNT(*) AS n FROM chat_runs").get() as { n: number }).n).toBe(0);
+  } finally { db.close(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("active native compaction rejects session and server deletion", async () => {
+  const { compactSession } = await import("./index");
+  const { addMessage } = await import("../db/queries");
+  const db = initDb(":memory:");
+  const root = mkdtempSync(join(tmpdir(), "coalesce-compact-lock-"));
+  let release!: () => void;
+  const barrier = new Promise<void>((r) => { release = r; });
+  const server = startIpcServer({ panelUrl: "", serverUuid: "", ipcPort: 0, logLevel: "error", ipcToken: "", devNoAuth: true }, { db, shutdown() {} });
+  let compacting: Promise<string> | undefined;
+  try {
+    mkdirSync(join(root, "docs"));
+    upsertServer(db, { name: "n", panelUrl: "http://p", uuid: "fake-server", credentialsRef: "r" });
+    const s = createSession(db, "fake-server");
+    addMessage(db, s.id, "user", "hello"); addMessage(db, s.id, "assistant", "reply");
+    compacting = compactSession(mkDeps(db, root, { chat: async () => { await barrier; return { role: "assistant", content: "summary" }; } }, s.id), true);
+    const base = `http://localhost:${server.port}`;
+    expect((await fetch(base + "/sessions", { method: "DELETE", body: JSON.stringify({ ids: [s.id] }) })).status).toBe(409);
+    expect((await fetch(base + "/servers/fake-server", { method: "DELETE" })).status).toBe(409);
+    release(); await compacting;
+    expect(isSessionBusy(s.id)).toBe(false);
+  } finally { release(); await compacting; server.stop(true); db.close(); rmSync(root, { recursive: true, force: true }); }
+});

@@ -185,12 +185,7 @@ export async function listAgentModels(id: string): Promise<string[]> {
   return [];
 }
 
-/**
- * Headless one-shot run through the selected CLI.
- * ponytail: single-shot per turn; add --session/--continue continuity when
- * multi-turn CLI state is needed. Prompts with embedded quotes may need stdin
- * mode if cmd.exe mangles them.
- */
+/** Headless CLI turn; caller supplies the conversation resume flags. */
 export async function runCliAgent(
   id: string,
   prompt: string,
@@ -245,20 +240,28 @@ const scrubbedEnv = (): Record<string, string> => {
     stdin: "pipe",
     env: scrubbedEnv(),
   });
-  if (proc.stdin && typeof proc.stdin.write === "function") {
-    proc.stdin.write(prompt);
-    proc.stdin.end();
-  }
-  const timer = setTimeout(() => proc.kill(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; proc.kill(); }, timeoutMs);
   try {
-    // Drain stderr concurrently so a chatty child can never deadlock on a full pipe.
+    // Guard stdin errors too: a broken pipe must kill/wait before the session unlocks.
+    if (proc.stdin && typeof proc.stdin.write === "function") {
+      await proc.stdin.write(prompt);
+      await proc.stdin.end();
+    }
+    // Drain diagnostics, but never persist them as an assistant reply or expose secrets.
     const errP = new Response(proc.stderr).text();
-    if (def.streamJson) return await parseCliStream(proc.stdout as ReadableStream<Uint8Array>, def.name, onEvent, errP);
-    const out = await new Response(proc.stdout).text();
-    const code = await proc.exited;
-    const text = out.trim() || (await errP).trim();
-    if (code !== 0 && !text) throw new Error(`${def.name} exited ${code} with no output`);
-    return text;
+    const outP = def.streamJson
+      ? parseCliStream(proc.stdout as ReadableStream<Uint8Array>, def.name, onEvent)
+      : new Response(proc.stdout).text();
+    const [out, , code] = await Promise.all([outP, errP, proc.exited]);
+    if (timedOut) throw new Error(`${def.name} timed out`);
+    if (code !== 0) throw new Error(`${def.name} exited ${code}`);
+    return out.trim();
+  } catch (e) {
+    // Cleanup must not replace the actual failure (the timeout may already have killed it).
+    try { proc.kill(); } catch { /* already stopped */ }
+    await proc.exited.catch(() => {});
+    throw e;
   } finally {
     clearTimeout(timer);
   }
@@ -275,13 +278,11 @@ const scrubbedEnv = (): Record<string, string> => {
 async function parseCliStream(
   stdout: ReadableStream<Uint8Array>,
   name: string,
-  onEvent: ((ev: CliStreamEvent) => void) | undefined,
-  errP: Promise<string>
+  onEvent: ((ev: CliStreamEvent) => void) | undefined
 ): Promise<string> {
   const reader = stdout.getReader();
   const decoder = new TextDecoder();
   let buf = "";
-  let raw = "";
   let text = "";
   let lastEmit = 0;
   const toolNames = new Map<string, string>();
@@ -301,7 +302,6 @@ async function parseCliStream(
       while ((nl = buf.indexOf("\n")) >= 0) {
         const line = buf.slice(0, nl).trim();
         buf = buf.slice(nl + 1);
-        raw += line + "\n";
         if (!line.startsWith("{")) continue; // banner / progress noise
         let ev: { type?: string; message?: { role?: string; content?: { type?: string; id?: string; text?: string; toolCall?: { value?: { name?: string } }; toolResult?: { status?: string } }[] } };
         try {
@@ -309,6 +309,7 @@ async function parseCliStream(
         } catch {
           continue;
         }
+        if (ev.type === "error") throw new Error(`${name} reported a failed turn`);
         if (ev.type !== "message" || !Array.isArray(ev.message?.content)) continue;
         for (const c of ev.message.content) {
           if (c.type === "toolRequest" && c.id && c.toolCall?.value) {
@@ -342,5 +343,5 @@ async function parseCliStream(
     reader.releaseLock();
   }
   emitText(true);
-  return text.trim() || raw.trim() || (await errP).trim();
+  return text.trim();
 }
