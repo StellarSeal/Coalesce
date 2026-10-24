@@ -23,7 +23,15 @@ export interface AgentCliDef {
   verified: boolean;
   /** argv with the prompt supplied over stdin: the prompt NEVER enters the command line. */
   stdinArgs?: string[];
+  /** Emits NDJSON lifecycle events on stdout (goose: --output-format stream-json). */
+  streamJson?: boolean;
 }
+
+/** Normalized live CLI turn events — mirrored to the agent event bus by the IPC layer. */
+export type CliStreamEvent =
+  | { kind: "tool"; name: string; argsPreview: string; callId: string }
+  | { kind: "tool_result"; name: string; ok: boolean; callId: string }
+  | { kind: "text"; text: string };
 
 export const AGENT_CLIS: AgentCliDef[] = [
   {
@@ -83,6 +91,8 @@ export const AGENT_CLIS: AgentCliDef[] = [
     // verified against 1.52.0: run -i - reads instructions from stdin
     verified: true,
     stdinArgs: ["run", "-i", "-"],
+    // verified against 1.52.0: --output-format stream-json emits NDJSON events
+    streamJson: true,
   },
 ];
 
@@ -185,7 +195,8 @@ export async function runCliAgent(
   id: string,
   prompt: string,
   model?: string,
-  timeoutMs = 600_000
+  timeoutMs = 600_000,
+  onEvent?: (ev: CliStreamEvent) => void
 ): Promise<string> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
@@ -224,6 +235,7 @@ const scrubbedEnv = (): Record<string, string> => {
           ? [...def.modelArgs(model), ...base]
           : [...base.slice(0, -1), ...def.modelArgs(model), base[base.length - 1]]
       : base;
+  if (def.streamJson) args.push("--output-format", "stream-json");
   const proc = Bun.spawn(["cmd", "/c", resolved, ...args], {
     stdout: "pipe",
     stderr: "pipe",
@@ -236,15 +248,96 @@ const scrubbedEnv = (): Record<string, string> => {
   }
   const timer = setTimeout(() => proc.kill(), timeoutMs);
   try {
-    const [out, err] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-    ]);
+    // Drain stderr concurrently so a chatty child can never deadlock on a full pipe.
+    const errP = new Response(proc.stderr).text();
+    if (def.streamJson) return await parseCliStream(proc.stdout as ReadableStream<Uint8Array>, def.name, onEvent, errP);
+    const out = await new Response(proc.stdout).text();
     const code = await proc.exited;
-    const text = out.trim() || err.trim();
+    const text = out.trim() || (await errP).trim();
     if (code !== 0 && !text) throw new Error(`${def.name} exited ${code} with no output`);
     return text;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * NDJSON lifecycle stream (goose stream-json): each stdout line is one event —
+ * toolRequest / toolResponse / assistant text deltas / complete. Non-JSON noise
+ * (the ASCII banner) is skipped. Text deltas are coalesced at 150ms (same budget
+ * as the native loop) and the accumulated text becomes the reply, so the
+ * persisted assistant message is clean — no banner, no tool transcript.
+ * ponytail: schema pinned against goose 1.52.0; re-verify on major bumps.
+ */
+async function parseCliStream(
+  stdout: ReadableStream<Uint8Array>,
+  name: string,
+  onEvent: ((ev: CliStreamEvent) => void) | undefined,
+  errP: Promise<string>
+): Promise<string> {
+  const reader = stdout.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  let raw = "";
+  let text = "";
+  let lastEmit = 0;
+  const toolNames = new Map<string, string>();
+  const emitText = (force = false) => {
+    if (!text || !onEvent) return;
+    if (force || Date.now() - lastEmit >= 150) {
+      lastEmit = Date.now();
+      onEvent({ kind: "text", text });
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        raw += line + "\n";
+        if (!line.startsWith("{")) continue; // banner / progress noise
+        let ev: { type?: string; message?: { role?: string; content?: { type?: string; id?: string; text?: string; toolCall?: { value?: { name?: string } }; toolResult?: { status?: string } }[] } };
+        try {
+          ev = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (ev.type !== "message" || !Array.isArray(ev.message?.content)) continue;
+        for (const c of ev.message.content) {
+          if (c.type === "toolRequest" && c.id && c.toolCall?.value) {
+            const tool = String(c.toolCall.value.name ?? "tool");
+            toolNames.set(String(c.id), tool);
+            onEvent?.({
+              kind: "tool",
+              name: tool,
+              argsPreview: JSON.stringify(c.toolCall.value).slice(0, 200),
+              callId: String(c.id),
+            });
+          } else if (c.type === "toolResponse" && c.id) {
+            onEvent?.({
+              kind: "tool_result",
+              name: toolNames.get(String(c.id)) ?? "tool",
+              ok: c.toolResult?.status === "success",
+              callId: String(c.id),
+            });
+          } else if (
+            c.type === "text" &&
+            typeof c.text === "string" &&
+            ev.message.role === "assistant"
+          ) {
+            text += c.text;
+            emitText();
+          }
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  emitText(true);
+  return text.trim() || raw.trim() || (await errP).trim();
 }

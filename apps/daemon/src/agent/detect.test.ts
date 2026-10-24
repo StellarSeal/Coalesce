@@ -5,7 +5,7 @@
 // responsive while probes run. Offline fakes - no installed CLIs needed.
 
 import { test, expect } from "bun:test";
-import { detectAgents, listAgentModels, AGENT_CLIS } from "./detect";
+import { detectAgents, listAgentModels, AGENT_CLIS, runCliAgent, type CliStreamEvent } from "./detect";
 
 const realSpawn = Bun.spawn;
 const realWhich = Bun.which;
@@ -178,5 +178,46 @@ test("the event loop stays responsive while a probe runs", async () => {
     expect(listing).toEqual(["m"]);
   } finally {
     (Bun as { spawn: typeof Bun.spawn }).spawn = realSpawn;
+  }
+});
+
+test("goose stream-json turn emits live tool/text events and a clean reply", async () => {
+  (Bun as { which: typeof Bun.which }).which = ((c: string) => c) as typeof Bun.which;
+  const ndjson =
+    [
+      "__( O)>  banner noise line", // non-JSON banner: skipped
+      JSON.stringify({
+        type: "message",
+        message: { role: "assistant", content: [{ type: "toolRequest", id: "t1", toolCall: { status: "success", value: { name: "Coalesce.getResources", server: "abc" } } }] },
+      }),
+      JSON.stringify({
+        type: "message",
+        message: { role: "user", content: [{ type: "toolResponse", id: "t1", toolResult: { status: "success", value: { resultType: "ok" } } }] },
+      }),
+      JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "Ser" }] } }),
+      JSON.stringify({ type: "message", message: { role: "assistant", content: [{ type: "text", text: "ver online." }] } }),
+      JSON.stringify({ type: "complete", total_tokens: 1 }),
+    ].join("\n") + "\n";
+  (Bun as { spawn: typeof Bun.spawn }).spawn = (() => ({
+    stdout: streamOf(ndjson),
+    stderr: streamOf(""),
+    stdin: { write() {}, end() {} },
+    exited: Promise.resolve(0),
+    kill: () => {},
+  })) as unknown as typeof Bun.spawn;
+  try {
+    const events: CliStreamEvent[] = [];
+    const reply = await runCliAgent("goose", "p", undefined, undefined, (ev) => events.push(ev));
+    // first delta emits immediately (lastEmit starts at 0), the second coalesces
+    // into the final flush — same 150ms budget as the native loop.
+    expect(events.map((e) => e.kind)).toEqual(["tool", "tool_result", "text", "text"]);
+    expect(events[0]).toMatchObject({ kind: "tool", name: "Coalesce.getResources", callId: "t1" });
+    expect(events[1]).toMatchObject({ kind: "tool_result", name: "Coalesce.getResources", ok: true, callId: "t1" });
+    expect(events[2]).toMatchObject({ kind: "text", text: "Ser" });
+    expect(events[3]).toMatchObject({ kind: "text", text: "Server online." });
+    expect(reply).toBe("Server online."); // accumulated text only — no banner, no tool lines
+  } finally {
+    (Bun as { spawn: typeof Bun.spawn }).spawn = realSpawn;
+    (Bun as { which: typeof Bun.which }).which = realWhich;
   }
 });

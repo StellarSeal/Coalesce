@@ -4,7 +4,7 @@
 import type { Config } from "../config";
 import type { Db } from "../db";
 import { logger, onLog } from "../log";
-import { onAgentEvent, replaySince, eventEpoch } from "../agent/events";
+import { onAgentEvent, replaySince, eventEpoch, emitAgentEvent } from "../agent/events";
 import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from "../db/queries";
 import { listSessions, createSession, deleteSessions, getSession, listMessages, addMessage, touchSession } from "../db/queries";
 import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
@@ -349,7 +349,30 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 const setup = wsRow ? readSetup(openWorkspace(wsRow.path)) : {};
                 const prompt = `${buildCliContextPrefix(session.serverUuid, setup)}\n\n[Task]\n${body.content}`;
                 addMessage(deps.db, session.id, "user", body.content);
-                const reply = await runCliAgent(cli, prompt, getSetting(deps.db, "agent.model") || undefined);
+                // Live mirror for CLI turns: goose stream-json events are normalized
+                // onto the same agent event bus the native loop uses, so the
+                // transcript streams text + tool activity instead of one final blob.
+                emitAgentEvent({ type: "agent:task_start", taskId: session.id, serverUuid: session.serverUuid, prompt: body.content });
+                let reply = "";
+                try {
+                  reply = await runCliAgent(
+                    cli,
+                    prompt,
+                    getSetting(deps.db, "agent.model") || undefined,
+                    undefined,
+                    (ev) => {
+                      if (ev.kind === "tool") {
+                        emitAgentEvent({ type: "agent:tool", taskId: session.id, tool: ev.name, argsPreview: ev.argsPreview, toolCallId: ev.callId });
+                      } else if (ev.kind === "tool_result") {
+                        emitAgentEvent({ type: "agent:tool_result", taskId: session.id, tool: ev.name, ok: ev.ok, toolCallId: ev.callId });
+                      } else {
+                        emitAgentEvent({ type: "agent:text_delta", taskId: session.id, text: ev.text });
+                      }
+                    }
+                  );
+                } finally {
+                  emitAgentEvent({ type: "agent:done", taskId: session.id, summary: reply.slice(0, 500) });
+                }
                 addMessage(deps.db, session.id, "assistant", reply);
                 touchSession(deps.db, session.id);
                 return reply;
