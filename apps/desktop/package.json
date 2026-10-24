@@ -8,7 +8,8 @@
     "build": "vite build",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "build:daemon": "bun build --compile ../../apps/daemon/src/index.ts --outfile src-tauri/binaries/coalesce-daemon-x86_64-pc-windows-msvc.exe",
+    "tauri:build": "bun run build:daemon && tauri build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

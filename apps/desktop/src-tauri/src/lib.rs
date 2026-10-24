@@ -126,32 +126,43 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Launch daemon child process if bun is available.
-            // ponytail: spawns bun daemon from workspace relative path in dev mode
+            // Launch the daemon child. Installed apps run the bundled sidecar
+            // (bundle.externalBin -> coalesce-daemon.exe beside the app exe);
+            // dev falls back to bun on the daemon source.
             let ipc_token = uuid::Uuid::new_v4().to_string();
             app.manage(IpcToken(ipc_token.clone()));
+            let sidecar = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|d| d.join("coalesce-daemon.exe")))
+                .filter(|p| p.exists());
             // bun resolves `run <path>` against the workspace root, not the cwd -
-            // pass an absolute path so the daemon boots from any cwd.
-            // npm-global installs ship a bun.cmd shim, not bun.exe - CreateProcess
-            // will not resolve "bun" to it. Fall back to the shim before giving up.
+            // pass an absolute path so the daemon boots from any cwd. npm-global
+            // installs ship a bun.cmd shim, not bun.exe - fall back to it too.
             let daemon_src = concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../daemon/src/index.ts"
             );
-            let child = Command::new("bun")
-                .args(["run", daemon_src])
-                .env("COALESCE_IPC_TOKEN", &ipc_token)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .or_else(|_| {
-                    Command::new("bun.cmd")
-                        .args(["run", daemon_src])
-                        .env("COALESCE_IPC_TOKEN", &ipc_token)
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::piped())
-                        .spawn()
-                });
+            let child = match sidecar {
+                Some(bin) => Command::new(bin)
+                    .env("COALESCE_IPC_TOKEN", &ipc_token)
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn(),
+                None => Command::new("bun")
+                    .args(["run", daemon_src])
+                    .env("COALESCE_IPC_TOKEN", &ipc_token)
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .or_else(|_| {
+                        Command::new("bun.cmd")
+                            .args(["run", daemon_src])
+                            .env("COALESCE_IPC_TOKEN", &ipc_token)
+                            .stdout(Stdio::piped())
+                            .stderr(Stdio::piped())
+                            .spawn()
+                    }),
+            };
             if let Ok(mut child) = child {
                 if let Some(out) = child.stdout.take() {
                     drain_pipe(out);
