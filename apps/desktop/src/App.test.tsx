@@ -14,6 +14,9 @@ const dom = new Window({
 
 class MockSocket {
   static instances: MockSocket[] = [];
+  static OPEN = 1;
+  static CONNECTING = 0;
+  static CLOSED = 3;
   readyState = 1;
   sent: string[] = [];
   onopen?: () => void;
@@ -50,6 +53,9 @@ for (const [key, value] of Object.entries({
 const originalFetch = globalThis.fetch;
 const fetchRequests: { url: string; method?: string; body?: string }[] = [];
 
+/** Test hook: override the POST /sessions/:id/messages (send-turn) response. */
+let sendHandler: (() => Promise<Response>) | null = null;
+
 globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const urlStr = String(url);
   const method = init?.method ?? "GET";
@@ -79,6 +85,11 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     );
   }
   if (urlStr.includes("/sessions/sess-1/messages")) {
+    if (method === "POST") {
+      return sendHandler
+        ? sendHandler()
+        : new Response(JSON.stringify({ data: { reply: "ok", compacted: false } }), { status: 200 });
+    }
     return new Response(
       JSON.stringify({
         data: [
@@ -130,6 +141,7 @@ beforeEach(() => {
   _setIpcTokenForTest("test-token");
   MockSocket.instances = [];
   fetchRequests.length = 0;
+  sendHandler = null;
   dom.HTMLElement.prototype.scrollIntoView = () => {};
   host = document.createElement("div");
   document.body.append(host);
@@ -213,4 +225,92 @@ test("App handles interactive approval: renders card, dispatches grant, and dism
 
   // Verify card is dismissed
   expect(host.querySelector(".approval-card")).toBeNull();
+});
+
+test("mid-run reconnect: live text survives, next delta resumes, epoch restart resyncs", async () => {
+  // Hold the send-turn open so the session stays busy across the reconnect.
+  let releaseSend!: () => void;
+  sendHandler = () =>
+    new Promise(
+      (res) =>
+        (releaseSend = () =>
+          res(new Response(JSON.stringify({ data: { reply: "done", compacted: false } }), { status: 200 })))
+    );
+
+  await act(async () => root.render(<App />));
+  await act(async () => { await flush(); });
+
+  // Select the session, type, send.
+  const sessionItem = [...host.querySelectorAll(".sidebar-item")].find((el) =>
+    el.textContent?.includes("Investigation")
+  )!;
+  expect(sessionItem).toBeDefined();
+  await act(async () => { sessionItem.click(); await flush(); });
+
+  const ta = host.querySelector<HTMLTextAreaElement>(".composer-input")!;
+  const valueSetter = Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, "value")!.set!;
+  await act(async () => {
+    valueSetter.call(ta, "stream a reply");
+    ta.dispatchEvent(new dom.Event("input", { bubbles: true }));
+  });
+  const sendBtn = host.querySelector<HTMLButtonElement>(".composer-btn")!;
+  await act(async () => { sendBtn.click(); await flush(); });
+
+  const agentSockets = () => MockSocket.instances.filter((s) => s.url.includes("/agent"));
+  // The init effect re-runs when refreshServers' identity changes (activeServer
+  // set during boot) - earlier agent sockets are closed by cleanup; frame the
+  // live subscription's socket (last one not closed by cleanup).
+  const liveAgent = () =>
+    MockSocket.instances.filter((s) => s.url.includes("/agent") && s.readyState !== 3).at(-1)!;
+  const getMsgFetches = () =>
+    fetchRequests.filter((r) => r.url.includes("/sessions/sess-1/messages") && (r.method ?? "GET") === "GET")
+      .length;
+
+  // 1. Attach ack (epoch 7) mid-turn: resync fires but is skipped while busy.
+  const beforeAck = getMsgFetches();
+  liveAgent().frame({ epoch: 7, msg: "agent stream attached" });
+  await act(async () => { await flush(); });
+  expect(getMsgFetches()).toBe(beforeAck); // mid-turn refetch skipped
+
+  // 2. Live delta renders in the live bubble.
+  liveAgent().frame({ type: "agent:text_delta", taskId: "sess-1", text: "Hello wor", seq: 1 });
+  await act(async () => { await flush(); });
+  expect(host.textContent).toContain("Hello wor");
+
+  // 3. WS drop -> capped backoff reconnect (attempts=1 -> 1000ms).
+  const dropped = liveAgent();
+  dropped.close();
+  await act(async () => { await new Promise((r) => setTimeout(r, 1100)); });
+  const reconnected = liveAgent();
+  expect(reconnected).not.toBe(dropped);
+
+  // 4. Reconnect: auth carries the preserved watermark (lastSeq=1).
+  await act(async () => { reconnected.onopen?.(); await flush(); });
+  const auth = JSON.parse(reconnected.sent.find((s) => s.includes('"auth"')) ?? "{}");
+  expect(auth.lastSeq).toBe(1);
+
+  // 5. Same-epoch ack: no resync, no refetch.
+  const beforeSameEpoch = getMsgFetches();
+  reconnected.frame({ epoch: 7, msg: "agent stream attached" });
+  await act(async () => { await flush(); });
+  expect(getMsgFetches()).toBe(beforeSameEpoch);
+
+  // 6. Next delta (cumulative text) resumes the live bubble - no freeze, no loss.
+  reconnected.frame({ type: "agent:text_delta", taskId: "sess-1", text: "Hello world, full reply", seq: 2 });
+  await act(async () => { await flush(); });
+  expect(host.textContent).toContain("Hello world, full reply");
+
+  // 7. Daemon restart (new epoch) mid-turn: watermark resets, resync skipped while busy.
+  const beforeRestart = getMsgFetches();
+  reconnected.frame({ epoch: 8, msg: "agent stream attached" });
+  await act(async () => { await flush(); });
+  expect(getMsgFetches()).toBe(beforeRestart); // still busy -> skipped
+  reconnected.frame({ type: "agent:text_delta", taskId: "sess-1", text: "Hello world, full reply v2", seq: 1 });
+  await act(async () => { await flush(); });
+  expect(host.textContent).toContain("Hello world, full reply v2");
+
+  // 8. Turn completes: busy flips off, canonical transcript replaces the live bubble.
+  await act(async () => { releaseSend(); await flush(); });
+  expect(host.textContent).not.toContain("Hello world, full reply v2");
+  expect(host.textContent).toContain("Agent ready for tasks.");
 });
