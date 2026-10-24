@@ -4,12 +4,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "bun test ./src",
+    "test": "bun test ./src ./scripts",
     "build": "vite build",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "build:daemon": "bun build --compile ../../apps/daemon/src/index.ts --outfile src-tauri/binaries/coalesce-daemon-x86_64-pc-windows-msvc.exe",
-    "tauri:build": "bun run build:daemon && tauri build"
+    "update": "bun run scripts/update.ts",
+    "tauri:build": "bun run build:daemon && tauri build && bun run scripts/update.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

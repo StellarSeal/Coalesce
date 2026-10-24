@@ -3,6 +3,7 @@
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "types": ["bun-types"],
     "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
@@ -11,6 +12,6 @@
       "@coalesce/shared": ["../../shared/src/index.ts"]
     }
   },
-  "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
+  "include": ["src", "scripts"],
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.test.ts"]
 }
