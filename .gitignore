@@ -11,3 +11,5 @@ workspaces/
 .env.*
 .testcreds
 .agents/cache/
+
+/installer/
