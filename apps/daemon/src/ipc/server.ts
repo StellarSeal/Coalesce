@@ -87,6 +87,9 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
     const wrap = (h: unknown): unknown =>
       typeof h === "function"
         ? async (req: Request) => {
+            // Preflight is auth-exempt (P4): no credentials, no data — just CORS
+            // capability. A 401 here blocks the browser actual request in prod.
+            if (req.method === 'OPTIONS') return withCors(req, new Response(null, { status: 204 }));
             if (!httpAuthorized(req)) return withCors(req, unauthorized());
             const res = await (h as (r: Request) => unknown)(req);
             return res instanceof Response ? withCors(req, res) : res;
