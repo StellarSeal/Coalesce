@@ -72,9 +72,32 @@ export class PterodactylClient {
   }
 
   readFile(uuid: string, path: string): Promise<string> {
-    return this.req<{ content?: string }>(
+    // LuckyVN fork returns the file body raw (text/plain); standard panels wrap it
+    // as {"content": ...}. Accept both — JSON only when it actually has content.
+    return this.reqText(
       `/servers/${uuid}/files/contents?file=${encodeURIComponent(path)}`
-    ).then((r) => String(r.content ?? ""));
+    ).then((body) => {
+      try {
+        const j = JSON.parse(body) as { content?: unknown };
+        if (typeof j.content === "string") return j.content;
+      } catch {
+        // raw body — fall through
+      }
+      return body;
+    });
+  }
+
+  /** Raw-text variant of req for endpoints whose body is not JSON (LuckyVN file contents). */
+  private async reqText(path: string): Promise<string> {
+    const res = await fetch(`${this.panelUrl}/api/client${path}`, {
+      signal: AbortSignal.timeout(30_000),
+      headers: {
+        Authorization: `Bearer ${this.clientToken}`,
+        Accept: "application/json",
+      },
+    });
+    if (!res.ok) throw new Error(`Pterodactyl ${path}: ${res.status} ${await res.text()}`);
+    return res.text();
   }
 
   /** Verified: POST (not PUT), raw content as body. */
@@ -291,15 +314,22 @@ export async function listAllApplicationServers(
   const out: PteroServerSummary[] = [];
   for (let page = 1; page <= 10; page++) {
     const r = await appReq<{
-      data?: { attributes?: { uuid?: string; name?: string; node_id?: number } }[];
+      data?: { attributes?: { uuid?: string; identifier?: string; name?: string; node_id?: number } }[];
       meta?: { pagination?: { total_pages?: number } };
     }>(panelUrl, appKey, `/servers?page=${page}`);
     for (const s of r.data ?? []) {
-      if (s.attributes?.uuid) {
+      // uuid = client-side identifier (short). The LuckyVN panel fork resolves client
+      // routes by short identifier ONLY — full UUIDs 404 (verified live). Standard
+      // panels accept both (identifier == uuid prefix), so emit the identifier here
+      // to match listClientServers and keep imported rows usable for client ops.
+      const a = s.attributes;
+      if (!a) continue;
+      const id = a.identifier ?? a.uuid;
+      if (id) {
         out.push({
-          uuid: String(s.attributes.uuid),
-          name: s.attributes.name ?? "unnamed",
-          nodeId: s.attributes.node_id ?? null,
+          uuid: String(id),
+          name: a.name ?? "unnamed",
+          nodeId: a.node_id ?? null,
         });
       }
     }
