@@ -35,6 +35,14 @@ fn ping(name: &str) -> String {
     format!("pong {name}")
 }
 
+/// Fixed loopback IPC port; overridable via env for parallel test runs.
+fn ipc_port() -> u16 {
+    std::env::var("COALESCE_IPC_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(8787)
+}
+
 #[tauri::command]
 fn get_ipc_token(token: tauri::State<IpcToken>) -> String {
     token.0.clone()
@@ -144,6 +152,12 @@ pub fn run() {
             // dev falls back to bun on the daemon source.
             let ipc_token = uuid::Uuid::new_v4().to_string();
             app.manage(IpcToken(ipc_token.clone()));
+            // A stale daemon from a previous run (orphaned child, replaced
+            // install) still holding the IPC port would answer this webview
+            // with 401s forever — reclaim the port before spawning ours.
+            if let Err(e) = daemon_job::reclaim_ipc_port(ipc_port()) {
+                log::warn!("ipc port reclaim failed: {e}");
+            }
             let sidecar = std::env::current_exe()
                 .ok()
                 .and_then(|p| p.parent().map(|d| d.join("coalesce-daemon.exe")))
@@ -211,10 +225,7 @@ pub fn run() {
             }
             let handle = app_handle.clone();
             let token = app_handle.state::<IpcToken>().0.clone();
-            let port: u16 = std::env::var("COALESCE_IPC_PORT")
-                .ok()
-                .and_then(|p| p.parse().ok())
-                .unwrap_or(8787);
+            let port: u16 = ipc_port();
             // Take the child under a short lock; never hold state guards in the worker.
             let mut child = app_handle.state::<DaemonState>().0.lock().unwrap().take();
             std::thread::spawn(move || {
