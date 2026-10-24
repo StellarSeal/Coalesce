@@ -10,6 +10,8 @@ import {
   deleteAccessPoint,
   upsertServer,
   panelSlug,
+  providerConfig,
+  providerCheck,
 } from "../lib/ipc";
 
 type CheckState = { status: "idle" | "checking" | "ok" | "fail"; detail: string };
@@ -81,6 +83,11 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
   const [connectOk, setConnectOk] = useState<boolean | null>(null);
   const [accessPoints, setAccessPoints] = useState<PteroAccessPoint[]>([]);
 
+  // LLM provider (built-in agent): stored via providerConfig on finish.
+  const [llmKey, setLlmKey] = useState("");
+  const [llmModel, setLlmModel] = useState("");
+  const [llmBaseUrl, setLlmBaseUrl] = useState("");
+  const [llmMsg, setLlmMsg] = useState("");
   const refreshAgents = () => {
     setDetectMsg("Scanning machine…");
     detectAgents()
@@ -177,7 +184,23 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const finish = () => onDone();
+  const finish = async () => {
+    // Store the LLM provider config if the user filled it (built-in agent path).
+    // Failures don't block exit — the user can retry from the wizard next boot.
+    if (llmKey.trim() && llmModel.trim()) {
+      try {
+        await providerConfig({
+          provider: "openai-compatible",
+          apiKey: llmKey.trim(),
+          model: llmModel.trim(),
+          baseUrl: llmBaseUrl.trim() || null,
+        });
+      } catch {
+        // provider config failure is non-fatal — wizard still exits
+      }
+    }
+    onDone();
+  };
 
   return (
     <div className="modal-overlay">
@@ -267,6 +290,15 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                 disabled={busy || !selectedId}
               >
                 Select &amp; Continue
+              </button>
+              <button
+                type="button"
+                style={btnGhost}
+                onClick={() => setStep(1)}
+                disabled={busy}
+                title="Continue without a CLI agent — the built-in agent handles turns via the configured LLM provider"
+              >
+                Skip — use built-in agent
               </button>
             </div>
               </div>
@@ -381,6 +413,39 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                 <span style={{ fontSize: "11px", color: "var(--text-dim)" }}>
                   None yet — connect a panel above. Add another any time by changing the URL and
                   connecting again.
+                </span>
+              )}
+            </div>
+
+            <div className="modal-form-group">
+              <label className="modal-label">LLM Provider (built-in agent — skip if using a CLI agent)</label>
+              <input
+                className="modal-input"
+                type="password"
+                placeholder="API key (sk-...)"
+                value={llmKey}
+                onChange={(e) => setLlmKey(e.target.value)}
+                onCopy={(e) => e.preventDefault()}
+                onCut={(e) => e.preventDefault()}
+                onContextMenu={(e) => e.preventDefault()}
+              />
+              <input
+                className="modal-input"
+                placeholder="Model (e.g. gpt-4o, seul:/china)"
+                value={llmModel}
+                onChange={(e) => setLlmModel(e.target.value)}
+                style={{ marginTop: "6px" }}
+              />
+              <input
+                className="modal-input"
+                placeholder="Base URL (optional — OpenAI-compatible endpoint)"
+                value={llmBaseUrl}
+                onChange={(e) => setLlmBaseUrl(e.target.value)}
+                style={{ marginTop: "6px" }}
+              />
+              {llmMsg && (
+                <span style={{ fontSize: "11px", color: "var(--text-dim)", marginTop: "4px" }}>
+                  {llmMsg}
                 </span>
               )}
             </div>
