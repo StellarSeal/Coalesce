@@ -215,9 +215,14 @@ const scrubbedEnv = (): Record<string, string> => {
   const base = def.stdinArgs ?? [];
   const args =
     model && def.modelArgs
-      ? def.modelPos === "pre"
-        ? [...def.modelArgs(model), ...base]
-        : [...base.slice(0, -1), ...def.modelArgs(model), base[base.length - 1]]
+      ? def.stdinArgs
+        ? // stdin mode: flags go AFTER the stdin marker — `-i -` must stay
+          // adjacent (a flag right after `-i` steals its value slot and clap
+          // rejects the whole launch: "a value is required for '--instructions'").
+          [...base, ...def.modelArgs(model)]
+        : def.modelPos === "pre"
+          ? [...def.modelArgs(model), ...base]
+          : [...base.slice(0, -1), ...def.modelArgs(model), base[base.length - 1]]
       : base;
   const proc = Bun.spawn(["cmd", "/c", resolved, ...args], {
     stdout: "pipe",

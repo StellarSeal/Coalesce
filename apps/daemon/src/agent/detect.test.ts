@@ -11,6 +11,17 @@ const realSpawn = Bun.spawn;
 const realWhich = Bun.which;
 const realSetTimeout = globalThis.setTimeout;
 
+// Fallback resolution (resolveCmd) probes real install locations via
+// existsSync - isolate ProgramFiles/APPDATA so tests stay hermetic.
+const realEnv: Record<string, string | undefined> = { ...process.env };
+const isolateEnv = () => {
+  process.env.ProgramFiles = "C:\\coalesce-test-nothing";
+  process.env.APPDATA = "C:\\coalesce-test-nothing";
+};
+const restoreEnv = () => {
+  for (const [k, v] of Object.entries(realEnv)) process.env[k] = v;
+};
+
 function streamOf(text: string, delayMs = 0): ReadableStream<Uint8Array> {
   return new ReadableStream({
     async start(c) {
@@ -28,7 +39,7 @@ test("detect probes concurrently, in order; timeout/failed probes keep installed
   const slow = new Set(["codex"]); // killed at its (shortened) deadline
   const fail = new Set(["crush"]); // exits nonzero
   (Bun as { which: typeof Bun.which }).which = ((c: string) =>
-    c === "goose" ? null : `C:\\fake\\${c}.cmd`) as typeof Bun.which;
+    c === "goose" ? null : c) as typeof Bun.which;
   (Bun as { spawn: typeof Bun.spawn }).spawn = ((cmd: string[]) => {
     spawns++;
     active++;
@@ -61,6 +72,7 @@ test("detect probes concurrently, in order; timeout/failed probes keep installed
   (globalThis as { setTimeout: typeof setTimeout }).setTimeout = ((fn: () => void, ms?: number) =>
     realSetTimeout(fn, Math.min(ms ?? 0, 5))) as typeof setTimeout;
   try {
+    isolateEnv();
     const agents = await detectAgents();
     expect(peak).toBe(4); // all resolvable CLIs probed at once (goose skipped)
     expect(spawns).toBe(4);
@@ -75,6 +87,7 @@ test("detect probes concurrently, in order; timeout/failed probes keep installed
     expect(agents.map((a) => a.installed)).toEqual([true, true, true, true, false]);
     expect(agents[4].path).toBe(null);
   } finally {
+    restoreEnv();
     (globalThis as { setTimeout: typeof setTimeout }).setTimeout = realSetTimeout;
     (Bun as { spawn: typeof Bun.spawn }).spawn = realSpawn;
     (Bun as { which: typeof Bun.which }).which = realWhich;
@@ -105,6 +118,7 @@ test("the successful aggregate is cached for the process lifetime", async () => 
 
 test("model listing falls back across candidates; unknown id rejects", async () => {
   let call = 0;
+  (Bun as { which: typeof Bun.which }).which = ((c: string) => c) as typeof Bun.which; // bare names - no real-path fallback
   (Bun as { spawn: typeof Bun.spawn }).spawn = ((cmd: string[]) => {
     call++;
     const cli = cmd[2]; // ["cmd", "/c", <cli>, ...args]
@@ -140,6 +154,7 @@ test("model listing falls back across candidates; unknown id rejects", async () 
   } finally {
     (globalThis as { setTimeout: typeof setTimeout }).setTimeout = realSetTimeout;
     (Bun as { spawn: typeof Bun.spawn }).spawn = realSpawn;
+    (Bun as { which: typeof Bun.which }).which = realWhich;
   }
 });
 
