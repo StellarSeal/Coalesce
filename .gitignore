@@ -9,5 +9,6 @@ target/
 workspaces/
 .env
 .env.*
+.testcreds
 .agents/cache/
 public/images/architecture.html 
