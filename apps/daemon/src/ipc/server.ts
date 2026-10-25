@@ -187,7 +187,9 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             return json({ error: `unknown agent cli: ${id}` }, 400);
           }
           setSetting(deps.db, "agent.cli", id);
-          if (typeof body?.model === "string") setSetting(deps.db, "agent.model", body.model);
+          // Model ids are CLI-scoped: a switch without an explicit pick must not
+          // inherit the previous CLI's id (an opencode id is invalid for goose).
+          setSetting(deps.db, "agent.model", typeof body?.model === "string" ? body.model.trim() : "");
           return json({ data: { ok: true } }, 201);
         },
       },

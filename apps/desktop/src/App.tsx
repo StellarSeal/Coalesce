@@ -100,9 +100,6 @@ export default function App() {
   const [agentClis, setAgentClis] = useState<AgentCliInfo[]>([]);
   const [agentSel, setAgentSel] = useState<AgentCurrent>({ id: null, model: null });
   const [models, setModels] = useState<string[]>([]);
-  // Free-text model entry — CLIs without a `model list` subcommand (e.g. goose)
-  const [modelInput, setModelInput] = useState("");
-
   // Client settings + non-blocking error toast (replaces window.alert).
   const [showSettings, setShowSettings] = useState(false);
   const [contextLimit, setContextLimit] = useState(128000);
@@ -370,17 +367,6 @@ export default function App() {
     } catch {
       // daemon offline
     }
-  };
-
-  useEffect(() => {
-    setModelInput(agentSel.model ?? "");
-  }, [agentSel.model]);
-
-  // Commit on blur/Enter — no daemon round-trip per keystroke.
-  const commitModelInput = async () => {
-    const m = modelInput.trim();
-    if (!agentSel.id || m === (agentSel.model ?? "")) return;
-    await handleModelChange(m);
   };
 
   // Live activity line for the running turn (session-turn events carry taskId = sessionId).
@@ -724,26 +710,24 @@ export default function App() {
           {agentSel.id && (
             <>
               <span className="agent-bar-label">Model</span>
-              <input
+              <select
                 className="header-select agent-model-input"
-                list="agent-model-options"
-                value={modelInput}
-                placeholder="default"
-                onChange={(e) => setModelInput(e.target.value)}
-                onBlur={commitModelInput}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    (e.target as HTMLInputElement).blur();
-                  }
+                value={agentSel.model ?? ""}
+                onChange={(e) => {
+                  void handleModelChange(e.target.value);
                 }}
-                title="Model pinned for the agent CLI — pick from the list or type any model name"
-              />
-              <datalist id="agent-model-options">
+                title="Model pinned for the agent CLI — configured models only; default = CLI default"
+              >
+                <option value="">default</option>
+                {agentSel.model && !models.includes(agentSel.model) && (
+                  <option value={agentSel.model}>{agentSel.model} (not listed)</option>
+                )}
                 {models.map((m) => (
-                  <option key={m} value={m} />
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </>
           )}
         </div>
