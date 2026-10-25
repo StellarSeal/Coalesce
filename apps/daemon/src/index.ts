@@ -2,6 +2,7 @@ import { loadConfig } from "./config";
 import { initDb } from "./db";
 import { logger, setLogLevel } from "./log";
 import { startIpcServer } from "./ipc/server";
+import { warmupAll } from "./agent/warmup";
 import { runAgent } from "./agent";
 import { watchParent } from "./watchdog";
 import { mkdirSync } from "node:fs";
@@ -30,6 +31,11 @@ process.on("SIGINT", () => shutdown("sigint"));
 
 server = startIpcServer(config, { db, shutdown });
 logger.info("daemon ready", { port: config.ipcPort, panel: config.panelUrl });
+
+// Warm-up: probe native provider, every panel, and every installed agent CLI.
+// Fire-and-forget - IPC must accept immediately; results land in the log and
+// gate CLI turns (see ipc/server.ts).
+void warmupAll(db);
 
 // Parent watchdog: the desktop passes its PID; if it dies (crash, installer
 // replacement, taskkill), self-terminate so we never orphan on the IPC port.

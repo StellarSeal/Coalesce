@@ -10,6 +10,7 @@ import { listSessions, createSession, deleteSessions, getSession, listMessages, 
 import { setSessionTitle, setSessionPinned, getContextSettings, setContextSettings } from "../db/queries";
 import { getAgentLink, setAgentLink } from "../db/queries";
 import { sessionArgs, resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
+import { warmupCli, warmupState } from "../agent/warmup";
 import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
 import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt, updateContextTokens, maybeAutoTitle } from "../session/index";
@@ -407,6 +408,14 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
               const reply = await withSessionLock(session.id, async () => {
                 if (!getSession(deps.db, session.id) || !getServer(deps.db, session.serverUuid)) return json({ error: "session or server no longer exists" }, 404);
                 if (isServerDeleting(session.serverUuid)) return json({ error: "server deletion in progress" }, 409);
+                // Warm-up gate: a CLI whose last probe failed gets one inline
+                // re-probe; a fresh failure rejects fast (503) instead of
+                // running a doomed turn against a dead backend.
+                const st = warmupState(`cli:${cli}`);
+                if (st && !st.ok) {
+                  const fresh = await warmupCli(deps.db, cli, model || undefined);
+                  if (!fresh.ok) return json({ error: `agent backend not responding (${cli}): ${fresh.detail}` }, 503);
+                }
                 const ws = ensureWorkspace(deps.db, session.serverUuid);
                 const cwd = ensureChatDirectory(ws, session.id);
                 let link = getAgentLink(deps.db, session.id);
