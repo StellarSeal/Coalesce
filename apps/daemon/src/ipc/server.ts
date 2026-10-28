@@ -17,7 +17,7 @@ import { buildSessionSystemPrompt, updateContextTokens, maybeAutoTitle } from ".
 import { buildCliContextPrefix } from "../agent/policy";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
-import { detectAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
+import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
 import { runSessionTurn, compactSession, withSessionLock, withSessionLocks, withServerDeletion, isServerDeleting, SessionBusyError } from "../session";
 import {
   listPendingApprovals,
@@ -179,6 +179,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       // --- Act 2: onboarding — provider, credentials, Pterodactyl, access points ---
       "/agents/detect": {
         GET: async () => json({ data: await detectAgents() }),
+        POST: async () => json({ data: await refreshAgents() }), // Rescan Host: drop cache, re-probe
       },
       "/agents/select": {
         POST: async (req) => {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { PteroAccessPoint, PteroServerSummary, AgentCliInfo } from "@coalesce/shared";
 import {
-  detectAgents,
+  rescanAgents,
   selectAgent,
   storeCredential,
   pteroConnect,
@@ -44,7 +44,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
 
   const refreshAgents = () => {
     setDetectMsg("Scanning host...");
-    detectAgents()
+    rescanAgents()
       .then((list) => {
         setAgents(list);
         const installed = list.filter((a) => a.installed);

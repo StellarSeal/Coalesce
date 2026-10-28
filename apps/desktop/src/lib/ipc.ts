@@ -480,6 +480,12 @@ export const panelSlug = (url: string): string => {
 
 // --- Act 2b: local agent CLI detection ---
 
+/** Rescan Host button: daemon-side cache invalidation + fresh probe. */
+export async function rescanAgents(): Promise<AgentCliInfo[]> {
+  const res = await req<{ data: AgentCliInfo[] }>("/agents/detect", { method: "POST" });
+  return res.data;
+}
+
 export async function detectAgents(): Promise<AgentCliInfo[]> {
   const res = await req<{ data: AgentCliInfo[] }>("/agents/detect");
   return res.data;

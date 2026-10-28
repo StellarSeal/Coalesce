@@ -107,8 +107,12 @@ export function resolveCmd(cmd: string): string | null {
   const direct = Bun.which(cmd);
   if (direct) return direct;
   if (process.platform !== "win32") return null;
+  // Real-world install layouts (Goose): installer dir names vary by channel
+  // ("Goose", "Goose-win32-x64") and the per-user bin lands in %LOCALAPPDATA%\Goose\bin.
   const cands = [
     join(process.env.ProgramFiles ?? "", "Goose", "dist-windows", "resources", "bin", `${cmd}.exe`),
+    join(process.env.ProgramFiles ?? "", "Goose-win32-x64", "dist-windows", "resources", "bin", `${cmd}.exe`),
+    join(process.env.LOCALAPPDATA ?? "", "Goose", "bin", `${cmd}.exe`),
     join(process.env.APPDATA ?? "", "npm", `${cmd}.cmd`),
   ];
   return cands.find((p) => existsSync(p)) ?? null;
@@ -170,6 +174,17 @@ export function detectAgents(): Promise<AgentCliInfo[]> {
  * prints lines wins); empty list just hides the model picker.
  * ponytail: listing subcommands drift per CLI/version.
  */
+/**
+ * Force a fresh probe (Rescan Host button): drop the aggregate cache so a
+ * CLI installed while the app is open becomes selectable without a restart.
+ * Startup already re-probes - the cache is per daemon process, and the
+ * daemon's lifetime is tied to the app's.
+ */
+export function refreshAgents(): Promise<AgentCliInfo[]> {
+  detectCache = undefined;
+  return detectAgents();
+}
+
 export async function listAgentModels(id: string): Promise<string[]> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
