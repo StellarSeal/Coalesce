@@ -18,6 +18,7 @@ import {
   currentAgent,
   agentModels,
   selectAgent,
+  rescanAgents,
   storeCredential,
   grantApproval,
   denyApproval,
@@ -354,6 +355,22 @@ export default function App() {
       setModels([]);
       agentModels(id).then(setModels).catch(() => setModels([]));
       await refreshAgentSel();
+    } catch {
+      // daemon offline
+    }
+  };
+
+  // Rescan Host (agent-bar button): daemon drops its process-lifetime detection
+  // cache and re-probes; a CLI installed after launch becomes selectable.
+  const handleRescan = async () => {
+    try {
+      const clis = await rescanAgents();
+      setAgentClis(clis);
+      if (!clis.some((a) => a.installed && a.id === agentSel.id)) {
+        const first = clis.find((c) => c.installed);
+        if (first) await handleAgentChange(first.id);
+        else setModels([]);
+      }
     } catch {
       // daemon offline
     }
@@ -707,6 +724,14 @@ export default function App() {
           ) : (
             <span style={{ color: "var(--text-dim)" }}>no agent CLI detected</span>
           )}
+          <button
+            type="button"
+            className="setup-btn-ghost"
+            onClick={() => void handleRescan()}
+            title="Re-probe installed agent CLIs"
+          >
+            Rescan
+          </button>
           {agentSel.id && (
             <>
               <span className="agent-bar-label">Model</span>
