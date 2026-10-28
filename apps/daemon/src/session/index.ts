@@ -19,6 +19,7 @@ import {
   getContextSettings,
   createRun,
   finishRun,
+  reconcileInterruptedToolCalls,
 } from "../db/queries";
 import { readSetup, listDocs, readDoc, type Workspace } from "../workspace";
 import { scanSkills, skillsCatalog } from "../skills";
@@ -86,7 +87,8 @@ function unpackAssistant(content: string): { text: string | null; toolCalls: unk
 }
 
 function historyToProviderMessages(db: Db, sessionId: string): LoopMessage[] {
-  return listMessages(db, sessionId, true).map((m) => {
+  const rows = db.query('SELECT run_id FROM chat_messages WHERE session_id = ? AND agent_visible = 1 ORDER BY id').all(sessionId) as { run_id: string | null }[];
+  const messages = listMessages(db, sessionId, true).map((m) => {
     if (m.role === "assistant") {
       const { text, toolCalls } = unpackAssistant(m.content);
       return {
@@ -105,6 +107,35 @@ function historyToProviderMessages(db: Db, sessionId: string): LoopMessage[] {
     }
     return { role: m.role, content: m.content } as LoopMessage;
   });
+  // Recovery rows are appended durably, possibly after later turns. Pair tool
+  // results with their envelope before replay; never dispatch historical calls.
+  const queues = new Map<string, { indices: number[]; next: number }>();
+  const key = (index: number, id: string) => JSON.stringify([rows[index].run_id, id]);
+  messages.forEach((message, index) => {
+    if (message.role !== 'tool' || !message.tool_call_id) return;
+    const k = key(index, message.tool_call_id);
+    if (!queues.has(k)) queues.set(k, { indices: [], next: 0 });
+    queues.get(k)!.indices.push(index);
+  });
+  const emitted = new Set<number>();
+  const ordered: LoopMessage[] = [];
+  messages.forEach((message, index) => {
+    if (emitted.has(index)) return;
+    emitted.add(index);
+    ordered.push(message);
+    if (message.role !== 'assistant' || !Array.isArray(message.tool_calls)) return;
+    for (const call of message.tool_calls as { id?: string }[]) {
+      if (!call?.id) continue;
+      const queue = queues.get(key(index, call.id));
+      if (!queue) continue;
+      while (queue.next < queue.indices.length && emitted.has(queue.indices[queue.next])) queue.next++;
+      if (queue.next === queue.indices.length) continue;
+      const result = queue.indices[queue.next++];
+      emitted.add(result);
+      ordered.push(messages[result]);
+    }
+  });
+  return ordered;
 }
 
 // --- system prompt: setup + docs lookup + memories ("always look-up before performing a task") ---
@@ -205,6 +236,7 @@ export async function compactSession(deps: SessionDeps, manual: boolean): Promis
 
 async function compactSessionCore(deps: SessionDeps, manual: boolean): Promise<string> {
   const { db, provider, sessionId } = deps;
+  reconcileInterruptedToolCalls(db, sessionId);
   const visible = listMessages(db, sessionId, true);
   if (visible.length < 2) return "nothing to compact";
   const formatted = visible.map((m) => `${m.role}: ${m.content}`).join("\n\n");
@@ -250,6 +282,7 @@ export async function runSessionTurn(
   // via the helper finally and leaves no run row behind.
   return withSessionLock(sessionId, async () => {
     checkSession(deps);
+    reconcileInterruptedToolCalls(db, sessionId);
     // Nonsecret settings snapshot at run start — audit which config a run used.
     // Edits to setup/settings apply from the next run (prompts are built per turn).
     const settingsSnapshot = {

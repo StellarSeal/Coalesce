@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
+import { reconcileInterruptedToolCalls } from "./queries";
 
 export type Db = Database;
 
@@ -155,6 +156,7 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
   db.query("UPDATE chat_runs SET state = 'interrupted', updated_at = ? WHERE state = 'running'").run(
     new Date().toISOString()
   );
+  reconcileInterruptedToolCalls(db);
   return db;
 }
 

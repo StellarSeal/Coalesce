@@ -188,6 +188,67 @@ export function finishRun(db: Db, runId: string, state: "succeeded" | "failed"):
   );
 }
 
+/**
+ * Close transcript holes left when a provider/tool loop stopped after an
+ * assistant tool-call envelope was persisted. The synthetic result is
+ * deliberately non-successful: replaying the call would risk repeating a
+ * side effect, so the next provider request sees an explicit unknown outcome.
+ * Re-running this is safe because each tool-call id is checked per run.
+ */
+export function reconcileInterruptedToolCalls(db: Db, sessionId?: string): number {
+  return db.transaction(() => {
+    const envelopes = db.query(
+      `SELECT m.id, m.session_id, m.run_id, m.content, m.agent_visible
+       FROM chat_messages m
+       JOIN chat_runs r ON r.id = m.run_id
+       WHERE m.role = 'assistant'
+         AND m.run_id IS NOT NULL
+         AND r.state IN ('interrupted', 'failed')${sessionId === undefined ? '' : ' AND m.session_id = ?'}
+       ORDER BY m.id`
+    ).all(...(sessionId === undefined ? [] : [sessionId])) as { id: number; session_id: string; run_id: string; content: string; agent_visible: number }[];
+    let inserted = 0;
+    for (const envelope of envelopes) {
+      let calls: unknown;
+      try {
+        calls = (JSON.parse(envelope.content) as { tool_calls?: unknown }).tool_calls;
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(calls)) continue;
+      for (const call of calls) {
+        const id = typeof call === "object" && call !== null && "id" in call
+          ? (call as { id?: unknown }).id
+          : undefined;
+        if (typeof id !== "string" || !id) continue;
+        const exists = db.query(
+          `SELECT 1 FROM chat_messages
+           WHERE session_id = ? AND run_id = ? AND role = 'tool'
+             AND CASE WHEN json_valid(content) THEN json_extract(content, '$.tool_call_id') END = ? LIMIT 1`
+        ).get(envelope.session_id, envelope.run_id, id);
+        if (exists) continue;
+        db.query(
+          `INSERT INTO chat_messages
+             (session_id, role, content, agent_visible, created_at, run_id)
+           VALUES (?, 'tool', ?, ?, ?, ?)`
+        ).run(
+          envelope.session_id,
+          JSON.stringify({
+            tool_call_id: id,
+            content: "interrupted: tool execution status unknown; not replayed",
+            ok: false,
+            interrupted: true,
+          }),
+          envelope.agent_visible,
+          new Date().toISOString(),
+          envelope.run_id
+        );
+        inserted++;
+      }
+    }
+    return inserted;
+  })();
+}
+
 interface MessageRow {
   id: number;
   session_id: string;
