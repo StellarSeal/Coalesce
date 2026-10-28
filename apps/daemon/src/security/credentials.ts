@@ -8,6 +8,18 @@
 
 const TARGET_RE = /^[A-Za-z0-9/_.-]+$/; // blocks PS injection via target
 
+// Public targets must not address the file used to persist the JWT signing key.
+// Compare the sanitized file key so aliases cannot bypass this reservation.
+export const INTERNAL_JWT_SECRET_TARGET = "coalesce/jwt-secret";
+const INTERNAL_JWT_SECRET_FILE = INTERNAL_JWT_SECRET_TARGET.replace(/[/\\]/g, "_");
+
+export function assertPublicCredentialTarget(target: string): void {
+  const fileKey = target.replace(/[/\\]/g, "_").toLowerCase();
+  if (!TARGET_RE.test(target) || fileKey === INTERNAL_JWT_SECRET_FILE) {
+    throw new Error(`invalid credential target: ${target}`);
+  }
+}
+
 /** The target has never been stored (no file). Distinct from a failed read:
  * only this may trigger first-run bootstrap - a transient failure must not. */
 export class CredentialMissingError extends Error {
@@ -46,8 +58,9 @@ interface PsResult {
  * runs (an undrained pipe deadlocks the child once the OS buffer fills).
  * A hung child is killed at the deadline; a nonzero exit rejects.
  */
-async function ps(script: string): Promise<PsResult> {
+async function ps(script: string, stdinText?: string): Promise<PsResult> {
   const proc = Bun.spawn(["powershell", "-NoProfile", "-Command", script], {
+    stdin: stdinText === undefined ? undefined : "pipe",
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -57,9 +70,16 @@ async function ps(script: string): Promise<PsResult> {
     proc.kill();
   }, PS_TIMEOUT_MS);
   try {
+    const input = (async () => {
+      if (stdinText !== undefined) {
+        await proc.stdin.write(stdinText);
+        await proc.stdin.end();
+      }
+    })();
     const [out, err] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
+      input,
     ]);
     const code = await proc.exited;
     if (timedOut) throw new Error("powershell deadline exceeded");
@@ -76,9 +96,11 @@ export async function storeRawCredential(target: string, _username: string, secr
   const b64 = Buffer.from(secret, "utf8").toString("base64");
   try {
     await ps(
-      `Add-Type -AssemblyName System.Security; $d=[Convert]::FromBase64String('${b64}'); $p=${psQuote(file)}; ` +
+      `Add-Type -AssemblyName System.Security; $b64=[Console]::In.ReadToEnd().Trim(); ` +
+        `$d=[Convert]::FromBase64String($b64); $p=${psQuote(file)}; ` +
         `New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; ` +
-        `[IO.File]::WriteAllBytes($p, [Security.Cryptography.ProtectedData]::Protect($d, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser))`
+        `[IO.File]::WriteAllBytes($p, [Security.Cryptography.ProtectedData]::Protect($d, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser))`,
+      b64
     );
   } catch {
     // Diagnostic stderr stays internal - the public error names operation +

@@ -7,7 +7,7 @@
 // daemon always re-reads). JWT-wrapped entries also never outlive their
 // VERIFIED exp. No negative cache: a failed read is dropped, not cached.
 
-import { readRawCredential, storeRawCredential } from "./credentials";
+import { assertPublicCredentialTarget, readRawCredential, storeRawCredential } from "./credentials";
 import { signPayload, verifyPayload } from "./jwt";
 
 const JWT_SHAPE = /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
@@ -61,6 +61,7 @@ function cacheRead(target: string): Promise<string> {
 
 /** Store a secret as a signed JWT (5y expiry) under a DPAPI target. */
 export async function storeSecret(target: string, secret: string): Promise<void> {
+  assertPublicCredentialTarget(target);
   // Pre-write invalidate: an in-flight pre-write read must not repopulate a
   // stale value after this store settles. No plaintext entry is ever cached.
   cache.delete(target);
@@ -82,5 +83,6 @@ export async function storeSecret(target: string, secret: string): Promise<void>
 
 /** Read a wrapped secret back. Falls back to legacy plaintext entries. */
 export async function getSecret(target: string): Promise<string> {
+  assertPublicCredentialTarget(target);
   return cacheRead(target);
 }

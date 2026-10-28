@@ -1,5 +1,5 @@
 import { SignJWT, jwtVerify } from "jose";
-import { readRawCredential, storeRawCredential, CredentialMissingError } from "./credentials";
+import { readRawCredential, storeRawCredential, CredentialMissingError, INTERNAL_JWT_SECRET_TARGET } from "./credentials";
 
 // HS256 with a local secret. Resolution order:
 //   1. COALESCE_JWT_SECRET env (dev escape hatch)
@@ -10,7 +10,7 @@ import { readRawCredential, storeRawCredential, CredentialMissingError } from ".
 // I4: the stored key is memoized - concurrent sign/verify share one read.
 // Rotating the env var or the stored key file requires a daemon restart.
 
-const JWT_SECRET_TARGET = "coalesce/jwt-secret";
+const JWT_SECRET_TARGET = INTERNAL_JWT_SECRET_TARGET;
 
 let secretMemo: Promise<Uint8Array> | undefined;
 
