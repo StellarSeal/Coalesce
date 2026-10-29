@@ -5,6 +5,8 @@
 
 import type { AgentCliInfo } from "@coalesce/shared";
 import { existsSync } from "node:fs";
+import { readFile, readdir } from "node:fs/promises";
+import { parse as parseYaml } from "yaml";
 import { join } from "node:path";
 
 export interface AgentCliDef {
@@ -17,7 +19,7 @@ export interface AgentCliDef {
   modelArgs?: (model: string) => string[];
   /** Where model flags go: before the whole argv, or spliced before the prompt. */
   modelPos: "pre" | "inline";
-  /** Model-listing commands, tried in order until one prints lines. */
+  /** Verified model-listing commands; empty when no safe listing is available. */
   listModelsCmds: string[][];
   /** Launch restrictions verified against an installed version (flags + stdin transport). */
   verified: boolean;
@@ -55,7 +57,7 @@ export const AGENT_CLIS: AgentCliDef[] = [
     runArgs: (p) => ["-p", p, "--output-format", "text"],
     modelArgs: (m) => ["--model", m],
     modelPos: "pre",
-    listModelsCmds: [["model", "list"], ["models"]],
+    listModelsCmds: [],
   },
   {
     // ponytail: launch flags unverified against an installed build - operational mode disabled
@@ -66,7 +68,7 @@ export const AGENT_CLIS: AgentCliDef[] = [
     runArgs: (p) => ["exec", p],
     modelArgs: (m) => ["--model", m],
     modelPos: "inline",
-    listModelsCmds: [["model", "list"]],
+    listModelsCmds: [],
   },
   // ponytail: `crush run` / model flags drift across versions — verify against local build on first use.
   {
@@ -78,7 +80,7 @@ export const AGENT_CLIS: AgentCliDef[] = [
     runArgs: (p) => ["run", p],
     modelArgs: (m) => ["--model", m],
     modelPos: "inline",
-    listModelsCmds: [["model", "list"]],
+    listModelsCmds: [],
   },
   {
     id: "goose",
@@ -87,7 +89,7 @@ export const AGENT_CLIS: AgentCliDef[] = [
     runArgs: (p) => ["run", "--text", p],
     modelArgs: (m) => ["--model", m],
     modelPos: "inline",
-    listModelsCmds: [["model", "list"]],
+    listModelsCmds: [],
     // verified against 1.52.0: run -i - reads instructions from stdin
     verified: true,
     stdinArgs: ["run", "-i", "-"],
@@ -124,7 +126,7 @@ export function resolveCmd(cmd: string): string | null {
  * decide what that means. The old spawnSync blocked the event loop ~0.5-1s
  * per CLI and stalled every concurrent request with it.
  */
-async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string }> {
+async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
   // cmd /c shim: npm installs ship .cmd wrappers Bun.spawn can't exec directly.
   const proc = Bun.spawn(["cmd", "/c", ...cmd], { stdout: "pipe", stderr: "pipe" });
   let timedOut = false;
@@ -133,9 +135,9 @@ async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number |
     proc.kill();
   }, timeoutMs);
   try {
-    const [out] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
     const code = await proc.exited;
-    return { code: timedOut ? null : code, stdout: out };
+    return { code: timedOut ? null : code, stdout: out, stderr: err };
   } finally {
     clearTimeout(timer);
   }
@@ -169,12 +171,6 @@ export function detectAgents(): Promise<AgentCliInfo[]> {
 }
 
 /**
- * Best-effort model listing for a CLI. NOT cached - listings may depend on
- * external CLI config. Candidates stay sequential (first command that
- * prints lines wins); empty list just hides the model picker.
- * ponytail: listing subcommands drift per CLI/version.
- */
-/**
  * Force a fresh probe (Rescan Host button): drop the aggregate cache so a
  * CLI installed while the app is open becomes selectable without a restart.
  * Startup already re-probes - the cache is per daemon process, and the
@@ -185,19 +181,65 @@ export function refreshAgents(): Promise<AgentCliInfo[]> {
   return detectAgents();
 }
 
+/** Return model IDs only; never treat diagnostics or help as a model catalog. */
 export async function listAgentModels(id: string): Promise<string[]> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
-  for (const cmdArgs of def.listModelsCmds) {
-    const r = await probe([resolveCmd(def.cmd) ?? def.cmd, ...cmdArgs], 10_000);
-    if (r.code !== 0) continue;
-    const lines = r.stdout
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length > 0) return lines.slice(0, 200);
+  const resolved = resolveCmd(def.cmd);
+  if (!resolved) return [];
+  const models = new Set<string>();
+  const add = (value: unknown) => {
+    if (typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@+~-]*$/.test(value)) models.add(value);
+  };
+  if (id === "goose") {
+    // `info` (not --verbose) reveals paths only, and respects GOOSE_PATH_ROOT.
+    const info = await probe([resolved, "info"], 10_000);
+    const configPath = info.stdout.match(/^Config yaml:\s*(.+?)\s*$/m)?.[1];
+    if (info.code !== 0 || !configPath) throw new Error("Goose configuration path unavailable");
+    const { dirname } = await import("node:path");
+    const dir = dirname(configPath);
+    // Do not propagate parser errors: they can contain credentials from config snippets.
+    try {
+      const config = parseYaml(await readFile(configPath, "utf8"));
+      add(process.env.GOOSE_MODEL);
+      add(config?.GOOSE_MODEL); // legacy flat config
+      for (const provider of Object.values(config?.providers ?? {}) as any[]) {
+        if (provider?.enabled !== false && provider?.configured !== false) add(provider?.model);
+      }
+      const customDir = join(dir, "custom_providers");
+      const files = await readdir(customDir).catch((e) => {
+        if (e.code === "ENOENT") return [];
+        throw e;
+      });
+      for (const file of files.filter((f) => f.endsWith(".json"))) {
+        const provider = JSON.parse(await readFile(join(customDir, file), "utf8"));
+        if (!Array.isArray(provider.models)) throw new Error("Invalid model catalog");
+        for (const model of provider.models) add(model?.name);
+      }
+    } catch {
+      throw new Error("Unable to read Goose configured models");
+    }
+    return [...models];
   }
-  return [];
+  if (id === "opencode") {
+    const result = await probe([resolved, "models"], 10_000);
+    if (result.code !== 0) {
+      // Match a known diagnostic without exposing arbitrary CLI stderr/config secrets.
+      if ((result.stdout + result.stderr).includes("V2 permissions are not supported by OpenCode V1")) {
+        throw new Error('OpenCode V1 rejected V2 "permissions" in its configuration. Use compatible V1 "permission" rules or install/select a compatible OpenCode version. Configuration was not changed.');
+      }
+      throw new Error(result.code === null ? "OpenCode model listing timed out" : "OpenCode model listing failed; check the CLI configuration");
+    }
+    const lines = result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    if (lines.some((line) => !/^[A-Za-z0-9._-]+\/[A-Za-z0-9][A-Za-z0-9._:/@+~-]*$/.test(line))) {
+      throw new Error("OpenCode returned an unsupported model listing");
+    }
+    return [...new Set(lines)];
+  }
+  // Crush's piped `models` output includes unconfigured catalog providers and
+  // drops the configured marker. Its executable crushrc cannot be safely parsed
+  // as static config. Do not return the global catalog as configured models.
+  throw new Error(`${def.name} does not expose a verified configured-model listing`);
 }
 
 /** Headless CLI turn; caller supplies the conversation resume flags. */

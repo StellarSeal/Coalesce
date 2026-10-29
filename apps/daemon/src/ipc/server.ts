@@ -25,7 +25,7 @@ import {
   grantPendingApproval,
   denyPendingApproval,
 } from "../agent/approval";
-import type { AgentTask } from "@coalesce/shared";
+import type { AgentModelsResponse, AgentTask } from "@coalesce/shared";
 import { ensureChatDirectory, ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
 
 
@@ -208,9 +208,14 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         GET: async (req) => {
           const id = new URL(req.url).searchParams.get("id") ?? "";
           try {
-            return json({ data: { models: await listAgentModels(id) } });
+            const data: AgentModelsResponse["data"] = { models: await listAgentModels(id) };
+            return json({ data });
           } catch (e) {
-            return json({ error: e instanceof Error ? e.message : String(e) }, 400);
+            const data: AgentModelsResponse["data"] = {
+              models: [],
+              error: e instanceof Error ? e.message : String(e),
+            };
+            return json({ data });
           }
         },
       },

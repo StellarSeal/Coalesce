@@ -105,6 +105,14 @@ export interface AgentCliInfo {
   path: string | null;
 }
 
+/** Reply shape of GET /agents/models: configured model ids, plus a diagnostic on failure. */
+export interface AgentModelsResponse {
+  data: {
+    models: string[];
+    error?: string;
+  };
+}
+
 export interface AgentCurrent {
   id: string | null;
   model: string | null;

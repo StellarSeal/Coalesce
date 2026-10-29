@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { PteroAccessPoint, PteroServerSummary, AgentCliInfo } from "@coalesce/shared";
 import {
   rescanAgents,
+  currentAgent,
+  agentModels,
   selectAgent,
   storeCredential,
   pteroConnect,
@@ -15,7 +17,9 @@ import {
 
 type CheckState = { status: "idle" | "checking" | "ok" | "fail"; detail: string };
 
-export function OnboardingWizard({ onDone }: { onDone: () => void }) {
+type Props = { onDone: () => void; agentsOnly?: boolean };
+
+export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
   const [activeTab, setActiveTab] = useState<"runtime" | "bridge">("runtime");
   const [busy, setBusy] = useState(false);
 
@@ -26,6 +30,8 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
   const [agents, setAgents] = useState<AgentCliInfo[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detectMsg, setDetectMsg] = useState("");
+  const [scanning, setScanning] = useState(false);
+  const [modelChecks, setModelChecks] = useState<Record<string, { models?: string[]; error?: string }>>({});
   const [check, setCheck] = useState<CheckState>({ status: "idle", detail: "" });
 
   // Native Agent: LLM Provider config
@@ -42,27 +48,39 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
   const [connectOk, setConnectOk] = useState<boolean | null>(null);
   const [accessPoints, setAccessPoints] = useState<PteroAccessPoint[]>([]);
 
-  const refreshAgents = () => {
+  const refreshAgents = async () => {
+    setScanning(true);
+    setCheck({ status: "idle", detail: "" });
     setDetectMsg("Scanning host...");
-    rescanAgents()
-      .then((list) => {
-        setAgents(list);
-        const installed = list.filter((a) => a.installed);
-        if (installed.length > 0) {
-          setSelectedId((prev) => prev ?? installed[0].id);
-          setDetectMsg(`${installed.length} runtime(s) detected`);
-        } else {
-          setDetectMsg("No external CLIs detected — use the Coalesce agent");
-          setRuntimeMode("native");
+    setModelChecks({});
+    try {
+      const list = await rescanAgents();
+      setAgents(list);
+      const installed = list.filter((a) => a.installed);
+      setDetectMsg(installed.length ? installed.length + " runtime(s) detected" : "No external CLIs detected");
+      if (!installed.length && !agentsOnly) setRuntimeMode("native");
+      await Promise.all(installed.map(async (agent) => {
+        try {
+          const models = await agentModels(agent.id);
+          setModelChecks((prev) => ({ ...prev, [agent.id]: { models } }));
+        } catch (e) {
+          setModelChecks((prev) => ({ ...prev, [agent.id]: { error: e instanceof Error ? e.message : String(e) } }));
         }
-      })
-      .catch((e) => setDetectMsg(e instanceof Error ? e.message : String(e)));
+      }));
+    } catch (e) {
+      setDetectMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setScanning(false);
+    }
   };
 
   useEffect(() => {
-    refreshAgents();
-    listAccessPoints().then(setAccessPoints).catch(() => setAccessPoints([]));
-  }, []);
+    void refreshAgents();
+    currentAgent().then((cur) => setSelectedId(cur.id)).catch((e) => {
+      setCheck({ status: "fail", detail: e instanceof Error ? e.message : String(e) });
+    });
+    if (!agentsOnly) listAccessPoints().then(setAccessPoints).catch(() => setAccessPoints([]));
+  }, [agentsOnly]);
 
   const handleSelectAgent = async (id: string) => {
     setSelectedId(id);
@@ -143,18 +161,18 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
   };
 
   return (
-    <div className="modal-overlay">
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label={agentsOnly ? "Check agents" : "System Initialization"}>
       <div className="setup-hub-card anim-in">
         {/* Hub Header */}
         <div className="setup-hub-header">
           <div className="setup-hub-brand">
             <span className="setup-badge">COALESCE CORE</span>
-            <h2 className="setup-hub-title">System Initialization</h2>
+            <h2 className="setup-hub-title">{agentsOnly ? "Check agents" : "System Initialization"}</h2>
             <p className="setup-hub-desc">
-              Connect autonomous runtime engines and Pterodactyl infrastructure.
+              {agentsOnly ? "Installed agents and their configured models." : "Connect autonomous runtime engines and Pterodactyl infrastructure."}
             </p>
           </div>
-          <div className="setup-nav-tabs">
+          {!agentsOnly && <div className="setup-nav-tabs">
             <button
               type="button"
               className={`setup-nav-tab ${activeTab === "runtime" ? "active" : ""}`}
@@ -174,14 +192,14 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                 <span className="setup-tab-pill">{accessPoints.length}</span>
               )}
             </button>
-          </div>
+          </div>}
         </div>
 
         {/* Hub Body */}
         <div className="setup-hub-body">
           {activeTab === "runtime" && (
             <div className="setup-section anim-in">
-              <div className="setup-mode-toggle">
+              {!agentsOnly && <div className="setup-mode-toggle">
                 <button
                   type="button"
                   className={`setup-toggle-opt ${runtimeMode === "cli" ? "active" : ""}`}
@@ -196,9 +214,9 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                 >
                   Coalesce
                 </button>
-              </div>
+              </div>}
 
-              {runtimeMode === "cli" ? (
+              {agentsOnly || runtimeMode === "cli" ? (
                 <div className="setup-runtime-pane">
                   <div className="setup-grid">
                     {agents.map((a) => (
@@ -207,9 +225,9 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                         className={`setup-runtime-card ${selectedId === a.id ? "selected" : ""} ${
                           !a.installed ? "disabled" : ""
                         }`}
-                        onClick={() => a.installed && handleSelectAgent(a.id)}
+
                       >
-                        <div className="setup-card-top">
+                        <button type="button" className="setup-btn-ghost setup-card-top" disabled={!a.installed || busy || scanning} onClick={() => void handleSelectAgent(a.id)} aria-pressed={selectedId === a.id}>
                           <span
                             className="status-dot"
                             style={{
@@ -218,25 +236,39 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                             }}
                           />
                           <span className="setup-card-name">{a.name}</span>
-                        </div>
+                        </button>
                         <div className="setup-card-meta">
                           {a.installed ? a.version || "Active" : "Not Found"}
                         </div>
+                        {a.installed && (
+                          <div aria-live="polite">
+                            {modelChecks[a.id]?.error ? (
+                              <p role="alert" style={{ color: "var(--danger)" }}>{modelChecks[a.id].error}</p>
+                            ) : modelChecks[a.id]?.models && modelChecks[a.id].models!.length === 0 ? (
+                              <p role="alert" style={{ color: "var(--danger)" }}>No configured models found for {a.name}.</p>
+                            ) : modelChecks[a.id]?.models ? (
+                              <details>
+                                <summary>{modelChecks[a.id].models!.length} configured model(s)</summary>
+                                <ul>{modelChecks[a.id].models!.map((model) => <li key={model}>{model}</li>)}</ul>
+                              </details>
+                            ) : <span>Loading configured models...</span>}
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
 
                   <div className="setup-status-bar">
-                    <span className="setup-status-text">
+                    <span className="setup-status-text" role="status" aria-live="polite">
                       {check.detail || detectMsg}
                     </span>
                     <button
                       type="button"
                       className="setup-btn-ghost"
-                      onClick={refreshAgents}
-                      disabled={busy}
+                      onClick={() => void refreshAgents()}
+                      disabled={busy || scanning}
                     >
-                      Rescan Host
+                      {scanning ? "Checking agents..." : "Rescan Host"}
                     </button>
                   </div>
                 </div>
@@ -277,7 +309,7 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
             </div>
           )}
 
-          {activeTab === "bridge" && (
+          {!agentsOnly && activeTab === "bridge" && (
             <div className="setup-section anim-in">
               <div className="setup-bridge-form">
                 <div className="setup-field-group">
@@ -373,22 +405,24 @@ export function OnboardingWizard({ onDone }: { onDone: () => void }) {
                   ? `Engine: Coalesce (${llmModel || "configured"})`
                   : "Engine: Select an option"}
             </span>
+            {!agentsOnly && <>
             <span className="setup-readiness-sep">•</span>
             <span className="setup-readiness-label">
               {accessPoints.length > 0
                 ? `Bridge: ${accessPoints.length} Panel(s) Connected`
                 : "Bridge: Pending setup"}
             </span>
+            </>}
           </div>
 
           <div className="setup-hub-actions">
             <button
               type="button"
               className="setup-btn-launch"
-              onClick={handleFinish}
+              onClick={agentsOnly ? onDone : handleFinish}
               disabled={busy}
             >
-              Enter Coalesce &rarr;
+              {agentsOnly ? "Close" : "Enter Coalesce →"}
             </button>
           </div>
         </div>

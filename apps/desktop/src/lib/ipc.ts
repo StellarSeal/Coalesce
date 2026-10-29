@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   ServerProfile,
   ChatSession,
   ChatMessage,
@@ -8,6 +8,7 @@ import type {
   ProviderStatus,
   AgentCliInfo,
   AgentCurrent,
+  AgentModelsResponse,
 } from "@coalesce/shared";
 
 // Check if running inside Tauri webview
@@ -501,9 +502,10 @@ export async function currentAgent(): Promise<AgentCurrent> {
 }
 
 export async function agentModels(id: string): Promise<string[]> {
-  const res = await req<{ data: { models: string[] } }>(
+  const res = await req<AgentModelsResponse>(
     `/agents/models?id=${encodeURIComponent(id)}`
   );
+  if (res.data.error) throw new Error(res.data.error);
   return res.data.models;
 }
 

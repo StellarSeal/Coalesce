@@ -18,7 +18,6 @@ import {
   currentAgent,
   agentModels,
   selectAgent,
-  rescanAgents,
   storeCredential,
   grantApproval,
   denyApproval,
@@ -94,6 +93,7 @@ export default function App() {
   // Act 2: boot animation, first-time wizard, tab tiling
   const [booting, setBooting] = useState(true);
   const [showWizard, setShowWizard] = useState(false);
+  const [showAgentCheck, setShowAgentCheck] = useState(false);
   const [tile, setTile] = useState<TileState | null>(null);
   const [tiledMessages, setTiledMessages] = useState<ChatMessage[]>([]);
 
@@ -360,19 +360,13 @@ export default function App() {
     }
   };
 
-  // Rescan Host (agent-bar button): daemon drops its process-lifetime detection
-  // cache and re-probes; a CLI installed after launch becomes selectable.
-  const handleRescan = async () => {
+  const handleAgentCheckDone = async () => {
+    setShowAgentCheck(false);
     try {
-      const clis = await rescanAgents();
-      setAgentClis(clis);
-      if (!clis.some((a) => a.installed && a.id === agentSel.id)) {
-        const first = clis.find((c) => c.installed);
-        if (first) await handleAgentChange(first.id);
-        else setModels([]);
-      }
-    } catch {
-      // daemon offline
+      setAgentClis(await detectAgents());
+      await refreshAgentSel();
+    } catch (err) {
+      fail("Failed to refresh agents", err);
     }
   };
 
@@ -500,6 +494,10 @@ export default function App() {
   };
 
   const handleSendMessage = async (content: string, confirmDestructive: boolean) => {
+    if (agentSel.id && !agentSel.model?.trim()) {
+      fail("Select a model before sending", new Error("Choose an explicit model or use Check agents to inspect configured models."));
+      return;
+    }
     // A message with a selected server initiates its own session — never blocked.
     let session = activeSession;
     if (!session) {
@@ -727,10 +725,10 @@ export default function App() {
           <button
             type="button"
             className="setup-btn-ghost"
-            onClick={() => void handleRescan()}
-            title="Re-probe installed agent CLIs"
+            onClick={() => setShowAgentCheck(true)}
+            title="Check installed agents and configured models"
           >
-            Rescan
+            Check agents
           </button>
           {agentSel.id && (
             <>
@@ -741,9 +739,9 @@ export default function App() {
                 onChange={(e) => {
                   void handleModelChange(e.target.value);
                 }}
-                title="Model pinned for the agent CLI — configured models only; default = CLI default"
+                title="Explicit model required for CLI chat"
               >
-                <option value="">default</option>
+                <option value="" disabled>Select a model</option>
                 {agentSel.model && !models.includes(agentSel.model) && (
                   <option value={agentSel.model}>{agentSel.model} (not listed)</option>
                 )}
@@ -792,6 +790,7 @@ export default function App() {
       {toast && <Toast message={toast} onClose={clearToast} />}
 
       {showWizard && <OnboardingWizard onDone={handleWizardDone} />}
+      {showAgentCheck && <OnboardingWizard agentsOnly onDone={() => void handleAgentCheckDone()} />}
 
       {booting && <BootSplash onDone={handleBootDone} />}
     </div>
