@@ -10,9 +10,9 @@ let accessPointCalls = 0;
 let scans = 0;
 mock.module("../src/lib/ipc", () => ({
   rescanAgents: async () => { scans++; return [
-    { id: "codex", name: "Codex", installed: true, version: "1" },
-    { id: "goose", name: "Goose", installed: true, version: "2" },
-    { id: "claude", name: "Claude", installed: false, version: null },
+    { id: "codex", name: "Codex", installed: true, version: "1", verified: true },
+    { id: "goose", name: "Goose", installed: true, version: "2", verified: true },
+    { id: "claude", name: "Claude", installed: false, version: null, verified: false },
   ]; },
   currentAgent: async () => ({ id: "goose", model: "saved" }),
   agentModels: async (id: string) => { if (id === "goose") throw new Error("Model probe failed"); return ["model-one", "model-two"]; },

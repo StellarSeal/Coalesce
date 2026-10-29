@@ -29,7 +29,7 @@ test("agentModels surfaces the daemon diagnostic instead of an empty list", asyn
 
 test("agentModels reads the shape of a successful 200 reply", async () => {
   globalThis.fetch = (async () =>
-    new Response(JSON.stringify({ data: { models: ["a/b"] } }), { status: 200 })) as typeof fetch;
+    new Response(JSON.stringify({ data: { models: ["a/b"] } }), { status: 200 })) as unknown as typeof fetch;
   const body = (await (await fetch("http://localhost:8787/agents/models?id=x")).json()) as ModelsResponse;
   expect(body.data).toEqual({ models: ["a/b"] });
 });

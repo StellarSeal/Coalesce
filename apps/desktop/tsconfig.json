@@ -12,6 +12,6 @@
       "@coalesce/shared": ["../../shared/src/index.ts"]
     }
   },
-  "include": ["src", "scripts"],
+  "include": ["src", "scripts", "test"],
   "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "scripts/**/*.test.ts"]
 }
