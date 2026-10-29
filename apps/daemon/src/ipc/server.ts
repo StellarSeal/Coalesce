@@ -16,6 +16,7 @@ import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } 
 import { buildSessionSystemPrompt, updateContextTokens, maybeAutoTitle } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
 import { turnBoundary } from "../agent/boundary";
+import { handleMcpApproval, issueTurnToken, revokeTurnToken } from "../agent/mcp-approval";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
@@ -453,6 +454,12 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 // transcript streams text + tool activity instead of one final blob.
                 emitAgentEvent({ type: "agent:task_start", taskId: session.id, serverUuid: session.serverUuid, prompt: body.content });
                 let reply = "";
+                const turnToken = boundary.gated
+                  ? issueTurnToken({ serverUuid: session.serverUuid, runId: session.id, planMode: body.planMode === true })
+                  : "";
+                const turnEnv = turnToken
+                  ? { ...boundary.env, COALESCE_IPC_URL: `http://127.0.0.1:${config.ipcPort}`, COALESCE_TURN_TOKEN: turnToken }
+                  : boundary.env;
                 try {
                   reply = await cliBackend.runCliAgent(
                     cli,
@@ -471,7 +478,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                     // Restriction flags precede the continuity flags.
                     [...boundary.argv, ...sessionArgs(cli, session.id, ref)],
                     cwd,
-                    boundary.env
+                    turnEnv
                   );
                 } catch (e) {
                   // Durable failure record: after a reload a vanished reply is
@@ -482,6 +489,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                   logger.error("cli agent turn failed", { id: session.id, cli, error: msg });
                   reply = `Error: agent CLI (${cli}) failed - ${msg}. No reply was produced; resend to retry.`;
                 } finally {
+                  if (turnToken) revokeTurnToken(turnToken);
                   emitAgentEvent({ type: "agent:done", taskId: session.id, summary: reply.slice(0, 500) });
                   if (!ref) {
                     try {
@@ -734,6 +742,13 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         if (!httpAuthorized(req)) return withCors(req, unauthorized());
         deps.shutdown("ipc-request");
         return withCors(req, new Response(null, { status: 202 }));
+      }
+      // MCP child processes cannot hold the IPC bearer token (it is scrubbed from CLI env).
+      // They present a per-turn token instead; see agent/mcp-approval.ts.
+      if (path === "/mcp/approve" && req.method === "POST") {
+        const input = await req.json().catch(() => null);
+        const r = await handleMcpApproval(deps.db, input);
+        return new Response(JSON.stringify(r.body), { status: r.status, headers: { "content-type": "application/json" } });
       }
       if (path === "/logs" && srv.upgrade(req, { data: { channel: "logs" } as never })) return; // 101 sent
       if (path === "/agent" && srv.upgrade(req, { data: { channel: "agent" } as never })) return; // 101 sent

@@ -60,7 +60,26 @@ function tool(
 /** null = allowed; string = block reason. */
 const runId = process.env.COALESCE_RUN_ID ?? "";
 const planMode = process.env.COALESCE_PLAN_MODE === "1";
-const guard = (name: string, a: Args): string | null => {
+const ipcUrl = process.env.COALESCE_IPC_URL ?? "";
+const turnToken = process.env.COALESCE_TURN_TOKEN ?? "";
+
+/** Ask the daemon (which owns the operator prompt) to approve one exact call. False on any doubt. */
+async function askDaemon(name: string, a: Args): Promise<boolean> {
+  if (!ipcUrl || !turnToken) return false;
+  try {
+    const res = await fetch(`${ipcUrl}/mcp/approve`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: turnToken, tool: name, args: a }),
+      signal: AbortSignal.timeout(75_000), // daemon waits 60s for the operator
+    });
+    return res.ok && ((await res.json()) as { approved?: boolean }).approved === true;
+  } catch {
+    return false;
+  }
+}
+
+const guard = async (name: string, a: Args): Promise<string | null> => {
   if (planMode) return `BLOCKED: plan mode is on, so ${name} is not allowed. Describe the change as a numbered plan with a rollback note and stop.`;
   if (allowDestructive) return null;
   // Per-call approval: one-use, bound to run + server + tool + exact args (agent/approval.ts).
@@ -70,6 +89,7 @@ const guard = (name: string, a: Args): string | null => {
     const profile = db.query("SELECT uuid FROM servers WHERE uuid = ? OR ? LIKE uuid || '-%' OR uuid LIKE ? || '-%'").get(target, target, target) as { uuid: string } | null;
     if (profile && consumeApproval(db, profile.uuid, runId, name, a)) return null;
   }
+  if (await askDaemon(name, a)) return null;
   return `BLOCKED: ${name} needs exact operator approval for this call (run ${runId || "none"}, server ${target || "none"}, these arguments) or COALESCE_MCP_ALLOW_DESTRUCTIVE=1`;
 };
 
@@ -92,7 +112,7 @@ tool(
   "Power action: start | stop | restart | kill. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, signal: z.enum(["start", "stop", "restart", "kill"]) },
   async (a) => {
-    const blocked = guard("power", a);
+    const blocked = await guard("power", a);
     if (blocked) return blocked;
     await client.power(String(a.uuid), a.signal as "start" | "stop" | "restart" | "kill");
     return `power: ${a.signal}`;
@@ -104,7 +124,7 @@ tool(
   "Send a console command to the running server. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, command: z.string() },
   async (a) => {
-    const blocked = guard("send_command", a);
+    const blocked = await guard("send_command", a);
     if (blocked) return blocked;
     await client.sendCommand(String(a.uuid), String(a.command));
     return `sent: ${a.command}`;
@@ -131,7 +151,7 @@ tool(
   "Write/overwrite a file on the server. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, path: z.string(), content: z.string() },
   async (a) => {
-    const blocked = guard("file_write", a);
+    const blocked = await guard("file_write", a);
     if (blocked) return blocked;
     await client.writeFile(String(a.uuid), String(a.path), String(a.content));
     return `wrote ${a.path}`;
@@ -183,7 +203,7 @@ tool(
   { uuid, root: z.string(), files: z.array(z.object({ from: z.string(), to: z.string() })) },
   async (a) => {
     const files = a.files as { from: string; to: string }[];
-    const blocked = guard("files_rename", a);
+    const blocked = await guard("files_rename", a);
     if (blocked) return blocked;
     await client.renameFiles(String(a.uuid), String(a.root), files);
     return `renamed ${files.length} entries`;
@@ -195,7 +215,7 @@ tool(
   "Copy a file on the server. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, root: z.string(), source: z.string() },
   async (a) => {
-    const blocked = guard("files_copy", a);
+    const blocked = await guard("files_copy", a);
     if (blocked) return blocked;
     await client.copyFile(String(a.uuid), String(a.root), String(a.source));
     return `copied ${a.source}`;
@@ -208,7 +228,7 @@ tool(
   { uuid, root: z.string(), files: z.array(z.string()) },
   async (a) => {
     const files = a.files as string[];
-    const blocked = guard("files_compress", a);
+    const blocked = await guard("files_compress", a);
     if (blocked) return blocked;
     await client.compressFiles(String(a.uuid), String(a.root), files);
     return `compressed ${files.length} files`;
@@ -220,7 +240,7 @@ tool(
   "Extract an archive on the server. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, root: z.string(), file: z.string() },
   async (a) => {
-    const blocked = guard("files_decompress", a);
+    const blocked = await guard("files_decompress", a);
     if (blocked) return blocked;
     await client.decompressFile(String(a.uuid), String(a.root), String(a.file));
     return `decompressed ${a.file}`;
@@ -232,7 +252,7 @@ tool(
   "Delete files on the server. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, root: z.string(), files: z.array(z.string()) },
   async (a) => {
-    const blocked = guard("files_delete", a);
+    const blocked = await guard("files_delete", a);
     if (blocked) return blocked;
     const files = a.files as string[];
     await client.deleteFiles(String(a.uuid), String(a.root), files);
@@ -245,7 +265,7 @@ tool(
   "Create a folder on the server. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, root: z.string(), name: z.string() },
   async (a) => {
-    const blocked = guard("files_create_folder", a);
+    const blocked = await guard("files_create_folder", a);
     if (blocked) return blocked;
     await client.createFolder(String(a.uuid), String(a.root), String(a.name));
     return `created ${a.name}`;
@@ -257,7 +277,7 @@ tool(
   "Download a remote URL to a directory on the server. DESTRUCTIVE — gated.",
   { uuid, url: z.string(), directory: z.string() },
   async (a) => {
-    const blocked = guard("files_pull", a);
+    const blocked = await guard("files_pull", a);
     if (blocked) return blocked;
     await client.pullFile(String(a.uuid), String(a.url), String(a.directory));
     return `pulled ${a.url}`;
@@ -284,7 +304,7 @@ tool(
   "Create a backup. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, name: z.string().optional() },
   async (a) => {
-    const blocked = guard("backup_create", a);
+    const blocked = await guard("backup_create", a);
     if (blocked) return blocked;
     await client.createBackup(String(a.uuid), a.name ? String(a.name) : undefined);
     return "backup started";
@@ -303,7 +323,7 @@ tool(
   "Toggle lock on a backup. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, backup_id: z.string() },
   async (a) => {
-    const blocked = guard("backup_lock", a);
+    const blocked = await guard("backup_lock", a);
     if (blocked) return blocked;
     await client.toggleBackupLock(String(a.uuid), String(a.backup_id));
     return "lock toggled";
@@ -315,7 +335,7 @@ tool(
   "Restore a backup. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, backup_id: z.string(), truncate: z.boolean().optional() },
   async (a) => {
-    const blocked = guard("backup_restore", a);
+    const blocked = await guard("backup_restore", a);
     if (blocked) return blocked;
     await client.restoreBackup(String(a.uuid), String(a.backup_id), a.truncate === true);
     return "restore started";
@@ -327,7 +347,7 @@ tool(
   "Delete a backup. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, backup_id: z.string() },
   async (a) => {
-    const blocked = guard("backup_delete", a);
+    const blocked = await guard("backup_delete", a);
     if (blocked) return blocked;
     await client.deleteBackup(String(a.uuid), String(a.backup_id));
     return "backup deleted";
@@ -346,7 +366,7 @@ tool(
   "Update a startup variable (e.g. JVM flags, memory). DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, key: z.string(), value: z.string() },
   async (a) => {
-    const blocked = guard("startup_variable_update", a);
+    const blocked = await guard("startup_variable_update", a);
     if (blocked) return blocked;
     await client.updateStartupVariable(String(a.uuid), String(a.key), String(a.value));
     return `${a.key} updated`;
@@ -360,7 +380,7 @@ tool(
   "Change file permissions. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, root: z.string(), files: z.array(z.object({ file: z.string(), mode: z.string() })) },
   async (a) => {
-    const blocked = guard("files_chmod", a);
+    const blocked = await guard("files_chmod", a);
     if (blocked) return blocked;
     const files = a.files as { file: string; mode: string }[];
     await client.chmodFiles(String(a.uuid), String(a.root), files);
@@ -396,7 +416,7 @@ tool(
   { uuid, ...cronFields },
   async (a) => {
     const { uuid: _u, ...body } = a as Record<string, unknown>;
-    const blocked = guard("schedule_create", a);
+    const blocked = await guard("schedule_create", a);
     if (blocked) return blocked;
     return JSON.stringify(await client.createSchedule(String(a.uuid), body), null, 2);
   }
@@ -408,7 +428,7 @@ tool(
   { uuid, schedule_id: z.number(), ...cronFields },
   async (a) => {
     const { uuid: _u, schedule_id, ...body } = a as Record<string, unknown>;
-    const blocked = guard("schedule_update", a);
+    const blocked = await guard("schedule_update", a);
     if (blocked) return blocked;
     return JSON.stringify(await client.updateSchedule(String(a.uuid), Number(schedule_id), body), null, 2);
   }
@@ -419,7 +439,7 @@ tool(
   "Run a schedule's tasks now. DESTRUCTIVE — gated.",
   { uuid, schedule_id: z.number() },
   async (a) => {
-    const blocked = guard("schedule_execute", a);
+    const blocked = await guard("schedule_execute", a);
     if (blocked) return blocked;
     await client.executeSchedule(String(a.uuid), Number(a.schedule_id));
     return "schedule executing";
@@ -431,7 +451,7 @@ tool(
   "Delete a schedule. DESTRUCTIVE — gated.",
   { uuid, schedule_id: z.number() },
   async (a) => {
-    const blocked = guard("schedule_delete", a);
+    const blocked = await guard("schedule_delete", a);
     if (blocked) return blocked;
     await client.deleteSchedule(String(a.uuid), Number(a.schedule_id));
     return "schedule deleted";
@@ -449,7 +469,7 @@ tool(
     time_offset: z.number().optional(),
   },
   async (a) => {
-    const blocked = guard("schedule_task_create", a);
+    const blocked = await guard("schedule_task_create", a);
     if (blocked) return blocked;
     await client.createScheduleTask(String(a.uuid), Number(a.schedule_id), {
       action: a.action,
@@ -465,7 +485,7 @@ tool(
   "Delete a schedule task. DESTRUCTIVE — gated.",
   { uuid, schedule_id: z.number(), task_id: z.number() },
   async (a) => {
-    const blocked = guard("schedule_task_delete", a);
+    const blocked = await guard("schedule_task_delete", a);
     if (blocked) return blocked;
     await client.deleteScheduleTask(String(a.uuid), Number(a.schedule_id), Number(a.task_id));
     return "task deleted";
@@ -481,7 +501,7 @@ tool(
   "Set the primary allocation (changes connect IP:port). DESTRUCTIVE — gated.",
   { uuid, allocation_id: z.number() },
   async (a) => {
-    const blocked = guard("allocation_set_primary", a);
+    const blocked = await guard("allocation_set_primary", a);
     if (blocked) return blocked;
     await client.setPrimaryAllocation(String(a.uuid), Number(a.allocation_id));
     return "primary allocation set";
@@ -497,7 +517,7 @@ tool(
   "Create a database on the server. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, database: z.string(), remote: z.string().default("%") },
   async (a) => {
-    const blocked = guard("database_create", a);
+    const blocked = await guard("database_create", a);
     if (blocked) return blocked;
     await client.createDatabase(String(a.uuid), String(a.database), String(a.remote ?? "%"));
     return `database ${a.database} created`;
@@ -509,7 +529,7 @@ tool(
   "Rotate a database's password (breaks existing connections). DESTRUCTIVE — gated.",
   { uuid, database_id: z.number() },
   async (a) => {
-    const blocked = guard("database_rotate_password", a);
+    const blocked = await guard("database_rotate_password", a);
     if (blocked) return blocked;
     await client.rotateDatabasePassword(String(a.uuid), Number(a.database_id));
     return "password rotated";
@@ -521,7 +541,7 @@ tool(
   "Delete a database. DESTRUCTIVE — gated.",
   { uuid, database_id: z.number() },
   async (a) => {
-    const blocked = guard("database_delete", a);
+    const blocked = await guard("database_delete", a);
     if (blocked) return blocked;
     await client.deleteDatabase(String(a.uuid), Number(a.database_id));
     return "database deleted";
@@ -537,7 +557,7 @@ tool(
   "Invite a subuser with permissions (privilege grant). DESTRUCTIVE — gated.",
   { uuid, email: z.string(), permissions: z.array(z.string()) },
   async (a) => {
-    const blocked = guard("subuser_create", a);
+    const blocked = await guard("subuser_create", a);
     if (blocked) return blocked;
     await client.createSubuser(String(a.uuid), String(a.email), a.permissions as string[]);
     return `invite sent to ${a.email}`;
@@ -549,7 +569,7 @@ tool(
   "Update a subuser's permissions (privilege change). DESTRUCTIVE — gated.",
   { uuid, user_uuid: z.string(), permissions: z.array(z.string()) },
   async (a) => {
-    const blocked = guard("subuser_update", a);
+    const blocked = await guard("subuser_update", a);
     if (blocked) return blocked;
     await client.updateSubuser(String(a.uuid), String(a.user_uuid), a.permissions as string[]);
     return "permissions updated";
@@ -561,7 +581,7 @@ tool(
   "Remove a subuser's access. DESTRUCTIVE — gated.",
   { uuid, user_uuid: z.string() },
   async (a) => {
-    const blocked = guard("subuser_delete", a);
+    const blocked = await guard("subuser_delete", a);
     if (blocked) return blocked;
     await client.deleteSubuser(String(a.uuid), String(a.user_uuid));
     return "subuser removed";
@@ -573,7 +593,7 @@ tool(
   "Rename the server (panel display name). DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, name: z.string() },
   async (a) => {
-    const blocked = guard("server_rename", a);
+    const blocked = await guard("server_rename", a);
     if (blocked) return blocked;
     await client.renameServer(String(a.uuid), String(a.name));
     return `renamed to ${a.name}`;
@@ -585,7 +605,7 @@ tool(
   "Change the server's docker image (changes runtime). DESTRUCTIVE — gated.",
   { uuid, docker_image: z.string() },
   async (a) => {
-    const blocked = guard("server_set_docker_image", a);
+    const blocked = await guard("server_set_docker_image", a);
     if (blocked) return blocked;
     await client.setDockerImage(String(a.uuid), String(a.docker_image));
     return `docker image set: ${a.docker_image}`;
@@ -637,7 +657,7 @@ tool(
   "Send a console command to the live stream. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, command: z.string() },
   async (a) => {
-    const blocked = guard("console_send", a);
+    const blocked = await guard("console_send", a);
     if (blocked) return blocked;
     const entry = consoles.get(String(a.uuid));
     if (!entry) return "not connected — call console_connect first";

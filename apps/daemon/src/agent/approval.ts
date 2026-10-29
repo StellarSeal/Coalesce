@@ -202,6 +202,15 @@ export function denyPendingApproval(id: string): boolean {
   return true;
 }
 
+/** Deny every approval still waiting for a run (turn ended or stopped). */
+export function denyPendingForRun(runId: string): number {
+  let n = 0;
+  for (const p of [...pendingApprovals.values()]) {
+    if (p.runId === runId && denyPendingApproval(p.id)) n++;
+  }
+  return n;
+}
+
 /** List currently pending approvals (for operator inspection). */
 export function listPendingApprovals(): Array<{
   id: string;
