@@ -2,6 +2,10 @@
 // Verified against panel@1.0-develop: power body key is `signal`; WS token via /servers/{uuid}/websocket.
 
 import type { PteroServerSummary } from "@coalesce/shared";
+import { logger } from "../log";
+
+/** Page cap for panel list walks; truncation is logged. */
+const MAX_PAGES = 100;
 
 export interface WebsocketToken {
   token: string; // wings JWT, 10-min expiry
@@ -43,13 +47,28 @@ export class PterodactylClient {
    * `/api/client/servers` even though the per-server routes work normally.
    * Ask the root first, fall back to the documented route.
    *
-   * ponytail: first page only; add ?page=N walk when a panel reports >50.
+   * Walks meta.pagination, merging pages into one list (capped at MAX_PAGES).
    */
-  listServers(): Promise<unknown> {
-    return this.req("/").catch((err) => {
-      if (!(err instanceof Error) || !/\b404\b/.test(err.message)) throw err;
-      return this.req("/servers");
-    });
+  async listServers(): Promise<unknown> {
+    let base = "/";
+    const data: unknown[] = [];
+    let first: Record<string, unknown> | null = null;
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      let r: { data?: unknown[]; meta?: { pagination?: { total_pages?: number } } } | null;
+      try {
+        r = await this.req(`${base}?page=${page}`);
+      } catch (err) {
+        if (page !== 1 || base !== "/" || !(err instanceof Error) || !/\b404\b/.test(err.message)) throw err;
+        base = "/servers";
+        r = await this.req(`${base}?page=${page}`);
+      }
+      first ??= (r ?? {}) as Record<string, unknown>;
+      data.push(...(r?.data ?? []));
+      const total = r?.meta?.pagination?.total_pages ?? 1;
+      if (page >= total) break;
+      if (page === MAX_PAGES) logger.warn("server list truncated", { pages: total, kept: MAX_PAGES });
+    }
+    return { ...first, data };
   }
 
   getServer(uuid: string): Promise<unknown> {
@@ -326,7 +345,7 @@ export async function listAllApplicationServers(
   appKey: string
 ): Promise<PteroServerSummary[]> {
   const out: PteroServerSummary[] = [];
-  for (let page = 1; page <= 10; page++) {
+  for (let page = 1; page <= MAX_PAGES; page++) {
     const r = await appReq<{
       data?: { attributes?: { uuid?: string; identifier?: string; name?: string; node_id?: number } }[];
       meta?: { pagination?: { total_pages?: number } };
@@ -347,7 +366,9 @@ export async function listAllApplicationServers(
         });
       }
     }
-    if (page >= (r.meta?.pagination?.total_pages ?? 1)) break;
+    const total = r.meta?.pagination?.total_pages ?? 1;
+    if (page >= total) break;
+    if (page === MAX_PAGES) logger.warn("application server list truncated", { pages: total, kept: MAX_PAGES });
   }
   return out;
 }
@@ -363,16 +384,29 @@ export async function listClientServers(
       headers: { Authorization: `Bearer ${clientKey}`, Accept: "application/json" },
     });
   // Some panels serve the list at the client root and 404 `/servers`; see listServers().
-  let res = await get("");
-  if (res.status === 404) res = await get("/servers");
-  if (!res.ok) throw new Error(`Pterodactyl client /servers: ${res.status} ${await res.text()}`);
-  const r = (await res.json()) as {
+  type Page = {
     data?: {
       attributes?: { identifier?: string; name?: string; node?: { id?: number } };
       relationships?: { node?: { data?: { id?: number } } };
     }[];
+    meta?: { pagination?: { total_pages?: number } };
   };
-  return (r.data ?? [])
+  let base = "";
+  const rows: NonNullable<Page["data"]> = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    let res = await get(`${base}?page=${page}`);
+    if (res.status === 404 && page === 1 && base === "") {
+      base = "/servers";
+      res = await get(`${base}?page=${page}`);
+    }
+    if (!res.ok) throw new Error(`Pterodactyl client /servers: ${res.status} ${await res.text()}`);
+    const r = (await res.json()) as Page;
+    rows.push(...(r.data ?? []));
+    const total = r.meta?.pagination?.total_pages ?? 1;
+    if (page >= total) break;
+    if (page === MAX_PAGES) logger.warn("client server list truncated", { pages: total, kept: MAX_PAGES });
+  }
+  return rows
     .filter((s) => s.attributes?.identifier)
     .map((s) => ({
       uuid: String(s.attributes!.identifier),
