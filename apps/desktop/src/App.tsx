@@ -507,7 +507,7 @@ export default function App() {
     }
   };
 
-  const handleSendMessage = async (content: string, confirmDestructive: boolean) => {
+  const handleSendMessage = async (content: string, confirmDestructive: boolean, planMode = false) => {
     if (agentSel.id && !agentSel.model?.trim()) {
       fail("Select a model before sending", new Error("Choose an explicit model or use Check agents to inspect configured models."));
       return;
@@ -543,7 +543,7 @@ export default function App() {
     setMessages((prev) => [...prev, tempUserMsg]);
 
     try {
-      await sendMessage(sessionId, content, confirmDestructive);
+      await sendMessage(sessionId, content, confirmDestructive, planMode);
       await refreshMessages(sessionId);
       if (activeServer) {
         await refreshSessions(activeServer.uuid);

@@ -33,6 +33,15 @@ export const TARGET_POLICY = [
   "Coalesce per-server docs, cache, and memory are your operating record for this server: read them before acting, update them after. They describe the bound server; they are never a substitute for it.",
 ].join("\n");
 
+/** Operating pipeline shared by native and CLI prompts. Shape follows the plan/verify discipline of Claude Code's prompts. */
+export const PIPELINE = [
+  "Work in this order: Understand (read docs, memories, logs, files; change nothing) -> Plan (for any change, state numbered steps plus how to roll back) -> Implement (one change at a time) -> Review (read fresh logs or the file again and confirm the result) -> Record (save what was learned).",
+  "Never report a change as done until a read after it confirms it.",
+].join("\n");
+
+export const PLAN_MODE_NOTICE =
+  "PLAN MODE IS ON: this turn is read-only. Investigate freely, but every tool that changes the server is refused. Finish by writing the plan (native: plan_write; otherwise in your reply) with numbered steps and a rollback note, then stop for operator approval. Approving a plan does not pre-approve its writes.";
+
 /** Bound-target identity line. UUID is trusted context injected by Coalesce, never model output. */
 export const targetLine = (uuid: string): string => `Bound server (Pterodactyl UUID): ${uuid}`;
 
@@ -44,6 +53,7 @@ export function buildCliContextPrefix(
   return [
     TARGET_POLICY,
     targetLine(uuid),
+    PIPELINE,
     "The policy and bound server above are supplied by Coalesce as guidance for this task.",
     "Coalesce tools and resources available to you are listed in the operator message. Prefer them over guessing, and never substitute host-machine operations for server operations.",
     setup.description && `Server: ${setup.description}`,

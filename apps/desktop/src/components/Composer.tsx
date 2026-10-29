@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 interface ComposerProps {
-  onSend: (text: string, confirmDestructive: boolean) => void;
+  onSend: (text: string, confirmDestructive: boolean, planMode: boolean) => void;
   onCompact: () => void;
   /** Ask the daemon to stop the running turn (flush = checkpoint, not rollback). */
   onStop: () => void;
@@ -23,6 +23,7 @@ export function Composer({
 }: ComposerProps) {
   const [text, setText] = useState("");
   const [confirmDestructive, setConfirmDestructive] = useState(false);
+  const [planMode, setPlanMode] = useState(false);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -34,7 +35,7 @@ export function Composer({
   const handleSend = () => {
     const trimmed = text.trim();
     if (!trimmed || disabled) return;
-    onSend(trimmed, confirmDestructive);
+    onSend(trimmed, confirmDestructive, planMode);
     setText("");
   };
 
@@ -67,6 +68,13 @@ export function Composer({
       </div>
 
       <div className="composer-footer">
+        <label
+          style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
+          title="Read-only turn: the agent investigates and proposes a plan, and cannot change the server."
+        >
+          <input type="checkbox" checked={planMode} onChange={(e) => setPlanMode(e.target.checked)} style={{ cursor: "pointer" }} />
+          <span style={{ color: planMode ? "var(--accent, var(--warning))" : "var(--text-dim)" }}>Plan mode</span>
+        </label>
         <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
           <input
             type="checkbox"

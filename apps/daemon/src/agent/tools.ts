@@ -6,7 +6,7 @@ import type OpenAI from "openai";
 import type { Db } from "../db";
 import type { PterodactylClient } from "../api/pterodactyl";
 import type { MemoryKind } from "@coalesce/shared";
-import { filesTree, fetchFiles, writeDoc, type Workspace } from "../workspace";
+import { filesTree, fetchFiles, writeDoc, writePlan, type Workspace } from "../workspace";
 import { scanSkills, loadSkillBody } from "../skills";
 import { consumeApproval, requestInteractiveApproval } from "./approval";
 
@@ -19,6 +19,8 @@ export interface ToolCtx {
   runId?: string;
   requireExactApproval?: boolean;
   interactiveApproval?: boolean;
+  /** Read-only turn: destructive tools are refused; propose changes with plan_write instead. */
+  planMode?: boolean;
 }
 
 export interface ToolDef {
@@ -170,6 +172,25 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
+    schema: fn("plan_write", "Record a numbered change plan with a rollback note, then stop for operator approval. Does not change the server.", {
+      type: "object",
+      properties: {
+        steps: { type: "array", items: { type: "string" }, description: "Ordered steps; name the tool and target of each" },
+        rollback: { type: "string", description: "How to undo the change if it goes wrong" },
+      },
+      required: ["steps", "rollback"],
+    }),
+    async run(args, ctx) {
+      const steps = Array.isArray(args.steps) ? args.steps.map((s) => String(s).trim()).filter(Boolean) : [];
+      if (!steps.length) throw new Error("plan needs at least one step");
+      const rollback = str(args.rollback).trim();
+      if (!rollback) throw new Error("plan needs a rollback note");
+      const body = ["# Plan", "", ...steps.map((s, i) => `${i + 1}. ${s}`), "", "## Rollback", rollback, ""].join("\n");
+      const name = writePlan(ctx.ws, ctx.runId ?? "task", body.slice(0, 20_000));
+      return `plan saved: plans/${name}. Stop here and wait for the operator to approve it.`;
+    },
+  },
+  {
     schema: fn("load_skill", "Load full instructions of a skill by name (see Skills catalog in system prompt).", {
       type: "object",
       properties: {
@@ -209,6 +230,12 @@ export function toolCatalog(): string {
 export function destructiveToolNames(): string[] {
   return TOOLS.filter((t) => t.destructive).map((t) => String(t.schema.function.name ?? ""));
 }
+/** True when a successful call changes the server (the Implement phase). */
+export const isMutatingTool = (name: string): boolean => TOOLS.some((t) => t.destructive && t.schema.function.name === name);
+
+/** Read-only inspection tools; a call after a change counts as the Review phase. */
+export const isReviewTool = (name: string): boolean => ["read_logs", "read_file", "files_tree", "fetch_files"].includes(name);
+
 export function toolSchemas(): OpenAI.Chat.Completions.ChatCompletionTool[] {
   return TOOLS.map((t) => t.schema);
 }
@@ -220,6 +247,12 @@ export async function runTool(
 ): Promise<{ ok: boolean; content: string }> {
   const tool = TOOLS.find((t) => t.schema.function.name === name);
   if (!tool) return { ok: false, content: `unknown tool: ${name}` };
+  if (ctx.planMode && tool.destructive) {
+    return {
+      ok: false,
+      content: `BLOCKED: plan mode is on, so ${name} is not allowed. Propose the change with plan_write and stop; the operator turns plan mode off to apply it.`,
+    };
+  }
   if (tool.destructive) {
     let approved = false;
 

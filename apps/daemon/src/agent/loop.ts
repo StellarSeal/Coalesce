@@ -4,10 +4,10 @@ import type { Db } from "../db";
 import type { AgentTask, ExecutionStatus } from "@coalesce/shared";
 import type { Provider } from "./provider";
 import type { ToolCtx } from "./tools";
-import { runTool, toolSchemas, toolCatalog } from "./tools";
+import { runTool, toolSchemas, toolCatalog, isMutatingTool, isReviewTool } from "./tools";
 import { emitAgentEvent } from "./events";
 import { getContextSettings, promptMemories } from "../db/queries";
-import { TARGET_POLICY, targetLine } from "./policy";
+import { TARGET_POLICY, targetLine, PIPELINE } from "./policy";
 import { scanSkills, skillsCatalog } from "../skills";
 import { readSetup, type Workspace } from "../workspace";
 
@@ -35,10 +35,13 @@ export async function runToolLoop(
   onMessage?: (m: LoopMessage) => void,
   /** Abort the provider stream (P2): requester gone → stop iterating + billing. */
   signal?: AbortSignal
-): Promise<{ finalContent: string; newMessages: LoopMessage[]; hitLimit: boolean }> {
+): Promise<{ finalContent: string; newMessages: LoopMessage[]; hitLimit: boolean; unverified: boolean }> {
   const newMessages: LoopMessage[] = [];
   let finalContent = "";
   let hitLimit = true;
+  // Review gate: a successful change with no read after it is nudged once, never hard-blocked.
+  let unreviewed = false;
+  let nudged = false;
   for (let i = 0; i < maxIter; i++) {
     // Nothing to ask for once the operator stopped: leave before billing a
     // request whose answer nobody will read.
@@ -69,6 +72,14 @@ export async function runToolLoop(
     newMessages.push(msg);
     onMessage?.(msg);
     const toolCalls = (msg as { tool_calls?: unknown[] }).tool_calls;
+    if (!toolCalls?.length && unreviewed && !nudged && i < maxIter - 1 && !signal?.aborted) {
+      nudged = true;
+      messages.push({
+        role: "user",
+        content: "Review step: you changed the server but have not read anything since. Read the file or fresh logs now to confirm the change, then give your final answer. If it cannot be confirmed, say so plainly.",
+      });
+      continue;
+    }
     if (!toolCalls?.length) {
       finalContent = String((msg as { content?: unknown }).content ?? "").trim();
       hitLimit = false;
@@ -111,13 +122,15 @@ export async function runToolLoop(
           toolCallId: tc.id,
         });
       }
+      if (ok && isMutatingTool(tc.function.name)) unreviewed = true;
+      else if (ok && isReviewTool(tc.function.name)) unreviewed = false;
       const toolMsg: LoopMessage = { role: "tool", content: result, tool_call_id: tc.id, ok };
       messages.push(toolMsg);
       newMessages.push(toolMsg);
       onMessage?.(toolMsg);
     }
   }
-  return { finalContent, newMessages, hitLimit };
+  return { finalContent, newMessages, hitLimit, unverified: unreviewed };
 }
 
 // --- CLI/task path (no session): memory-hydrated prompt + exec log audit ---
@@ -142,6 +155,7 @@ export function buildSystemPrompt(db: Db, uuid: string, ws?: Workspace): string 
     "After patching, ALWAYS verify: apply, reload/restart if needed, read fresh logs, confirm the error is gone.",
     TARGET_POLICY,
     targetLine(uuid),
+    PIPELINE,
     setup.instructions ? `Operator custom instructions (per-server):\n${setup.instructions}` : "",
     "Prior server memories:",
     memoryBlock,

@@ -442,7 +442,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 // The disclosure rides along on every turn, not just the first:
                 // a resumed backend conversation must keep stating its boundary.
                 const profile = getServer(deps.db, session.serverUuid)!;
-                const boundary = turnBoundary(cli, { panelUrl: profile.panelUrl, credentialsRef: profile.credentialsRef, serverUuid: session.serverUuid, runId: session.id });
+                const boundary = turnBoundary(cli, { panelUrl: profile.panelUrl, credentialsRef: profile.credentialsRef, serverUuid: session.serverUuid, runId: session.id, planMode: body.planMode === true });
                 const disclosure = boundary.disclosure;
                 const prompt = ref
                   ? `${disclosure ? disclosure + "\n\n" : ""}${body.content}`
@@ -517,6 +517,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             return json({ error: e instanceof Error ? e.message : String(e) }, 400);
           }
           const { provider, ctx } = built;
+          ctx.planMode = body.planMode === true;
           let result;
           try {
             result = await runSessionTurn(

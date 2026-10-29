@@ -95,6 +95,15 @@ export function writeDoc(ws: Workspace, name: string, content: string): string {
   return safe;
 }
 
+/** Plans live beside docs, not in them: docs are injected into every prompt, plans are not. */
+export function writePlan(ws: Workspace, id: string, content: string): string {
+  const dir = join(ws.root, "plans");
+  mkdirSync(dir, { recursive: true });
+  const safe = basenameSafe("plan-" + id);
+  writeFileSync(join(dir, safe), content);
+  return safe;
+}
+
 function basenameSafe(name: string): string {
   return (name.replace(/\.md$/, "").replace(/[^a-zA-Z0-9-_]/g, "-").replace(/^-+|-+$/g, "") || "note") + ".md";
 }

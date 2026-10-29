@@ -186,13 +186,14 @@ export async function listMessages(sessionId: string): Promise<ChatMessage[]> {
 export async function sendMessage(
   sessionId: string,
   content: string,
-  confirmDestructive = false
+  confirmDestructive = false,
+  planMode = false
 ): Promise<{ reply: string; compacted: boolean }> {
   const res = await req<{ data: { reply: string; compacted: boolean } }>(
     `/sessions/${sessionId}/messages`,
     {
       method: "POST",
-      body: JSON.stringify({ content, confirmDestructive }),
+      body: JSON.stringify({ content, confirmDestructive, planMode }),
     }
   );
   return res.data;

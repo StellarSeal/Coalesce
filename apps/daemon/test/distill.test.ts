@@ -103,8 +103,21 @@ describe("distillNote", () => {
     expect(note).not.toBeNull();
     expect(note!.changed).toBe(true);
     expect(note!.content).toContain("LuckPerms reload");
-    expect(note!.content).toContain("Server changes applied: write_file");
+    expect(note!.content).toContain("Server changes applied (unverified: nothing was read after the change): write_file");
     expect(note!.content).toContain("Inspected with: read_logs");
+  });
+
+  test("a change followed by a read is not labelled unverified", () => {
+    const messages = [
+      row("user", "please update the motd config file"),
+      row("assistant", JSON.stringify(envelope([{ name: "write_file" }]))),
+      row("tool", toolResult(true)),
+      row("assistant", JSON.stringify(envelope([{ name: "read_file" }]))),
+      row("tool", toolResult(true)),
+    ];
+    const note = distillNote(messages, "succeeded");
+    expect(note!.content).toContain("Server changes applied: write_file");
+    expect(note!.content).not.toContain("unverified");
   });
 
   test("an attempted but unconfirmed change says so explicitly", () => {

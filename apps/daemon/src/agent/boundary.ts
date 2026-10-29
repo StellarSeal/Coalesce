@@ -16,6 +16,8 @@
 
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { MCP_TOOLS } from "./mcp-catalog";
+import { PLAN_MODE_NOTICE } from "./policy";
 
 export interface TurnBoundaryInput {
   panelUrl: string;
@@ -26,6 +28,8 @@ export interface TurnBoundaryInput {
   /** Run identity forwarded to the MCP server for per-call approvals. */
   runId?: string;
   serverUuid?: string;
+  /** Read-only turn: destructive Coalesce tools are refused for this turn. */
+  planMode?: boolean;
 }
 
 export interface TurnBoundary {
@@ -51,6 +55,10 @@ const OPENCODE_GATED =
 
 export const OPENCODE_DENY = { bash: "deny", edit: "deny", external_directory: "deny" } as const;
 
+/** OpenCode names MCP tools coalesce_<tool>; per-run deny removes them (verified 2026-10-29). */
+const opencodePlanDeny = (): Record<string, string> =>
+  Object.fromEntries(MCP_TOOLS.filter((t) => t.destructive).map((t) => [`coalesce_${t.name}`, "deny"]));
+
 export function defaultDbPath(): string {
   return (
     process.env.COALESCE_DB_PATH ??
@@ -70,24 +78,33 @@ export function findMcpExe(): string | null {
   return candidates.find((p): p is string => !!p && existsSync(p)) ?? null;
 }
 
-const ungated = (): TurnBoundary => ({ gated: false, mechanism: "none", argv: [], env: {}, disclosure: UNGATED });
+const ungated = (planMode?: boolean): TurnBoundary => ({
+  gated: false,
+  mechanism: "none",
+  argv: [],
+  env: {},
+  // Plan mode cannot be enforced here, so say it is advisory.
+  disclosure: UNGATED + (planMode ? "\n" + PLAN_MODE_NOTICE + " (Advisory only: this CLI cannot be restricted.)" : ""),
+});
 
 /** Per-turn boundary. Unknown/unverified CLIs and unbuildable gates come back ungated. */
 export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundary {
+  const plan = input.planMode ? "\n" + PLAN_MODE_NOTICE : "";
   if (cli === "opencode") {
+    const deny = { ...OPENCODE_DENY, ...(input.planMode ? opencodePlanDeny() : {}) };
     return {
       gated: true,
       mechanism: "permission-deny",
       argv: [],
-      env: { OPENCODE_PERMISSION: JSON.stringify(OPENCODE_DENY) },
-      disclosure: OPENCODE_GATED,
+      env: { OPENCODE_PERMISSION: JSON.stringify(deny) },
+      disclosure: OPENCODE_GATED + plan,
     };
   }
   if (cli === "goose") {
     const exe = input.mcpExe === undefined ? findMcpExe() : input.mcpExe;
     // ponytail: --with-extension takes one whitespace-split string; a spaced exe path is
     // unverified, so refuse rather than risk a silently mis-parsed extension.
-    if (!exe || /\s/.test(exe) || !input.panelUrl || !input.credentialsRef) return ungated();
+    if (!exe || /\s/.test(exe) || !input.panelUrl || !input.credentialsRef) return ungated(input.planMode);
     const env: Record<string, string> = {
       COALESCE_PANEL_URL: input.panelUrl.replace(/\/+$/, ""),
       COALESCE_CRED_REF: input.credentialsRef,
@@ -95,13 +112,14 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
     };
     if (input.runId) env.COALESCE_RUN_ID = input.runId;
     if (input.serverUuid) env.COALESCE_SERVER_UUID = input.serverUuid;
+    if (input.planMode) env.COALESCE_PLAN_MODE = "1";
     return {
       gated: true,
       mechanism: "extension-isolation",
       argv: ["--no-profile", "--with-extension", `coalesce:${exe}`],
       env,
-      disclosure: GOOSE_GATED,
+      disclosure: GOOSE_GATED + plan,
     };
   }
-  return ungated();
+  return ungated(input.planMode);
 }

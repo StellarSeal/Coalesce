@@ -26,7 +26,7 @@ import {
 import { readSetup, listDocs, readDoc, type Workspace } from "../workspace";
 import { scanSkills, skillsCatalog } from "../skills";
 import { emitAgentEvent } from "../agent/events";
-import { TARGET_POLICY, targetLine } from "../agent/policy";
+import { TARGET_POLICY, targetLine, PIPELINE, PLAN_MODE_NOTICE } from "../agent/policy";
 import { providerStatus } from "../agent";
 import { autoTitle } from "./title";
 import { beginSessionTurn, endSessionTurn, combineSignals, isAbortError, wasStopped, checkpoint } from "./abort";
@@ -144,7 +144,7 @@ function historyToProviderMessages(db: Db, sessionId: string): LoopMessage[] {
 
 // --- system prompt: setup + docs lookup + memories ("always look-up before performing a task") ---
 
-export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string): string {
+export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string, planMode = false): string {
   const setup = readSetup(ws);
   const docs = listDocs(ws)
     .slice(0, 20)
@@ -160,6 +160,8 @@ export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string): s
     "ALREADY-KNOWN context (setup, docs, memories) is provided below — consult it before investigating from scratch.",
     TARGET_POLICY,
     targetLine(uuid),
+    PIPELINE,
+    planMode ? PLAN_MODE_NOTICE : "",
     setup.description ? `Server description: ${setup.description}` : "",
     setup.context ? `Operator context: ${setup.context}` : "",
     setup.conventions ? `Conventions: ${setup.conventions}` : "",
@@ -311,7 +313,7 @@ export async function runSessionTurn(
       addMessage(db, sessionId, "user", userMessage, true, runId);
       emitAgentEvent({ type: "agent:task_start", taskId: sessionId, serverUuid: ctx.uuid, prompt: userMessage, runId });
       const messages: LoopMessage[] = [
-        { role: "system", content: buildSessionSystemPrompt(db, ctx.ws, ctx.uuid) },
+        { role: "system", content: buildSessionSystemPrompt(db, ctx.ws, ctx.uuid, ctx.planMode === true) },
         ...historyToProviderMessages(db, sessionId),
       ];
       // Durable transcript: each assistant envelope persists BEFORE its tools

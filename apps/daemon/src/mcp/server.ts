@@ -59,7 +59,9 @@ function tool(
 
 /** null = allowed; string = block reason. */
 const runId = process.env.COALESCE_RUN_ID ?? "";
+const planMode = process.env.COALESCE_PLAN_MODE === "1";
 const guard = (name: string, a: Args): string | null => {
+  if (planMode) return `BLOCKED: plan mode is on, so ${name} is not allowed. Describe the change as a numbered plan with a rollback note and stop.`;
   if (allowDestructive) return null;
   // Per-call approval: one-use, bound to run + server + tool + exact args (agent/approval.ts).
   const target = typeof a.uuid === "string" ? a.uuid : "";

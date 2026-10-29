@@ -8,6 +8,7 @@ import { PterodactylClient } from "../api/pterodactyl";
 import { ensureWorkspace } from "../workspace";
 import { createProvider, checkProvider, type LlmConfig } from "./provider";
 import { runTask } from "./loop";
+import type { ToolCtx } from "./tools";
 import { logger } from "../log";
 
 interface StoredLlm extends LlmConfig {
@@ -81,7 +82,8 @@ export async function buildAgentContext(db: Db, serverUuid: string, confirmDestr
   const client = new PterodactylClient(profile.panelUrl, panelToken);
   const provider = createProvider(llm);
   const ws = ensureWorkspace(db, serverUuid);
-  return { provider, ctx: { client, db, uuid: serverUuid, ws, confirmDestructive } };
+  const ctx: ToolCtx = { client, db, uuid: serverUuid, ws, confirmDestructive };
+  return { provider, ctx };
 }
 
 export async function runAgent(db: Db, task: AgentTask): Promise<{ summary: string; status: string }> {

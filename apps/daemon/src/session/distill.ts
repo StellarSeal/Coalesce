@@ -147,11 +147,14 @@ export function distillNote(messages: ChatMessage[], outcome: string): Distilled
 
   const names = (list: ToolCallRecord[]) => [...new Set(list.map((c) => c.name))];
   const applied = names(effectful.filter((c) => c.ok));
+  // Unverified: the last successful server change has no read after it.
+  const lastChange = calls.map((c, i) => (c.ok && DESTRUCTIVE_TOOLS.has(c.name) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+  const unverified = lastChange >= 0 && !calls.slice(lastChange + 1).some((c) => c.ok && INVESTIGATIVE_TOOLS.has(c.name));
   const inspected = names(calls.filter((c) => INVESTIGATIVE_TOOLS.has(c.name)));
   const failed = names(calls.filter((c) => !c.ok));
 
   const lines = [`Outcome: ${outcome}`, `Operator asked: ${intent.slice(0, 400)}`];
-  if (applied.length) lines.push(`Server changes applied: ${applied.join(", ")}`);
+  if (applied.length) lines.push(`Server changes applied${unverified ? " (unverified: nothing was read after the change)" : ""}: ${applied.join(", ")}`);
   if (inspected.length) lines.push(`Inspected with: ${inspected.join(", ")}`);
   if (failed.length) lines.push(`Calls that failed: ${failed.join(", ")}`);
   // Explicit rather than implied: an attempted-but-unconfirmed change must not
