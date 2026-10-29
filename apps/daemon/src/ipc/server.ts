@@ -15,6 +15,7 @@ import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSet
 import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt, updateContextTokens, maybeAutoTitle } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
+import { boundaryArgs, boundaryDisclosure } from "../agent/boundary";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
@@ -438,7 +439,12 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                   if (ref) setAgentLink(deps.db, session.id, cli, ref, model ?? "");
                 }
                 // Inject context once per backend conversation, including recovered pending bindings.
-                const prompt = ref ? body.content : `${buildCliContextPrefix(session.serverUuid, readSetup(ws))}\n\n[Task]\n${body.content}`;
+                // The disclosure rides along on every turn, not just the first:
+                // a resumed backend conversation must keep stating its boundary.
+                const disclosure = boundaryDisclosure(cli);
+                const prompt = ref
+                  ? `${disclosure ? disclosure + "\n\n" : ""}${body.content}`
+                  : `${buildCliContextPrefix(session.serverUuid, readSetup(ws))}${disclosure ? "\n\n" + disclosure : ""}\n\n[Task]\n${body.content}`;
                 addMessage(deps.db, session.id, "user", body.content);
                 // Live mirror for CLI turns: goose stream-json events are normalized
                 // onto the same agent event bus the native loop uses, so the
@@ -460,7 +466,8 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                         emitAgentEvent({ type: "agent:text_delta", taskId: session.id, text: ev.text });
                       }
                     },
-                    sessionArgs(cli, session.id, ref),
+                    // Restriction flags precede the continuity flags.
+                    [...boundaryArgs(cli), ...sessionArgs(cli, session.id, ref)],
                     cwd
                   );
                 } catch (e) {

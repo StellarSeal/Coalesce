@@ -189,6 +189,26 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
+/**
+ * Tool reference for prompts, generated from the registry so it cannot drift.
+ *
+ * The schema alone is not enough: the provider sees names and parameters, but a
+ * prompt that never lists them leaves the model guessing at what exists, what
+ * each one is for, and which need operator approval. One line per tool.
+ */
+export function toolCatalog(): string {
+  const lines = TOOLS.map((t) => {
+    const name = String(t.schema.function.name ?? "");
+    const purpose = String(t.schema.function.description ?? "").replace(/\s+/g, " ").trim();
+    return `- ${name}${t.destructive ? " [needs operator approval]" : ""}: ${purpose}`;
+  });
+  return ["Available tools:", ...lines].join("\n");
+}
+
+/** Names of destructive tools, for prompts that must warn about them. */
+export function destructiveToolNames(): string[] {
+  return TOOLS.filter((t) => t.destructive).map((t) => String(t.schema.function.name ?? ""));
+}
 export function toolSchemas(): OpenAI.Chat.Completions.ChatCompletionTool[] {
   return TOOLS.map((t) => t.schema);
 }

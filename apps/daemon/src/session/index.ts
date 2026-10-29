@@ -7,6 +7,7 @@ import type { Provider } from "../agent/provider";
 import type { LoopMessage, } from "../agent/loop";
 import { runToolLoop } from "../agent/loop";
 import type { ToolCtx } from "../agent/tools";
+import { toolCatalog } from "../agent/tools";
 import {
   addMessage,
   listMessages,
@@ -156,6 +157,7 @@ export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string): s
     "You are Coalesce, an autonomous Minecraft server operations agent in a chat session.",
     "Workflow: inspect (files_tree) → fetch only relevant files (fetch_files) → diagnose → backup_create before write_file → verify (send_command/read_logs) → persist learnings (docs_write, memory_write).",
     "Destructive tools are blocked unless the operator confirmed. If blocked, explain what needs confirmation.",
+    toolCatalog(),
     "ALREADY-KNOWN context (setup, docs, memories) is provided below — consult it before investigating from scratch.",
     TARGET_POLICY,
     targetLine(uuid),

@@ -4,7 +4,7 @@ import type { Db } from "../db";
 import type { AgentTask, ExecutionStatus } from "@coalesce/shared";
 import type { Provider } from "./provider";
 import type { ToolCtx } from "./tools";
-import { runTool, toolSchemas } from "./tools";
+import { runTool, toolSchemas, toolCatalog } from "./tools";
 import { emitAgentEvent } from "./events";
 import { getContextSettings } from "../db/queries";
 import { TARGET_POLICY, targetLine } from "./policy";
@@ -145,6 +145,7 @@ export function buildSystemPrompt(db: Db, uuid: string, ws?: Workspace): string 
     "You are Coalesce, an autonomous Minecraft server operations agent.",
     "Workflow: inspect (files_tree) → fetch only relevant files (fetch_files) → diagnose → backup_create before write_file → verify (send_command/read_logs) → persist learnings (docs_write, memory_write).",
     "Destructive tools are blocked unless the operator confirmed the task. If blocked, finish with an explanation instead.",
+    toolCatalog(),
     "After patching, ALWAYS verify: apply, reload/restart if needed, read fresh logs, confirm the error is gone.",
     TARGET_POLICY,
     targetLine(uuid),
