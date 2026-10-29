@@ -33,9 +33,21 @@ export class PterodactylClient {
     return res.json() as Promise<T>;
   }
 
-  /** List servers visible to this key. ponytail: first page only; add ?page=N walk when >50 servers. */
+  /**
+   * List servers visible to this key.
+   *
+   * Not every panel exposes the list at `/servers`: some (LUCKYVN among them)
+   * serve it at the client root, `/api/client`, and return 404 for
+   * `/api/client/servers` even though the per-server routes work normally.
+   * Ask the root first, fall back to the documented route.
+   *
+   * ponytail: first page only; add ?page=N walk when a panel reports >50.
+   */
   listServers(): Promise<unknown> {
-    return this.req("/servers");
+    return this.req("/").catch((err) => {
+      if (!(err instanceof Error) || !/\b404\b/.test(err.message)) throw err;
+      return this.req("/servers");
+    });
   }
 
   getServer(uuid: string): Promise<unknown> {
@@ -343,10 +355,14 @@ export async function listClientServers(
   panelUrl: string,
   clientKey: string
 ): Promise<PteroServerSummary[]> {
-  const res = await fetch(`${panelUrl}/api/client/servers`, {
-    signal: AbortSignal.timeout(30_000),
-    headers: { Authorization: `Bearer ${clientKey}`, Accept: "application/json" },
-  });
+  const get = (path: string) =>
+    fetch(`${panelUrl}/api/client${path}`, {
+      signal: AbortSignal.timeout(30_000),
+      headers: { Authorization: `Bearer ${clientKey}`, Accept: "application/json" },
+    });
+  // Some panels serve the list at the client root and 404 `/servers`; see listServers().
+  let res = await get("");
+  if (res.status === 404) res = await get("/servers");
   if (!res.ok) throw new Error(`Pterodactyl client /servers: ${res.status} ${await res.text()}`);
   const r = (await res.json()) as {
     data?: {
