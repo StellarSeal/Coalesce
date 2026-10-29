@@ -82,6 +82,9 @@ export default function App() {
   // Live streamed reply text for the running turn — ephemeral, kept out of
   // agentEvents (drawer + activity line stay on durable events only).
   const [liveText, setLiveText] = useState<{ sessionId: string; text: string } | null>(null);
+  // Text the operator sent for the running turn. Rendered independently of the
+  // durable transcript so a mid-turn refetch cannot make it disappear.
+  const [pendingUserText, setPendingUserText] = useState<{ sessionId: string; text: string } | null>(null);
   // Active interactive approval request for the running turn.
   const [pendingApproval, setPendingApproval] = useState<AgentEventPayload | null>(null);
 
@@ -391,6 +394,13 @@ export default function App() {
       ? liveText.text
       : undefined;
 
+  // The operator's message for the running turn, independent of the
+  // durable transcript so a mid-turn refetch cannot make it disappear.
+  const activePendingUserText =
+    activeBusy && pendingUserText && pendingUserText.sessionId === activeSession?.id
+      ? pendingUserText.text
+      : null;
+
   // Live tool history for the running turn: events since its last task_start.
   const turnStart = sessionEvents.map((e) => e.type).lastIndexOf("agent:task_start");
   const activeLiveCalls = activeBusy ? liveToolCalls(sessionEvents.slice(Math.max(0, turnStart))) : [];
@@ -514,6 +524,9 @@ export default function App() {
     }
     const sessionId = session.id;
     setBusySession(sessionId, true);
+    // Keep the operator's text on screen even if a refetch replaces the
+    // optimistic row with a shorter durable list mid-turn.
+    setPendingUserText({ sessionId, text: content });
 
     const tempUserMsg: ChatMessage = {
       id: Date.now(),
@@ -546,6 +559,7 @@ export default function App() {
       setBusySession(sessionId, false);
       setLiveText(null);
       setPendingApproval(null);
+      setPendingUserText(null);
     }
   };
 
@@ -653,6 +667,7 @@ export default function App() {
                 <Transcript
                   messages={messages}
                   loading={activeBusy}
+                  pendingUserText={activePendingUserText}
                   activity={activity}
                   liveText={activeLiveText}
                   liveCalls={activeLiveCalls}
@@ -666,6 +681,7 @@ export default function App() {
                 <Transcript
                   messages={messages}
                   loading={activeBusy}
+                  pendingUserText={activePendingUserText}
                   activity={activity}
                   liveText={activeLiveText}
                   liveCalls={activeLiveCalls}
@@ -685,6 +701,7 @@ export default function App() {
           <Transcript
             messages={messages}
             loading={activeBusy}
+            pendingUserText={activePendingUserText}
             activity={activity}
             liveText={activeLiveText}
                   liveCalls={activeLiveCalls}

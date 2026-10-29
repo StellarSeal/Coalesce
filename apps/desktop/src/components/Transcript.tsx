@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import type { ChatMessage } from "@coalesce/shared";
 import type { AgentEventPayload } from "../lib/ipc";
 import { buildTimeline, truncate, type ToolCallView } from "../lib/timeline";
+import { pendingOperatorText } from "../lib/pendingMessage";
 import { safeUrl } from "../lib/markdown";
 import { ToolHistory } from "./ToolHistory";
 
@@ -16,6 +17,8 @@ interface TranscriptProps {
   liveText?: string;
   /** Tool calls made so far in the running turn (from live agent events). */
   liveCalls?: ToolCallView[];
+  /** Operator text sent this turn that no durable row shows yet. */
+  pendingUserText?: string | null;
   /** Active interactive approval request for the running turn. */
   pendingApproval?: AgentEventPayload | null;
   onGrantApproval?: (approvalId: string) => void;
@@ -54,6 +57,7 @@ export function Transcript({
   activity,
   liveText,
   liveCalls = [],
+  pendingUserText = null,
   pendingApproval,
   onGrantApproval,
   onDenyApproval,
@@ -64,6 +68,9 @@ export function Transcript({
   // reading up pins the view, a jump button returns.
   const [pinned, setPinned] = useState(true);
   const items = useMemo(() => buildTimeline(messages), [messages]);
+  // The operator's message must stay on screen for the whole turn, even if a
+  // refetch replaced the optimistic row with a shorter durable list.
+  const pendingText = pendingOperatorText(pendingUserText, messages);
 
   const onScroll = () => {
     const el = scrollRef.current;
@@ -162,6 +169,13 @@ export function Transcript({
               Deny
             </button>
           </div>
+        </div>
+      )}
+
+      {pendingText && (
+        <div className="message-box user">
+          <div className="message-meta">Operator</div>
+          <div className="message-bubble">{pendingText}</div>
         </div>
       )}
 

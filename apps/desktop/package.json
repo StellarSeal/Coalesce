@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "bun test ./src ./scripts",
+    "test": "bun test ./test",
     "build": "vite build",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
