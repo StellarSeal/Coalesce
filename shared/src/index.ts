@@ -104,6 +104,8 @@ export interface AgentCliInfo {
   installed: boolean;
   version: string | null;
   path: string | null;
+  /** False when launch/stdin/model flags were never confirmed against an installed build: turns are refused. */
+  verified: boolean;
 }
 
 /** Reply shape of GET /agents/models: configured model ids, plus a diagnostic on failure. */

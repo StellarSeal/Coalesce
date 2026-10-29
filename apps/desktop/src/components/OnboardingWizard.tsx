@@ -227,7 +227,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                         }`}
 
                       >
-                        <button type="button" className="setup-btn-ghost setup-card-top" disabled={!a.installed || busy || scanning} onClick={() => void handleSelectAgent(a.id)} aria-pressed={selectedId === a.id}>
+                        <button type="button" className="setup-btn-ghost setup-card-top" disabled={!a.installed || !a.verified || busy || scanning} title={a.installed && !a.verified ? "Unsupported: launch flags not verified for this CLI" : undefined} onClick={() => void handleSelectAgent(a.id)} aria-pressed={selectedId === a.id}>
                           <span
                             className="status-dot"
                             style={{
@@ -238,7 +238,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                           <span className="setup-card-name">{a.name}</span>
                         </button>
                         <div className="setup-card-meta">
-                          {a.installed ? a.version || "Active" : "Not Found"}
+                          {a.installed ? (a.verified ? a.version || "Active" : "Unsupported") : "Not Found"}
                         </div>
                         {a.installed && (
                           <div aria-live="polite">

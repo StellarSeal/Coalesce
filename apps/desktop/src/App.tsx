@@ -752,8 +752,8 @@ export default function App() {
               {agentClis
                 .filter((a) => a.installed)
                 .map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
+                  <option key={a.id} value={a.id} disabled={!a.verified}>
+                    {a.verified ? a.name : `${a.name} (unsupported)`}
                   </option>
                 ))}
             </select>

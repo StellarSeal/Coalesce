@@ -161,7 +161,7 @@ export function detectAgents(): Promise<AgentCliInfo[]> {
         const r = await probe([path, "--version"], 3_000);
         version = r.code === 0 ? r.stdout.trim().split("\n")[0] || null : null;
       }
-      return { id: a.id, name: a.name, installed: path !== null, version, path };
+      return { id: a.id, name: a.name, installed: path !== null, version, path, verified: a.verified === true };
     })
   );
   void detectCache.catch(() => {
