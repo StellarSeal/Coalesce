@@ -3,6 +3,10 @@ import { useState } from "react";
 interface ComposerProps {
   onSend: (text: string, confirmDestructive: boolean) => void;
   onCompact: () => void;
+  /** Ask the daemon to stop the running turn (flush = checkpoint, not rollback). */
+  onStop: () => void;
+  /** A turn is running: Send becomes Stop, and Stop stays enabled. */
+  running: boolean;
   disabled: boolean;
   contextTokens: number;
   maxContextTokens?: number;
@@ -11,6 +15,8 @@ interface ComposerProps {
 export function Composer({
   onSend,
   onCompact,
+  onStop,
+  running,
   disabled,
   contextTokens,
   maxContextTokens = 128000,
@@ -45,9 +51,19 @@ export function Composer({
           onKeyDown={handleKeyDown}
           rows={2}
         />
-        <button className="composer-btn" onClick={handleSend} disabled={disabled || !text.trim()}>
-          Send
-        </button>
+        {running ? (
+          <button
+            className="composer-btn stop"
+            onClick={onStop}
+            title="Stop the running turn. Work already done is kept as a checkpoint."
+          >
+            Stop
+          </button>
+        ) : (
+          <button className="composer-btn" onClick={handleSend} disabled={disabled || !text.trim()}>
+            Send
+          </button>
+        )}
       </div>
 
       <div className="composer-footer">

@@ -27,6 +27,7 @@ import { emitAgentEvent } from "../agent/events";
 import { TARGET_POLICY, targetLine } from "../agent/policy";
 import { providerStatus } from "../agent";
 import { autoTitle } from "./title";
+import { beginSessionTurn, endSessionTurn, combineSignals, isAbortError, wasStopped, checkpoint } from "./abort";
 
 export interface SessionDeps {
   db: Db;
@@ -292,7 +293,10 @@ export async function runSessionTurn(
     const runId = createRun(db, sessionId, ctx.uuid, settingsSnapshot);
     ctx.runId = runId;
     ctx.requireExactApproval = true;
-    let runState: "succeeded" | "failed" = "succeeded";
+    let runState: "succeeded" | "failed" | "interrupted" = "succeeded";
+    // Daemon-owned stop signal. The request signal covers "client gone"; this
+    // one covers an explicit Stop that outlives the open request.
+    const stopSignal = beginSessionTurn(sessionId);
     try {
       let compacted = false;
       const cs = getContextSettings(db);
@@ -336,19 +340,55 @@ export async function runSessionTurn(
           );
         }
       };
-      const { finalContent, hitLimit } = await runToolLoop(provider, ctx, messages, 12, sessionId, persist, deps.signal);
-      const reply = hitLimit ? "(stopped: tool iteration limit reached — try a narrower request)" : finalContent;
-      if (hitLimit) addMessage(db, sessionId, "assistant", packAssistant(reply, []), true, runId);
+      const { finalContent, hitLimit } = await runToolLoop(
+        provider,
+        ctx,
+        messages,
+        12,
+        sessionId,
+        persist,
+        // Either the requester going away or an operator Stop ends the loop.
+        combineSignals(deps.signal, stopSignal)
+      );
+      // A stop is a checkpoint, not a failure: the user message and every
+      // completed tool result are already durable, so the next turn resumes
+      // from them. Mark the turn interrupted and leave a visible boundary.
+      const stopped = wasStopped(sessionId);
+      const outcome = stopped ? "(stopped by operator)" : hitLimit ? "(stopped: tool iteration limit reached — try a narrower request)" : finalContent;
+      if (stopped || hitLimit) {
+        addMessage(db, sessionId, "assistant", packAssistant(outcome, []), true, runId);
+      }
       updateContextTokens(db, sessionId, ctx.ws, ctx.uuid, provider.usage?.());
-      if (!hitLimit) maybeAutoTitle(db, sessionId);
+      if (!stopped && !hitLimit) maybeAutoTitle(db, sessionId);
       touchSession(db, sessionId);
-      emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: reply.slice(0, 500), runId });
-      return { reply, compacted };
+      // Flush the WAL so the checkpoint survives even an abrupt exit next.
+      checkpoint(db);
+      emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: outcome.slice(0, 500), runId });
+      return { reply: outcome, compacted };
     } catch (e) {
+      // An operator Stop unwinds the loop as an abort. Treat it as a normal
+      // end of turn: the transcript is intact and the run is resumable.
+      if (isAbortError(e) && wasStopped(sessionId)) {
+        runState = "interrupted";
+        const outcome = "(stopped by operator)";
+        addMessage(db, sessionId, "assistant", packAssistant(outcome, []), true, runId);
+        touchSession(db, sessionId);
+        checkpoint(db);
+        emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: outcome, runId });
+        return { reply: outcome, compacted: false };
+      }
+      // The requester leaving is not a session failure either: nothing
+      // durable was lost, and the client may reconnect and continue.
+      if (isAbortError(e)) {
+        runState = "interrupted";
+        checkpoint(db);
+        throw e;
+      }
       runState = "failed";
       throw e;
     } finally {
       finishRun(db, runId, runState);
+      endSessionTurn(sessionId);
     }
   });
 }

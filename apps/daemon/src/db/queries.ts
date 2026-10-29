@@ -180,7 +180,13 @@ export function createRun(db: Db, sessionId: string, serverUuid: string, setting
   return id;
 }
 
-export function finishRun(db: Db, runId: string, state: "succeeded" | "failed"): void {
+/** Close a run. `interrupted` covers an operator stop or a vanished requester:
+ * the transcript is intact and the next turn resumes from it. */
+export function finishRun(
+  db: Db,
+  runId: string,
+  state: "succeeded" | "failed" | "interrupted"
+): void {
   db.query("UPDATE chat_runs SET state = ?, updated_at = ? WHERE id = ?").run(
     state,
     new Date().toISOString(),

@@ -19,6 +19,7 @@ import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
 import { runSessionTurn, compactSession, withSessionLock, withSessionLocks, withServerDeletion, isServerDeleting, SessionBusyError } from "../session";
+import { stopSessionTurn } from "../session/abort";
 import {
   listPendingApprovals,
   recordApproval,
@@ -521,6 +522,17 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             throw e;
           }
           return json({ data: result });
+        },
+      },
+      // Operator Stop: unwind the running turn. Everything already executed is
+      // persisted, so the next turn resumes from the durable transcript.
+      "/sessions/:id/abort": {
+        POST: (req) => {
+          const id = req.params.id;
+          if (!getSession(deps.db, id)) return json({ error: `no session ${id}` }, 404);
+          // Already-finished turn: a no-op, not an error — the Stop button may
+          // be pressed as the turn completes.
+          return json({ data: { stopped: stopSessionTurn(id) } });
         },
       },
       "/approvals/pending": {

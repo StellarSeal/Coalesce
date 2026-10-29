@@ -9,6 +9,7 @@ import {
   listMessages,
   sendMessage,
   compactSession,
+  abortSession,
   daemonHealth,
   connectLogs,
   connectAgentEvents,
@@ -85,6 +86,9 @@ export default function App() {
   // Text the operator sent for the running turn. Rendered independently of the
   // durable transcript so a mid-turn refetch cannot make it disappear.
   const [pendingUserText, setPendingUserText] = useState<{ sessionId: string; text: string } | null>(null);
+  // Sessions the operator asked to stop: distinguishes an intentional stop
+  // from a genuine turn failure when the request unwinds.
+  const stoppedSessions = useRef(new Set<string>());
   // Active interactive approval request for the running turn.
   const [pendingApproval, setPendingApproval] = useState<AgentEventPayload | null>(null);
 
@@ -546,6 +550,9 @@ export default function App() {
         await refreshWorkspace(activeServer.uuid);
       }
     } catch (err) {
+      // A stop the operator asked for is not a failure: the daemon already
+      // left a "(stopped by operator)" boundary in the transcript.
+      if (stoppedSessions.current.delete(sessionId)) return;
       const errMsg: ChatMessage = {
         id: Date.now() + 1,
         sessionId,
@@ -560,6 +567,18 @@ export default function App() {
       setLiveText(null);
       setPendingApproval(null);
       setPendingUserText(null);
+    }
+  };
+
+  const handleStop = async () => {
+    const sessionId = activeSession?.id;
+    if (!sessionId || !activeBusy) return;
+    stoppedSessions.current.add(sessionId);
+    try {
+      await abortSession(sessionId);
+    } catch (err) {
+      stoppedSessions.current.delete(sessionId);
+      fail("Stop failed", err);
     }
   };
 
@@ -713,6 +732,8 @@ export default function App() {
 
         <Composer
           onSend={handleSendMessage}
+          running={activeBusy}
+          onStop={handleStop}
           onCompact={handleCompact}
           disabled={!activeServer || activeBusy}
           contextTokens={activeContextTokens}

@@ -40,6 +40,9 @@ export async function runToolLoop(
   let finalContent = "";
   let hitLimit = true;
   for (let i = 0; i < maxIter; i++) {
+    // Nothing to ask for once the operator stopped: leave before billing a
+    // request whose answer nobody will read.
+    if (signal?.aborted) break;
     if (taskId) emitAgentEvent({ type: "agent:iteration", taskId, n: i });
     // Live text: provider streams accumulated text; emit coalesced (150ms) so a
     // long reply cannot flood the client, plus one final flush per iteration.
@@ -72,6 +75,9 @@ export async function runToolLoop(
       break;
     }
     for (const tc of toolCalls as { id: string; function: { name: string; arguments: string } }[]) {
+      // A stop requested mid-batch must not keep executing queued calls:
+      // everything already done is persisted, so unwind from here.
+      if (signal?.aborted) throw signal.reason ?? new Error("aborted");
       let args: Record<string, unknown> | null = null;
       try {
         const parsed = JSON.parse(tc.function.arguments || "{}");

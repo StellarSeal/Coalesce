@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   ServerProfile,
   ChatSession,
   ChatMessage,
@@ -196,6 +196,18 @@ export async function sendMessage(
     }
   );
   return res.data;
+}
+
+/**
+ * Ask the daemon to stop the running turn. Completed work is already durable,
+ * so this is a checkpoint, not a rollback: the next turn resumes from it.
+ * Resolves false when nothing was running (the turn finished first).
+ */
+export async function abortSession(sessionId: string): Promise<boolean> {
+  const res = await req<{ data: { stopped: boolean } }>(`/sessions/${sessionId}/abort`, {
+    method: "POST",
+  });
+  return res.data.stopped;
 }
 
 export async function compactSession(sessionId: string): Promise<string> {

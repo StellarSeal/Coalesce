@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "bun --watch src/index.ts",
     "start": "bun src/index.ts",
+    "test": "bun test ./test",
     "mcp": "bun src/mcp/server.ts",
     "mcp:register": "bun src/mcp/register.ts"
   },
