@@ -28,6 +28,7 @@ import { TARGET_POLICY, targetLine } from "../agent/policy";
 import { providerStatus } from "../agent";
 import { autoTitle } from "./title";
 import { beginSessionTurn, endSessionTurn, combineSignals, isAbortError, wasStopped, checkpoint } from "./abort";
+import { distillSession } from "./distill";
 
 export interface SessionDeps {
   db: Db;
@@ -388,6 +389,13 @@ export async function runSessionTurn(
       throw e;
     } finally {
       finishRun(db, runId, runState);
+      // Distil the finished turn into durable knowledge for later sessions.
+      // Reads only persisted rows, so a stopped or failed turn distils too.
+      try {
+        distillSession({ db, sessionId, outcome: runState });
+      } catch {
+        // Distillation is a convenience, never a reason to fail a turn.
+      }
       endSessionTurn(sessionId);
     }
   });

@@ -1,0 +1,190 @@
+// Post-session distillation (N1): a finished chat turn leaves durable, future-
+// usable knowledge behind.
+//
+// Why this exists: an agent's chat history is compacted/scrubbed, so a session
+// that diagnosed a crash loop or fixed a config left nothing an operator or a
+// later session could consult. `server_memories` only filled when the model
+// chose to call memory_write — voluntary, and usually skipped.
+//
+// Design constraints:
+//   - Derive everything from durable rows (messages + session), never from
+//     in-memory turn state: a stopped or crashed turn must distil the same way.
+//   - Never invent. The note is assembled from executed tool calls and the
+//     operator's own words, and says so when nothing was confirmed applied.
+//   - Redact before persisting: a distilled note becomes prompt context for
+//     every later session, so a leaked token would be re-injected forever.
+
+import type { Db } from "../db";
+import type { ChatMessage } from "@coalesce/shared";
+import { listMessages, getSession } from "../db/queries";
+import { TOOLS } from "../agent/tools";
+
+/** Tool names the registry marks destructive — they change the server. */
+const DESTRUCTIVE_TOOLS = new Set(
+  TOOLS.filter((t) => t.destructive).map((t) => String((t.schema.function as { name?: string }).name ?? ""))
+);
+
+/** Anything that can leave durable knowledge behind, destructive or not. */
+const EFFECTFUL_TOOLS = new Set([
+  ...DESTRUCTIVE_TOOLS,
+  "write_file",
+  "send_command",
+  "power",
+  "docs_write",
+  "memory_write",
+]);
+
+/** Tools whose whole point is learning something, even with no change applied. */
+const INVESTIGATIVE_TOOLS = new Set(["read_logs", "read_file", "files_tree", "fetch_files"]);
+
+const MIN_OPERATOR_CHARS = 12;
+const MAX_NOTE_CHARS = 2000;
+
+interface ToolCallRecord {
+  name: string;
+  ok: boolean;
+}
+
+/** Redact obvious credentials before a note is persisted as future context. */
+export function redact(text: string): string {
+  return (
+    text
+      // Bearer tokens / long opaque keys in prose or commands.
+      .replace(/\b(bearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi, "$1[redacted]")
+      // key=value / key: value pairs whose key looks secret-ish.
+      .replace(
+        /\b([A-Za-z0-9_]*(?:token|secret|password|passwd|api[_-]?key|client[_-]?key|authorization)[A-Za-z0-9_]*)\s*[:=]\s*("?)([^\s"',;]{6,})\2/gi,
+        "$1=$2[redacted]$2"
+      )
+      // Pterodactyl-style keys (ptlc_/ptla_) and long hex blobs.
+      .replace(/\bptl[ac]_[A-Za-z0-9]{20,}\b/g, "[redacted]")
+      .replace(/\b[A-Fa-f0-9]{40,}\b/g, "[redacted]")
+  );
+}
+
+/** Parse the persisted tool-result envelope; tolerate older/shorter shapes. */
+function toolResultOk(raw: string): boolean {
+  try {
+    const parsed = JSON.parse(raw) as { ok?: unknown };
+    return parsed.ok !== false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Pair each assistant tool-call envelope with the tool result that followed it.
+ * Assistant rows pack their tool calls into the content JSON (see packAssistant),
+ * so names come from there and are matched positionally to the tool rows.
+ */
+export function collectToolCalls(messages: ChatMessage[]): ToolCallRecord[] {
+  const out: ToolCallRecord[] = [];
+  const pending: string[] = [];
+  for (const m of messages) {
+    if (m.role === "assistant") {
+      try {
+        const packed = JSON.parse(m.content) as { tool_calls?: { function?: { name?: string } }[] };
+        const calls = Array.isArray(packed?.tool_calls) ? packed.tool_calls : [];
+        for (const c of calls) {
+          const name = c?.function?.name;
+          if (typeof name === "string") pending.push(name);
+        }
+      } catch {
+        // Plain assistant prose, not an envelope.
+      }
+    } else if (m.role === "tool") {
+      const name = pending.shift();
+      if (!name) continue;
+      out.push({ name, ok: toolResultOk(m.content) });
+    }
+  }
+  return out;
+}
+
+/** The operator's original request, skipping injected compaction summaries. */
+function operatorIntent(messages: ChatMessage[]): string {
+  const first = messages.find(
+    (m) => m.role === "user" && !m.content.trimStart().startsWith("# Conversation Summary")
+  );
+  return (first?.content ?? "").trim();
+}
+
+export interface DistilledNote {
+  content: string;
+  /** True when a server-changing call actually succeeded. */
+  changed: boolean;
+}
+
+/**
+ * Build the note for a finished turn, or null when there is nothing worth
+ * keeping. Pure: takes durable rows, returns text — no writes, no provider.
+ */
+export function distillNote(messages: ChatMessage[], outcome: string): DistilledNote | null {
+  const calls = collectToolCalls(messages);
+  const intent = operatorIntent(messages);
+  const effectful = calls.filter((c) => EFFECTFUL_TOOLS.has(c.name));
+  const changed = effectful.some((c) => c.ok);
+  const investigated = calls.some((c) => INVESTIGATIVE_TOOLS.has(c.name));
+
+  // Worth keeping if something took effect, something was investigated, or a
+  // change was attempted and failed — the last is the case a later session most
+  // needs to know, so it is never silently dropped.
+  if (!changed && !investigated && effectful.length === 0) return null;
+  if (intent.length < MIN_OPERATOR_CHARS) return null;
+
+  const names = (list: ToolCallRecord[]) => [...new Set(list.map((c) => c.name))];
+  const applied = names(effectful.filter((c) => c.ok));
+  const inspected = names(calls.filter((c) => INVESTIGATIVE_TOOLS.has(c.name)));
+  const failed = names(calls.filter((c) => !c.ok));
+
+  const lines = [`Outcome: ${outcome}`, `Operator asked: ${intent.slice(0, 400)}`];
+  if (applied.length) lines.push(`Server changes applied: ${applied.join(", ")}`);
+  if (inspected.length) lines.push(`Inspected with: ${inspected.join(", ")}`);
+  if (failed.length) lines.push(`Calls that failed: ${failed.join(", ")}`);
+  // Explicit rather than implied: an attempted-but-unconfirmed change must not
+  // read as a completed fix for the next session.
+  if (effectful.length && !changed) lines.push("No change was confirmed as applied.");
+
+  return { content: redact(lines.join("\n")).slice(0, MAX_NOTE_CHARS), changed };
+}
+
+export interface DistillDeps {
+  db: Db;
+  sessionId: string;
+  /** How the turn ended, recorded in the note (succeeded | interrupted | ...). */
+  outcome: string;
+}
+
+/**
+ * Persist the distilled note and an execution-log audit row for a finished turn.
+ * Returns the note, or null when the turn was not worth remembering.
+ *
+ * Callers invoke this once per run: `chat_runs` is the durable record that a
+ * turn ended, so a replayed run does not double-write.
+ */
+export function distillSession({ db, sessionId, outcome }: DistillDeps): DistilledNote | null {
+  const session = getSession(db, sessionId);
+  if (!session) return null;
+  // Visible rows only: compacted history was already summarized away.
+  const messages = listMessages(db, sessionId, true);
+  const note = distillNote(messages, outcome);
+  if (!note) return null;
+
+  const now = new Date().toISOString();
+  db.query(
+    "INSERT INTO server_memories (server_uuid, kind, content, created_at) VALUES (?, ?, ?, ?)"
+  ).run(session.serverUuid, "context", note.content, now);
+  // Chats previously wrote nothing here at all; this is the durable audit trail.
+  db.query(
+    "INSERT INTO execution_logs (server_uuid, task, summary, status, created_at) VALUES (?, ?, ?, ?, ?)"
+  ).run(
+    session.serverUuid,
+    `chat: ${session.title}`,
+    note.content.slice(0, 4000),
+    // Investigation-only turns are successful work too: "failed" would
+    // mislabel them in the operator-facing audit log.
+    "success",
+    now
+  );
+  return note;
+}
