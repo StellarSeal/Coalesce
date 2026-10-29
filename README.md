@@ -8,7 +8,6 @@
   [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%7C_React-24c8db?style=flat-square)](apps/desktop)
   [![Daemon](https://img.shields.io/badge/Daemon-Bun_%7C_TypeScript-fbf0df?style=flat-square)](apps/daemon)
   [![Database](https://img.shields.io/badge/Memory-SQLite_WAL-003b57?style=flat-square)](apps/daemon/src/db)
-  [![License](https://img.shields.io/badge/License-MIT-16a34a?style=flat-square)](LICENSE)
 </div>
 
 ---
@@ -16,7 +15,7 @@
 **Coalesce** is an autonomous desktop agent for Windows engineered to maintain, investigate, and repair remote Pterodactyl-managed Minecraft servers. It pairs an autonomous agentic loop with server-specific persistent memory, reading live server logs and stack traces, diagnosing performance anomalies and crash loops, synthesizing local configuration or plugin patches, and deploying validated remediation payloads directly to remote server nodes.
 
 > [!NOTE]
-> **Active Alpha Development:** Coalesce is currently in `v2026.10-alpha`. The core loop is operational end to end: an installable Windows desktop app with a bundled daemon sidecar and auto-updates, authenticated loopback IPC, streaming agent chat with approval gates on destructive actions, persistent SQLite memory, and full Pterodactyl power, command, and file control — covered by e2e tests across desktop, daemon, and agent. Interfaces and schemas may still shift between releases.
+> **Active Alpha Development:** Coalesce is currently in `v2026.10-alpha`. The core loop is operational end to end: an installable Windows desktop app with a bundled daemon sidecar and auto-updates, authenticated loopback IPC, streaming agent chat with approval gates on destructive actions, persistent SQLite memory, and full Pterodactyl power, command, and file control — with unit tests for the daemon and desktop engines, run in CI. Interfaces and schemas may still shift between releases.
 
 ---
 
@@ -26,8 +25,8 @@
 - **Autonomous Investigation & Patching Loop:** Evaluates real-time server log streams, diagnoses TPS degradation, exceptions, and exploit attempts, and formulates verifiable remediation patches.
 - **Persistent Server-Specific Memory:** Embedded SQLite store with WAL mode preserving contextual knowledge chunks, recurring anomaly patterns, historical bug-fix patches, and action audits across sessions.
 - **Remote Pterodactyl Infrastructure Control:** Direct client API integration covering remote server state (start, stop, restart, kill), command dispatch, and remote filesystem read/write operations.
-- **Backend Agent Mirroring:** 1:1 conversations with installed CLI agents (Goose, Antigravity) over ACP stdio — every Coalesce chat maps to one backend session, executed in an isolated `chats/<sessionId>` workspace and purged on delete; the Coalesce context prefix is injected on the first turn only.
-- **Hardened Security & Credential Isolation:** Payloads protected via `jose` HS256 JWT encryption with zero plaintext token exposure, leveraging Windows Credential Manager for local secret storage. Desktop↔daemon IPC uses a per-run bearer token that never touches disk.
+- **Backend Agent Mirroring:** 1:1 conversations with installed CLI agents (Goose and OpenCode are verified; Claude, Codex and Crush are detected but disabled until their launch flags are verified) via headless runs. A model must be chosen explicitly — every Coalesce chat maps to one backend session, executed in an isolated `chats/<sessionId>` workspace and purged on delete; the Coalesce context prefix is injected on the first turn only.
+- **Hardened Security & Credential Isolation:** Tokens signed (not encrypted) with `jose` HS256 JWTs, with zero plaintext token exposure, leveraging Windows Credential Manager for local secret storage. Desktop↔daemon IPC uses a per-run bearer token that never touches disk.
 - **Self-Cleaning Daemon Lifecycle:** The bundled sidecar is tied to the app's lifetime three ways — a Windows job object (kill-on-close), a parent watchdog (daemon polls the desktop PID and self-terminates), and IPC port reclaim (stale sidecars are terminated before spawn) — so an orphaned daemon can never hold the loopback port against the next run.
 - **Branded Installers:** One-command production bundles (`bun run installer`) emit a custom NSIS `.exe` and WiX `.msi` with Coalesce-branded welcome wizards, plus SHA256 checksums.
 
@@ -42,7 +41,7 @@ Interactive visualization: [`public/images/architecture.html`](public/images/arc
 | Workspace Package | Role | Technology Stack |
 | :--- | :--- | :--- |
 | **`apps/desktop`** | Windows desktop interface, server status dashboard, task triggers, and operator chat | Tauri v2, React 19, TypeScript, Vite 7 |
-| **`apps/daemon`** | Autonomous reasoning loop, Pterodactyl client, SQLite memory store, and JWT encryption | Bun, TypeScript, `bun:sqlite`, `jose` |
+| **`apps/daemon`** | Autonomous reasoning loop, Pterodactyl client, SQLite memory store, and JWT signing | Bun, TypeScript, `bun:sqlite`, `jose` |
 | **`shared`** | Canonical data models, server profiles, memory records, execution logs, and task contracts | TypeScript |
 
 ---
@@ -80,8 +79,9 @@ Direct interface with Pterodactyl client endpoints:
 - Inter-process communication and local payloads are signed and verified using HS256 JWTs via `jose`.
 
 ### 4. Backend Agent Bridge (`apps/daemon/src/agent`)
-- Detects installed agent CLIs (Goose, Antigravity) and drives them over ACP stdio JSON-RPC 2.0.
-- Conversations mirror 1:1: one Coalesce chat = one backend session, bound in SQLite (`agent_links`) and executed inside the server workspace's `chats/<sessionId>` directory.
+- Detects installed agent CLIs. Goose and OpenCode run headless (prompt on stdin, streamed output); Claude, Codex and Crush are shown as unsupported until verified. ACP is used only to delete a Goose session.
+- CLI turns are restricted per turn: Goose runs with only the Coalesce MCP extension, OpenCode runs with host shell and edit denied, and destructive Coalesce MCP calls ask the operator for exact approval.
+- Conversations mirror 1:1: one Coalesce chat = one backend session, bound in SQLite (`agent_cli`, `agent_ref` and `agent_model` on `chat_sessions`) and executed inside the server workspace's `chats/<sessionId>` directory.
 - Deleting a chat (or server) purges the mirrored backend session; the Coalesce context prefix rides only the first turn of a conversation.
 
 ---
@@ -126,7 +126,6 @@ Portions of Coalesce are developed with the aid of AI coding assistants. All AI-
 
 ---
 
-## License & Credits
+## Credits
 
-- Coalesce is licensed under the **[MIT License](LICENSE)**.
 - Developed by the **LUCKYVN-NETWORK** team for automated Minecraft server operations and maintenance.
