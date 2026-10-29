@@ -23,10 +23,11 @@ export class ConsoleStream {
 
   async start(): Promise<void> {
     const { token, socket } = await this.client.getWebsocketToken(this.uuid);
-    const ws = new WebSocket(socket);
+    // Wings may enforce the panel origin; Bun's client sends none by default.
+    // ponytail: Origin header added but NOT yet exercised against live wings (panel
+    // was unreachable when written); confirm "auth success" arrives, else relay via Bun.serve.
+    const ws = new WebSocket(socket, { headers: { Origin: this.client.origin } } as unknown as string[]);
     this.ws = ws;
-    // ponytail: Bun WS client sends no Origin header; wings may enforce panel origin.
-    // If rejected, route via local proxy or Bun.serve relay — untested against live wings.
     ws.addEventListener("open", () => ws.send(JSON.stringify({ event: "auth", args: [token] })));
     ws.addEventListener("message", (ev) => this.handle(String(ev.data)));
     ws.addEventListener("close", () => {

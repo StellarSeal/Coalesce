@@ -18,6 +18,11 @@ export class PterodactylClient {
     private clientToken: string // "ptlc_..." client API key
   ) {}
 
+  /** Panel origin (scheme://host[:port]) for the console WebSocket Origin header. */
+  get origin(): string {
+    return new URL(this.panelUrl).origin;
+  }
+
   private async req<T = unknown>(path: string, init?: RequestInit): Promise<T> {
     const res = await fetch(`${this.panelUrl}/api/client${path}`, {
       ...init,
