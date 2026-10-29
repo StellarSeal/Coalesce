@@ -39,7 +39,7 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
     CREATE TABLE IF NOT EXISTS server_memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       server_uuid TEXT NOT NULL REFERENCES servers(uuid),
-      kind TEXT NOT NULL CHECK (kind IN ('bugfix','anomaly','context')),
+      kind TEXT NOT NULL CHECK (kind IN ('bugfix','anomaly','context','session')),
       content TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
@@ -48,7 +48,7 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
       server_uuid TEXT NOT NULL REFERENCES servers(uuid),
       task TEXT NOT NULL,
       summary TEXT NOT NULL,
-      status TEXT NOT NULL CHECK (status IN ('success','failed','rolled_back')),
+      status TEXT NOT NULL CHECK (status IN ('success','failed','rolled_back','investigated','interrupted')),
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_memories_server ON server_memories(server_uuid);
@@ -139,6 +139,7 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
   if (!sessCols.some((c) => c.name === "agent_model")) {
     db.query("ALTER TABLE chat_sessions ADD COLUMN agent_model TEXT").run();
   }
+  migrate(db);
   // Orphan cleanup (idempotent): legacy rows from the FK-off era cannot survive
   // enforcement — remove them before the flag goes on.
   db.exec(`
@@ -199,4 +200,70 @@ function attachValidated(db: Database, path: string): Database {
   }
   db.exec("PRAGMA foreign_keys = ON;");
   return db;
+}
+
+const SCHEMA_VERSION = 1;
+
+function tableSql(db: Database, name: string): string {
+  const row = db
+    .query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(name) as { sql?: string } | null;
+  return row?.sql ?? "";
+}
+
+/**
+ * Rebuild `table` with a widened CHECK. SQLite cannot alter a constraint, so the
+ * stored DDL is rewritten (old list -> new list) and the rows are copied across.
+ * Reusing the stored DDL keeps the CREATE TABLE above the single source of truth.
+ */
+function widenCheck(db: Database, table: string, oldTail: string, newTail: string, index: string): void {
+  const ddl = tableSql(db, table);
+  const widened = ddl.replace(oldTail, newTail);
+  if (widened === ddl) throw new Error(`cannot widen ${table}: unexpected DDL`);
+  db.exec(`ALTER TABLE ${table} RENAME TO ${table}_v0;`);
+  db.exec(widened);
+  db.exec(`INSERT INTO ${table} SELECT * FROM ${table}_v0;`);
+  db.exec(`DROP TABLE ${table}_v0;`);
+  db.exec(index);
+}
+
+/**
+ * Versioned schema steps (PRAGMA user_version). Each step also checks the stored
+ * DDL, so a database that is already current (fresh install) is a no-op.
+ *   v1: server_memories.kind gains 'session'; execution_logs.status gains
+ *       'investigated' and 'interrupted'.
+ * Runs only on the daemon's owner path; the MCP attachment never migrates.
+ */
+function migrate(db: Database): void {
+  const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
+  if (user_version >= SCHEMA_VERSION) return;
+  // Enforcement must be off while a table is dropped and recreated, and the
+  // pragma is silently ignored inside a transaction.
+  db.exec("PRAGMA foreign_keys = OFF;");
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    if (!tableSql(db, "server_memories").includes("'session'")) {
+      widenCheck(
+        db,
+        "server_memories",
+        "'context')",
+        "'context','session')",
+        "CREATE INDEX IF NOT EXISTS idx_memories_server ON server_memories(server_uuid);"
+      );
+    }
+    if (!tableSql(db, "execution_logs").includes("'investigated'")) {
+      widenCheck(
+        db,
+        "execution_logs",
+        "'rolled_back')",
+        "'rolled_back','investigated','interrupted')",
+        "CREATE INDEX IF NOT EXISTS idx_execlogs_server ON execution_logs(server_uuid);"
+      );
+    }
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+    db.exec("COMMIT;");
+  } catch (e) {
+    db.exec("ROLLBACK;");
+    throw e;
+  }
 }

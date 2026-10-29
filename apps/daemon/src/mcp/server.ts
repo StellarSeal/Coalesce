@@ -13,6 +13,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { initDb } from "../db";
+import { promptMemories } from "../db/queries";
 import { PterodactylClient } from "../api/pterodactyl";
 import { ConsoleStream } from "../api/console-ws";
 import { getSecret } from "../security/secrets";
@@ -152,9 +153,11 @@ tool(
   "Read persisted Coalesce memories for a server (past bugfixes, anomalies, context).",
   { uuid },
   async (a) => {
-    const rows = db
-      .query("SELECT kind, content, created_at FROM server_memories WHERE server_uuid = ? ORDER BY id DESC LIMIT 50")
-      .all(String(a.uuid));
+    const rows = promptMemories(db, String(a.uuid), 10, 40).map((m) => ({
+      kind: m.kind,
+      content: m.content,
+      created_at: m.createdAt,
+    }));
     return rows.length ? JSON.stringify(rows, null, 2) : "(no memories)";
   }
 );

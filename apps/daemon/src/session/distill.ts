@@ -15,7 +15,7 @@
 //     every later session, so a leaked token would be re-injected forever.
 
 import type { Db } from "../db";
-import type { ChatMessage } from "@coalesce/shared";
+import type { ChatMessage, ExecutionStatus } from "@coalesce/shared";
 import { listMessages, getSession } from "../db/queries";
 import { TOOLS } from "../agent/tools";
 
@@ -113,6 +113,19 @@ export interface DistilledNote {
   content: string;
   /** True when a server-changing call actually succeeded. */
   changed: boolean;
+  /** What the audit log records; see turnStatus. */
+  status: ExecutionStatus;
+}
+
+/**
+ * The audit status for a finished turn. Stopped and failed turns say so even if
+ * a change landed; the note text still lists what was applied.
+ */
+export function turnStatus(outcome: string, changed: boolean, attempted: boolean): ExecutionStatus {
+  if (outcome === "interrupted") return "interrupted";
+  if (outcome === "failed") return "failed";
+  if (changed) return "success";
+  return attempted ? "failed" : "investigated";
 }
 
 /**
@@ -145,7 +158,11 @@ export function distillNote(messages: ChatMessage[], outcome: string): Distilled
   // read as a completed fix for the next session.
   if (effectful.length && !changed) lines.push("No change was confirmed as applied.");
 
-  return { content: redact(lines.join("\n")).slice(0, MAX_NOTE_CHARS), changed };
+  return {
+    content: redact(lines.join("\n")).slice(0, MAX_NOTE_CHARS),
+    changed,
+    status: turnStatus(outcome, changed, effectful.length > 0),
+  };
 }
 
 export interface DistillDeps {
@@ -173,7 +190,7 @@ export function distillSession({ db, sessionId, outcome }: DistillDeps): Distill
   const now = new Date().toISOString();
   db.query(
     "INSERT INTO server_memories (server_uuid, kind, content, created_at) VALUES (?, ?, ?, ?)"
-  ).run(session.serverUuid, "context", note.content, now);
+  ).run(session.serverUuid, "session", note.content, now);
   // Chats previously wrote nothing here at all; this is the durable audit trail.
   db.query(
     "INSERT INTO execution_logs (server_uuid, task, summary, status, created_at) VALUES (?, ?, ?, ?, ?)"
@@ -181,9 +198,7 @@ export function distillSession({ db, sessionId, outcome }: DistillDeps): Distill
     session.serverUuid,
     `chat: ${session.title}`,
     note.content.slice(0, 4000),
-    // Investigation-only turns are successful work too: "failed" would
-    // mislabel them in the operator-facing audit log.
-    "success",
+    note.status,
     now
   );
   return note;

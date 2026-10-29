@@ -436,3 +436,26 @@ export function addAccessPoint(db: Db, input: AddAccessPointInput): PteroAccessP
 export function deleteAccessPoint(db: Db, id: number): boolean {
   return db.query("DELETE FROM ptero_access_points WHERE id = ?").run(id).changes > 0;
 }
+
+export interface PromptMemory {
+  id: number;
+  kind: string;
+  content: string;
+  createdAt: string;
+}
+
+/**
+ * Memories for a prompt, newest first, with separate budgets. Distilled session
+ * notes are frequent and verbose; sharing one LIMIT with operator-curated
+ * memories (bugfix, anomaly, context) would let a busy week evict every bugfix.
+ */
+export function promptMemories(db: Db, uuid: string, sessionLimit = 5, otherLimit = 25): PromptMemory[] {
+  const read = (cmp: "=" | "!=", n: number) =>
+    db
+      .query(
+        `SELECT id, kind, content, created_at AS createdAt FROM server_memories
+         WHERE server_uuid = ? AND kind ${cmp} 'session' ORDER BY id DESC LIMIT ?`
+      )
+      .all(uuid, n) as PromptMemory[];
+  return [...read("=", sessionLimit), ...read("!=", otherLimit)].sort((a, b) => b.id - a.id);
+}

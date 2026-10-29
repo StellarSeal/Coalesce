@@ -9,7 +9,8 @@ export interface ServerProfile {
   credentialsRef: string; // Windows Credential Manager entry key, never a raw token
 }
 
-export type MemoryKind = "bugfix" | "anomaly" | "context";
+/** "session" is written only by the daemon's post-turn distillation. */
+export type MemoryKind = "bugfix" | "anomaly" | "context" | "session";
 
 export interface ServerMemory {
   id: number;
@@ -19,7 +20,7 @@ export interface ServerMemory {
   createdAt: string; // ISO 8601
 }
 
-export type ExecutionStatus = "success" | "failed" | "rolled_back";
+export type ExecutionStatus = "success" | "failed" | "rolled_back" | "investigated" | "interrupted";
 
 export interface ExecutionLog {
   id: number;

@@ -21,6 +21,7 @@ import {
   createRun,
   finishRun,
   reconcileInterruptedToolCalls,
+  promptMemories,
 } from "../db/queries";
 import { readSetup, listDocs, readDoc, type Workspace } from "../workspace";
 import { scanSkills, skillsCatalog } from "../skills";
@@ -150,9 +151,7 @@ export function buildSessionSystemPrompt(db: Db, ws: Workspace, uuid: string): s
     .map((d) => `# ${d}\n${readDoc(ws, d) ?? ""}`)
     .join("\n\n")
     .slice(0, 8000);
-  const memories = db
-    .query("SELECT kind, content FROM server_memories WHERE server_uuid = ? ORDER BY id DESC LIMIT 30")
-    .all(uuid) as { kind: string; content: string }[];
+  const memories = promptMemories(db, uuid);
   return [
     "You are Coalesce, an autonomous Minecraft server operations agent in a chat session.",
     "Workflow: inspect (files_tree) → fetch only relevant files (fetch_files) → diagnose → backup_create before write_file → verify (send_command/read_logs) → persist learnings (docs_write, memory_write).",

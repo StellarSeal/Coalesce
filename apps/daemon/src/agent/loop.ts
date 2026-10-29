@@ -6,7 +6,7 @@ import type { Provider } from "./provider";
 import type { ToolCtx } from "./tools";
 import { runTool, toolSchemas, toolCatalog } from "./tools";
 import { emitAgentEvent } from "./events";
-import { getContextSettings } from "../db/queries";
+import { getContextSettings, promptMemories } from "../db/queries";
 import { TARGET_POLICY, targetLine } from "./policy";
 import { scanSkills, skillsCatalog } from "../skills";
 import { readSetup, type Workspace } from "../workspace";
@@ -128,15 +128,8 @@ export interface LoopDeps {
   ctx: ToolCtx;
 }
 
-interface MemoryRow {
-  kind: string;
-  content: string;
-}
-
 export function buildSystemPrompt(db: Db, uuid: string, ws?: Workspace): string {
-  const memories = db
-    .query("SELECT kind, content FROM server_memories WHERE server_uuid = ? ORDER BY id DESC LIMIT 30")
-    .all(uuid) as MemoryRow[];
+  const memories = promptMemories(db, uuid);
   const memoryBlock = memories.length
     ? memories.map((m) => `- [${m.kind}] ${m.content}`).join("\n")
     : "(no prior memories)";

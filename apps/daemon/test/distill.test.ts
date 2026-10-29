@@ -182,7 +182,7 @@ describe("distillSession persistence", () => {
 
     const memories = db.query("SELECT kind, content FROM server_memories").all() as { kind: string; content: string }[];
     expect(memories).toHaveLength(1);
-    expect(memories[0].kind).toBe("context");
+    expect(memories[0].kind).toBe("session");
     expect(memories[0].content).toContain("crash looping");
 
     const logs = db.query("SELECT task, status FROM execution_logs").all() as { task: string; status: string }[];
