@@ -44,3 +44,8 @@ test("a non-404 failure is not masked by the fallback", async () => {
   await expect(new PterodactylClient("http://p", "k").listServers()).rejects.toThrow(/403/);
   expect(seen.length).toBe(1);
 });
+
+test("a 204 write response with no body resolves instead of throwing", async () => {
+  globalThis.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
+  await expect(new PterodactylClient("http://p", "k").writeFile("8e51b8e8", "a.txt", "x")).resolves.toBeNull();
+});

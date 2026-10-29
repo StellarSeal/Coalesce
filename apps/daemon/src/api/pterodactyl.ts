@@ -30,7 +30,9 @@ export class PterodactylClient {
       },
     });
     if (!res.ok) throw new Error(`Pterodactyl ${path}: ${res.status} ${await res.text()}`);
-    return res.json() as Promise<T>;
+    // Mutations answer 204 with no body; res.json() would throw on a write that succeeded.
+    const text = await res.text();
+    return (text ? JSON.parse(text) : null) as T;
   }
 
   /**
