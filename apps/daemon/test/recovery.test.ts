@@ -2,15 +2,15 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initDb } from "../../apps/daemon/src/db";
+import { initDb } from "../src/db";
 import {
   addMessage, createRun, createSession, finishRun, listMessages,
   reconcileInterruptedToolCalls, setContextSettings, upsertServer,
-} from "../../apps/daemon/src/db/queries";
-import { runSessionTurn } from "../../apps/daemon/src/session";
-import { openWorkspace } from "../../apps/daemon/src/workspace";
-import type { Provider } from "../../apps/daemon/src/agent/provider";
-import type { ToolCtx } from "../../apps/daemon/src/agent/tools";
+} from "../src/db/queries";
+import { runSessionTurn } from "../src/session";
+import { openWorkspace } from "../src/workspace";
+import type { Provider } from "../src/agent/provider";
+import type { ToolCtx } from "../src/agent/tools";
 
 const envelope = (...ids: string[]) => JSON.stringify({ text: null, tool_calls: ids.map(id => ({
   id, type: "function", function: { name: "write_file", arguments: "{}" },

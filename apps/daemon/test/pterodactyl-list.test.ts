@@ -15,7 +15,7 @@ function panel(rootList: boolean, seen: string[]) {
     seen.push(path);
     const ok = rootList ? path === "/api/client" : path === "/api/client/servers";
     return new Response(ok ? JSON.stringify(list) : '{"errors":[]}', { status: ok ? 200 : 404 });
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
 }
 
 for (const rootList of [true, false]) {
@@ -40,12 +40,12 @@ test("a non-404 failure is not masked by the fallback", async () => {
   globalThis.fetch = (async (url: string | URL) => {
     seen.push(String(url));
     return new Response("denied", { status: 403 });
-  }) as typeof fetch;
+  }) as unknown as typeof fetch;
   await expect(new PterodactylClient("http://p", "k").listServers()).rejects.toThrow(/403/);
   expect(seen.length).toBe(1);
 });
 
 test("a 204 write response with no body resolves instead of throwing", async () => {
-  globalThis.fetch = (async () => new Response(null, { status: 204 })) as typeof fetch;
+  globalThis.fetch = (async () => new Response(null, { status: 204 })) as unknown as typeof fetch;
   await expect(new PterodactylClient("http://p", "k").writeFile("8e51b8e8", "a.txt", "x")).resolves.toBeNull();
 });

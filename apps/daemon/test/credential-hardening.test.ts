@@ -2,8 +2,8 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertPublicCredentialTarget, storeRawCredential, readRawCredential } from "../../apps/daemon/src/security/credentials";
-import { getSecret, storeSecret } from "../../apps/daemon/src/security/secrets";
+import { assertPublicCredentialTarget, storeRawCredential, readRawCredential } from "../src/security/credentials";
+import { getSecret, storeSecret } from "../src/security/secrets";
 
 test("public credential aliases cannot address the signing key", async () => {
   for (const target of ["coalesce/jwt-secret", "coalesce_jwt-secret", "COALESCE_JWT-SECRET"]) {
