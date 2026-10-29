@@ -88,12 +88,10 @@ export function redactArgs(args: string, limit = 200): string {
     const p = JSON.parse(args);
     if (p === null || typeof p !== "object") return truncate(args, limit);
     const SECRET_KEY = /(?:key|token|secret|password|credential)/i;
-    const mask = (v: unknown, depth: number): void => {
-      // ponytail: depth bound 4 — deeper arg structures pass through unmasked;
-      // raise it if real tool schemas nest deeper than this.
-      if (depth > 4 || v === null || typeof v !== "object") return;
+    const mask = (v: unknown): void => {
+      if (v === null || typeof v !== "object") return;
       if (Array.isArray(v)) {
-        for (const el of v) mask(el, depth + 1);
+        for (const el of v) mask(el);
         return;
       }
       const o = v as Record<string, unknown>;
@@ -102,11 +100,11 @@ export function redactArgs(args: string, limit = 200): string {
         if (SECRET_KEY.test(k) && val !== null && val !== undefined && typeof val !== "object") {
           o[k] = "\u2022\u2022\u2022";
         } else {
-          mask(val, depth + 1);
+          mask(val);
         }
       }
     };
-    mask(p, 0);
+    mask(p);
     return truncate(JSON.stringify(p), limit);
   } catch {
     return truncate(args, limit);
