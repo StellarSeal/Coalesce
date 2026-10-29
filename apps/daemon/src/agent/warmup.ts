@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_CLIS, detectAgents, runCliAgent } from "./detect";
+import { sessionArgs, resolveRef, deleteBackendSession } from "./cli-session";
 import { checkProviderConnection } from "./index";
 import { getSecret } from "../security/secrets";
 import { listServers } from "../db/queries";
@@ -48,16 +49,23 @@ export async function warmupCli(db: Db, cli: string, model?: string): Promise<Wa
     return record(`cli:${cli}`, { ok: false, detail: `${def.name} has no stdin transport — operational mode disabled`, at: Date.now() });
   }
   // Throwaway cwd: the probe must never run in the daemon or a server workspace.
-  // ponytail: the probe leaves one throwaway backend session per CLI per start
-  // (CLIs have no headless no-session mode); acceptable noise, prune in the CLI UI.
+  // The probe creates a named backend session (CLIs have no no-session mode);
+  // it is deleted afterwards, best-effort.
+  const probeId = `warmup-${cli}-${Date.now()}`;
   const scratch = mkdtempSync(join(tmpdir(), "coalesce-warmup-"));
   try {
-    const reply = await runCliAgent(cli, "Reply with exactly: pong", model, 60_000, undefined, [], scratch);
+    const reply = await runCliAgent(cli, "Reply with exactly: pong", model, 60_000, undefined, sessionArgs(cli, probeId, null), scratch);
     const text = reply.trim();
     return record(`cli:${cli}`, { ok: text.length > 0, detail: text.slice(0, 80) || "empty reply", at: Date.now() });
   } catch (e) {
     return record(`cli:${cli}`, { ok: false, detail: e instanceof Error ? e.message : String(e), at: Date.now() });
   } finally {
+    try {
+      const ref = await resolveRef(cli, probeId, scratch);
+      if (ref) await deleteBackendSession(cli, ref, scratch);
+    } catch (e) {
+      logger.error("warmup probe session not deleted", { cli, detail: e instanceof Error ? e.message : String(e) });
+    }
     rmSync(scratch, { recursive: true, force: true });
   }
 }
