@@ -20,4 +20,16 @@ jobs:
       - name: Typecheck daemon
         run: cd apps/daemon && node ../../node_modules/typescript/bin/tsc --noEmit
 
-  # ponytail: tauri build job (windows runner, rust toolchain) — add when src-tauri lands (Increment 4).
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: oven-sh/setup-bun@v2
+      - run: npm ci
+      - run: npm test
+
+  # ponytail: tauri build job (rust toolchain) - add when src-tauri lands.

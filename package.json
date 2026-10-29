@@ -9,6 +9,7 @@
   "scripts": {
     "daemon": "npm run dev -w apps/daemon",
     "desktop": "npm run dev -w apps/desktop",
-    "installer": "npm run installer -w apps/desktop"
+    "installer": "npm run installer -w apps/desktop",
+    "test": "npm test -w apps/daemon && npm test -w apps/desktop"
   }
 }
