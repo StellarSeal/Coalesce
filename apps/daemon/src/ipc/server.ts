@@ -15,7 +15,7 @@ import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSet
 import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt, updateContextTokens, maybeAutoTitle } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
-import { boundaryArgs, boundaryDisclosure } from "../agent/boundary";
+import { turnBoundary } from "../agent/boundary";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
@@ -441,7 +441,9 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 // Inject context once per backend conversation, including recovered pending bindings.
                 // The disclosure rides along on every turn, not just the first:
                 // a resumed backend conversation must keep stating its boundary.
-                const disclosure = boundaryDisclosure(cli);
+                const profile = getServer(deps.db, session.serverUuid)!;
+                const boundary = turnBoundary(cli, { panelUrl: profile.panelUrl, credentialsRef: profile.credentialsRef, serverUuid: session.serverUuid, runId: session.id });
+                const disclosure = boundary.disclosure;
                 const prompt = ref
                   ? `${disclosure ? disclosure + "\n\n" : ""}${body.content}`
                   : `${buildCliContextPrefix(session.serverUuid, readSetup(ws))}${disclosure ? "\n\n" + disclosure : ""}\n\n[Task]\n${body.content}`;
@@ -467,8 +469,9 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                       }
                     },
                     // Restriction flags precede the continuity flags.
-                    [...boundaryArgs(cli), ...sessionArgs(cli, session.id, ref)],
-                    cwd
+                    [...boundary.argv, ...sessionArgs(cli, session.id, ref)],
+                    cwd,
+                    boundary.env
                   );
                 } catch (e) {
                   // Durable failure record: after a reload a vanished reply is

@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS, toolCatalog, destructiveToolNames } from "../src/agent/tools";
 import { MCP_TOOLS, parseMcpRegistry, renderCatalog } from "../src/agent/mcp-catalog";
-import { buildCliContextPrefix } from "../src/agent/policy";
-import { CLI_BOUNDARIES, boundaryArgs, boundaryDisclosure, isGated } from "../src/agent/boundary";
+import { buildCliContextPrefix, absentNativeTools } from "../src/agent/policy";
+import { turnBoundary } from "../src/agent/boundary";
 
 describe("native tool catalog", () => {
   test("lists every registered tool exactly once", () => {
@@ -62,7 +62,7 @@ describe("MCP tool catalog", () => {
   test("renders a block that names gated tools", () => {
     const block = renderCatalog();
     expect(block).toContain("power");
-    expect(block).toContain("BLOCKED unless the operator enabled destructive MCP access");
+    expect(block).toContain("needs operator approval");
   });
 });
 
@@ -83,30 +83,56 @@ describe("CLI context prefix", () => {
 });
 
 describe("CLI execution boundary", () => {
-  test("opencode relies on its own default-deny permission system", () => {
-    // --auto would disable the gate, so it must never appear.
-    expect(boundaryArgs("opencode")).not.toContain("--auto");
-    expect(isGated("opencode")).toBe(true);
+  const input = { panelUrl: "http://panel.test/", credentialsRef: "ptero/panel.test/client", dbPath: "C:/db/coalesce.db", runId: "run-1", serverUuid: "uuid-1" };
+
+  test("goose is isolated to a named MCP-only extension without the panel key", () => {
+    const b = turnBoundary("goose", { ...input, mcpExe: "C:/bin/coalesce-mcp.exe" });
+    expect(b.gated).toBe(true);
+    expect(b.mechanism).toBe("extension-isolation");
+    expect(b.argv).toEqual(["--no-profile", "--with-extension", "coalesce:C:/bin/coalesce-mcp.exe"]);
+    expect(b.env.COALESCE_CRED_REF).toBe("ptero/panel.test/client");
+    expect(b.env.COALESCE_PANEL_URL).toBe("http://panel.test");
+    expect(b.env.COALESCE_RUN_ID).toBe("run-1");
+    expect(JSON.stringify(b)).not.toMatch(/PTERO_KEY|ptlc_/);
+    expect(b.disclosure).not.toContain("no per-tool approval prompt");
   });
 
-  test("goose is reported as ungated rather than faked", () => {
-    // goose has no permission flag, and --no-profile would strip its extensions
-    // because the Coalesce MCP server is not registered in its config.
-    expect(isGated("goose")).toBe(false);
-    expect(boundaryArgs("goose")).toEqual([]);
-    expect(boundaryDisclosure("goose")).toContain("no per-tool approval prompt");
+  test("goose without a usable MCP exe is reported ungated, not faked", () => {
+    for (const mcpExe of [null, "C:/Program Files/x/coalesce-mcp.exe"]) {
+      const b = turnBoundary("goose", { ...input, mcpExe });
+      expect(b.gated).toBe(false);
+      expect(b.argv).toEqual([]);
+      expect(b.env).toEqual({});
+    }
+  });
+
+  test("opencode denies host shell, edit and external directories per run", () => {
+    const b = turnBoundary("opencode", input);
+    expect(b.gated).toBe(true);
+    expect(b.argv).not.toContain("--auto");
+    expect(JSON.parse(b.env.OPENCODE_PERMISSION)).toEqual({ bash: "deny", edit: "deny", external_directory: "deny" });
   });
 
   test("an unknown CLI is not presented as gated", () => {
-    expect(isGated("some-future-cli")).toBe(false);
-    expect(boundaryArgs("some-future-cli")).toEqual([]);
-    expect(boundaryDisclosure("some-future-cli")).toBe("");
+    const b = turnBoundary("some-future-cli", input);
+    expect(b.gated).toBe(false);
+    expect(b.argv).toEqual([]);
+    expect(b.disclosure.length).toBeGreaterThan(20);
   });
+});
 
-  test("every boundary carries a disclosure so the model is never silent", () => {
-    for (const [id, b] of Object.entries(CLI_BOUNDARIES)) {
-      expect(b.disclosure.length).toBeGreaterThan(20);
-      expect(boundaryDisclosure(id)).toBe(b.disclosure);
+describe("CLI prefix names tools a CLI lacks", () => {
+  test("native-only tools are listed with MCP substitutes, computed from the registries", () => {
+    const mcp = new Set(MCP_TOOLS.map((t) => t.name));
+    const absent = absentNativeTools();
+    expect(absent.length).toBeGreaterThan(0);
+    for (const a of absent) {
+      expect(mcp.has(a.name)).toBe(false);
+      if (a.substitute) expect(mcp.has(a.substitute)).toBe(true);
     }
+    expect(absent.find((a) => a.name === "write_file")?.substitute).toBe("file_write");
+    const prefix = buildCliContextPrefix("uuid-1", {});
+    expect(prefix).toContain("Not available to you");
+    expect(prefix).toContain("write_file -> use file_write");
   });
 });

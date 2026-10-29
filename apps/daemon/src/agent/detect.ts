@@ -252,7 +252,9 @@ export async function runCliAgent(
   /** Backend session continuity flags (see cli-session.ts), appended last. */
   extraArgs: string[] = [],
   /** Server conversation folder, never the daemon/development working directory. */
-  cwd?: string
+  cwd?: string,
+  /** Per-turn env added after credential scrubbing (boundary settings; never the panel key). */
+  extraEnv: Record<string, string> = {}
 ): Promise<string> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
@@ -293,11 +295,14 @@ const scrubbedEnv = (): Record<string, string> => {
       : [...base]; // copy: pushing onto def.stdinArgs leaked flags across turns
   if (def.streamJson) args.push("--output-format", "stream-json");
   args.push(...extraArgs);
-  const proc = Bun.spawn(["cmd", "/c", resolved, ...args], {
+  // .exe spawns directly: cmd /c mangles a spaced exe path combined with a spaced arg
+  // ('C:\Program' is not recognized). Only .cmd/.bat shims need the shell.
+  const argv = /\.(cmd|bat)$/i.test(resolved) ? ["cmd", "/c", resolved, ...args] : [resolved, ...args];
+  const proc = Bun.spawn(argv, {
     stdout: "pipe",
     stderr: "pipe",
     stdin: "pipe",
-    env: scrubbedEnv(),
+    env: { ...scrubbedEnv(), ...extraEnv },
     cwd,
   });
   let timedOut = false;

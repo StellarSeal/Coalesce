@@ -178,6 +178,7 @@ function attachValidated(db: Database, path: string): Database {
     "ptero_access_points",
     "app_settings",
     "chat_runs",
+    "tool_approvals",
   ];
   const tables = new Set(
     (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name)

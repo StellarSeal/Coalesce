@@ -136,7 +136,7 @@ export function buildSystemPrompt(db: Db, uuid: string, ws?: Workspace): string 
   const setup = ws ? readSetup(ws) : {};
   return [
     "You are Coalesce, an autonomous Minecraft server operations agent.",
-    "Workflow: inspect (files_tree) → fetch only relevant files (fetch_files) → diagnose → backup_create before write_file → verify (send_command/read_logs) → persist learnings (docs_write, memory_write).",
+    "Workflow: inspect (files_tree) → fetch only relevant files (fetch_files) → diagnose → fetch_files the target before write_file → verify (send_command/read_logs) → persist learnings (docs_write, memory_write).",
     "Destructive tools are blocked unless the operator confirmed the task. If blocked, finish with an explanation instead.",
     toolCatalog(),
     "After patching, ALWAYS verify: apply, reload/restart if needed, read fresh logs, confirm the error is gone.",

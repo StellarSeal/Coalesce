@@ -1,77 +1,107 @@
-// CLI execution boundary (N2b, operator chose Option B).
+// CLI execution boundary (N2b/N2-R, operator chose Option B: keep CLI tools, gate them).
 //
-// The problem this closes: a CLI agent brings its own host tools (shell, file
-// write, process control). Coalesce's destructive gate covers only its own
-// tools, so a CLI turn could act on the host machine with no approval — while
-// TARGET_POLICY merely *asks* it not to.
+// A CLI agent brings host tools (shell, file edit). Coalesce's destructive gate
+// covers only its own tools, so a CLI turn could act on the host machine while
+// TARGET_POLICY merely *asks* it not to. This module builds a per-turn
+// restriction that actually removes the host tools, verified on this machine:
 //
-// Option B, chosen because hard restriction "can deprecate agent capabilities":
-// keep the CLI's native tools and make the CLI's own permission system the
-// approval point. Nothing is removed; the operator stays the approver.
+//   goose 1.56   `--no-profile --with-extension 'coalesce:<exe>'` -> MCP-only goose
+//                (no developer/shell extension). The `coalesce:` name prefix is
+//                required. Panel URL / credential ref / db path ride in the child
+//                env; the Pterodactyl key itself never does.
+//   opencode 1.19 `OPENCODE_PERMISSION` per-run override denying bash, edit
+//                (covers write) and external_directory removes those tools.
 //
-// IMPORTANT, verified 2026-10-29 on this machine: the Coalesce MCP server is
-// NOT currently registered in either CLI config (no `coalesce` key under
-// goose's `extensions:`, no `mcp` block in opencode.json). So a CLI turn today
-// reaches MCP tools not at all. Any argv here must therefore NOT depend on
-// MCP registration to keep the agent functional.
+// A gate that cannot be built (MCP exe missing) is reported as ungated, never faked.
 
-export interface CliBoundary {
-  /** How this CLI is gated, for the log and the UI. */
-  mechanism: "builtin-approval" | "extension-isolation" | "none";
-  /** Extra argv for a turn. Empty means "the CLI's own default is the gate". */
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export interface TurnBoundaryInput {
+  panelUrl: string;
+  credentialsRef: string;
+  dbPath?: string;
+  /** Override for tests; otherwise located on disk. */
+  mcpExe?: string | null;
+  /** Run identity forwarded to the MCP server for per-call approvals. */
+  runId?: string;
+  serverUuid?: string;
+}
+
+export interface TurnBoundary {
+  /** True only when host tools were really removed for this turn. */
+  gated: boolean;
+  mechanism: "extension-isolation" | "permission-deny" | "none";
+  /** Argv placed after the CLI's stdin/model flags. */
   argv: string[];
-  /** Statement shipped to the model so it plans for the approval step. */
+  /** Env added to the child process (never carries the panel key). */
+  env: Record<string, string>;
+  /** Statement shipped to the model so it plans around the boundary. */
   disclosure: string;
 }
 
-/**
- * Verified restrictions, keyed by CLI id. Anything absent is unverified and must
- * not be presented to the operator as gated.
- *
- * opencode 1.18.x: `--auto` is opt-in and defaults to false, so unapproved
- * permissions are already denied or asked about. The safe state is the default,
- * so no argv is added. This entry exists to record that default and to
- * document that adding `--auto` anywhere would silently remove the gate.
- *
- * goose 1.52.0: no permission flag exists; tools come from the extension set.
- * `--no-profile` would restrict to CLI-named extensions — but the Coalesce MCP
- * extension is not registered here, so using it would leave the agent with no
- * operational tools at all. goose's developer builtin also has no
- * ask-before-write mode, so there is no argv that gates it without crippling
- * it. Left ungated and disclosed honestly instead of faked.
- */
-export const CLI_BOUNDARIES: Record<string, CliBoundary> = {
-  opencode: {
-    mechanism: "builtin-approval",
-    argv: [],
-    disclosure:
-      "OpenCode asks before running tools it has not been pre-approved to use. State the change you intend and wait for approval rather than assuming it will run.",
-  },
-  goose: {
-    mechanism: "none",
-    argv: [],
-    disclosure:
-      "Goose has no per-tool approval prompt in this configuration. Before any destructive step (write, delete, restart, kill, console command), describe it and stop for operator confirmation. Never operate on the host machine.",
-  },
-};
+const UNGATED =
+  "Host shell and file tools are NOT restricted in this configuration. Before any destructive step (write, delete, restart, kill, console command), describe it and stop for operator confirmation. Never operate on the host machine.";
 
-/** The boundary for a CLI, or undefined when unverified. */
-export function cliBoundary(id: string): CliBoundary | undefined {
-  return CLI_BOUNDARIES[id];
+const GOOSE_GATED =
+  "This turn runs with Coalesce tools only: there is no host shell or host file access. Destructive Coalesce tools may be blocked pending operator approval; describe the change and stop for confirmation if one is blocked.";
+
+const OPENCODE_GATED =
+  "Host shell and file-edit tools are disabled for this turn. Use the Coalesce tools for all server work. Destructive Coalesce tools may be blocked pending operator approval; describe the change and stop for confirmation if one is blocked.";
+
+export const OPENCODE_DENY = { bash: "deny", edit: "deny", external_directory: "deny" } as const;
+
+export function defaultDbPath(): string {
+  return (
+    process.env.COALESCE_DB_PATH ??
+    join(process.env.APPDATA ?? ".", "coalesce", "coalesce.db")
+  );
 }
 
-/** Extra argv for a gated turn. Empty when nothing extra applies. */
-export function boundaryArgs(id: string): string[] {
-  return CLI_BOUNDARIES[id]?.argv ?? [];
+/** Locate the compiled MCP sidecar: env override, beside the daemon exe, or the dev build output. */
+export function findMcpExe(): string | null {
+  const triple = "coalesce-mcp-x86_64-pc-windows-msvc.exe";
+  const candidates = [
+    process.env.COALESCE_MCP_EXE,
+    join(dirname(process.execPath), "coalesce-mcp.exe"),
+    join(dirname(process.execPath), triple),
+    join(import.meta.dir, "..", "..", "..", "desktop", "src-tauri", "binaries", triple),
+  ];
+  return candidates.find((p): p is string => !!p && existsSync(p)) ?? null;
 }
 
-/** What to say in the prompt about this turn's boundary, or "" when unknown. */
-export function boundaryDisclosure(id: string): string {
-  return CLI_BOUNDARIES[id]?.disclosure ?? "";
-}
+const ungated = (): TurnBoundary => ({ gated: false, mechanism: "none", argv: [], env: {}, disclosure: UNGATED });
 
-/** True when the operator can rely on a real approval gate for this CLI. */
-export function isGated(id: string): boolean {
-  const b = CLI_BOUNDARIES[id];
-  return b !== undefined && b.mechanism !== "none";
+/** Per-turn boundary. Unknown/unverified CLIs and unbuildable gates come back ungated. */
+export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundary {
+  if (cli === "opencode") {
+    return {
+      gated: true,
+      mechanism: "permission-deny",
+      argv: [],
+      env: { OPENCODE_PERMISSION: JSON.stringify(OPENCODE_DENY) },
+      disclosure: OPENCODE_GATED,
+    };
+  }
+  if (cli === "goose") {
+    const exe = input.mcpExe === undefined ? findMcpExe() : input.mcpExe;
+    // ponytail: --with-extension takes one whitespace-split string; a spaced exe path is
+    // unverified, so refuse rather than risk a silently mis-parsed extension.
+    if (!exe || /\s/.test(exe) || !input.panelUrl || !input.credentialsRef) return ungated();
+    const env: Record<string, string> = {
+      COALESCE_PANEL_URL: input.panelUrl.replace(/\/+$/, ""),
+      COALESCE_CRED_REF: input.credentialsRef,
+      COALESCE_DB_PATH: input.dbPath ?? defaultDbPath(),
+    };
+    if (input.runId) env.COALESCE_RUN_ID = input.runId;
+    if (input.serverUuid) env.COALESCE_SERVER_UUID = input.serverUuid;
+    return {
+      gated: true,
+      mechanism: "extension-isolation",
+      argv: ["--no-profile", "--with-extension", `coalesce:${exe}`],
+      env,
+      disclosure: GOOSE_GATED,
+    };
+  }
+  return ungated();
 }
