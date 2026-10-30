@@ -548,46 +548,6 @@ tool(
   }
 );
 
-tool("subusers_list", "List subusers with their permissions.", { uuid }, async (a) =>
-  JSON.stringify(await client.listSubusers(String(a.uuid)), null, 2)
-);
-
-tool(
-  "subuser_create",
-  "Invite a subuser with permissions (privilege grant). DESTRUCTIVE — gated.",
-  { uuid, email: z.string(), permissions: z.array(z.string()) },
-  async (a) => {
-    const blocked = await guard("subuser_create", a);
-    if (blocked) return blocked;
-    await client.createSubuser(String(a.uuid), String(a.email), a.permissions as string[]);
-    return `invite sent to ${a.email}`;
-  }
-);
-
-tool(
-  "subuser_update",
-  "Update a subuser's permissions (privilege change). DESTRUCTIVE — gated.",
-  { uuid, user_uuid: z.string(), permissions: z.array(z.string()) },
-  async (a) => {
-    const blocked = await guard("subuser_update", a);
-    if (blocked) return blocked;
-    await client.updateSubuser(String(a.uuid), String(a.user_uuid), a.permissions as string[]);
-    return "permissions updated";
-  }
-);
-
-tool(
-  "subuser_delete",
-  "Remove a subuser's access. DESTRUCTIVE — gated.",
-  { uuid, user_uuid: z.string() },
-  async (a) => {
-    const blocked = await guard("subuser_delete", a);
-    if (blocked) return blocked;
-    await client.deleteSubuser(String(a.uuid), String(a.user_uuid));
-    return "subuser removed";
-  }
-);
-
 tool(
   "server_rename",
   "Rename the server (panel display name). DESTRUCTIVE — needs exact per-call operator approval.",

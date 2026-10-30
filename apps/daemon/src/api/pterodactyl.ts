@@ -306,22 +306,6 @@ export class PterodactylClient {
     return this.req(`/servers/${uuid}/databases/${databaseId}`, { method: "DELETE" });
   }
 
-  listSubusers(uuid: string): Promise<unknown> {
-    return this.req(`/servers/${uuid}/users`);
-  }
-
-  createSubuser(uuid: string, email: string, permissions: string[]): Promise<unknown> {
-    return this.req(`/servers/${uuid}/users`, { method: "POST", body: JSON.stringify({ email, permissions }) });
-  }
-
-  updateSubuser(uuid: string, userUuid: string, permissions: string[]): Promise<unknown> {
-    return this.req(`/servers/${uuid}/users/${userUuid}`, { method: "POST", body: JSON.stringify({ permissions }) });
-  }
-
-  deleteSubuser(uuid: string, userUuid: string): Promise<unknown> {
-    return this.req(`/servers/${uuid}/users/${userUuid}`, { method: "DELETE" });
-  }
-
   renameServer(uuid: string, name: string): Promise<unknown> {
     return this.req(`/servers/${uuid}/settings/rename`, { method: "POST", body: JSON.stringify({ name }) });
   }

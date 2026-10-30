@@ -153,7 +153,26 @@ export async function filesTree(
   return walk(directory, maxDepth);
 }
 
-/** Fetch remote files into files/, preserving server-root-relative paths. Traversal-guarded. */
+/** Lines above this are never streamed into the model context; they are cached in files/ and read in slices. */
+export const LARGE_FILE_LINES = 1000;
+
+const isInside = (root: string, p: string): boolean => p === root || p.startsWith(root + sep);
+
+/** Write content into files/ at its server-root-relative path. Traversal- and link-guarded; returns rel path or null. */
+export function cacheFile(ws: Workspace, p: string, content: string): string | null {
+  const rel = p.replace(/^[\\/]+/, "").replace(/\\/g, "/");
+  if (!rel || rel.split("/").includes("..")) return null; // traversal guard
+  const dest = join(ws.filesDir, rel);
+  mkdirSync(dirname(dest), { recursive: true });
+  // Containment: a symlink/junction inside files/ must not let a cached write land outside the cache root.
+  const rootReal = realpathSync(ws.filesDir);
+  if (!isInside(rootReal, realpathSync(dirname(dest)))) return null; // dir escape
+  if (existsSync(dest) && !isInside(rootReal, realpathSync(dest))) return null; // file escape
+  writeFileSync(dest, content);
+  return rel;
+}
+
+/** Fetch remote files into files/, preserving server-root-relative paths. */
 export async function fetchFiles(
   client: PterodactylClient,
   uuid: string,
@@ -161,22 +180,39 @@ export async function fetchFiles(
   paths: string[]
 ): Promise<string[]> {
   const written: string[] = [];
-  // Containment: a symlink/junction inside files/ must not let a cached write
-  // land outside the cache root (realpath resolves links on both platforms).
-  const isInside = (root: string, p: string): boolean => p === root || p.startsWith(root + sep);
   for (const p of paths) {
-    const rel = p.replace(/^[\\/]+/, "").replace(/\\/g, "/");
-    if (!rel || rel.split("/").includes("..")) continue; // traversal guard
-    const dest = join(ws.filesDir, rel);
-    mkdirSync(dirname(dest), { recursive: true });
-    const rootReal = realpathSync(ws.filesDir);
-    if (!isInside(rootReal, realpathSync(dirname(dest)))) continue; // dir escape
-    if (existsSync(dest) && !isInside(rootReal, realpathSync(dest))) continue; // file escape
-    const content = await client.readFile(uuid, p);
-    writeFileSync(dest, content);
-    written.push(rel);
+    const rel = p.replace(/^[\\/]+/, "");
+    if (!rel || rel.replace(/\\/g, "/").split("/").includes("..")) continue;
+    const saved = cacheFile(ws, p, await client.readFile(uuid, p));
+    if (saved) written.push(saved);
   }
   return written;
+}
+
+/** Read a slice of a cached file (1-based start line) or grep it. Local only, contained to files/. */
+export function readLocal(
+  ws: Workspace,
+  p: string,
+  opts: { start?: number; count?: number; search?: string }
+): string {
+  const rel = p.replace(/^[\\/]+/, "").replace(/\\/g, "/");
+  if (!rel || rel.split("/").includes("..")) return "invalid path";
+  const dest = join(ws.filesDir, rel);
+  if (!existsSync(dest)) return "not cached locally; fetch_files it first";
+  if (!isInside(realpathSync(ws.filesDir), realpathSync(dest))) return "invalid path";
+  const lines = readFileSync(dest, "utf8").split(/\r?\n/);
+  const count = Math.min(Math.max(Math.trunc(opts.count ?? 200), 1), 400);
+  if (opts.search) {
+    const needle = opts.search.toLowerCase();
+    const hits: string[] = [];
+    for (let i = 0; i < lines.length && hits.length < count; i++) {
+      if (lines[i]!.toLowerCase().includes(needle)) hits.push(`${i + 1}: ${lines[i]}`);
+    }
+    return hits.length ? hits.join("\n") : "no matches";
+  }
+  const start = Math.max(Math.trunc(opts.start ?? 1), 1);
+  const slice = lines.slice(start - 1, start - 1 + count).map((l, i) => `${start + i}: ${l}`);
+  return `[${rel} lines ${start}-${start + slice.length - 1} of ${lines.length}]\n` + slice.join("\n");
 }
 
 export { setSetupDone };

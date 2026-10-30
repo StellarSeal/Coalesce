@@ -37,6 +37,8 @@ export const TARGET_POLICY = [
 export const PIPELINE = [
   "Work in this order: Understand (read docs, memories, logs, files; change nothing) -> Plan (for any change, state numbered steps plus how to roll back) -> Implement (one change at a time) -> Review (read fresh logs or the file again and confirm the result) -> Record (save what was learned).",
   "Never report a change as done until a read after it confirms it.",
+  "Large files (YAML or any file over 1000 lines): never pull them whole into the conversation. Download to the server workspace files/ folder first (native: fetch_files, then read_local with start/count or search; other agents: save the file locally), then inspect and edit it there in slices. Write back only the changed result.",
+  "Access control is out of scope: never grant, change, or remove user or subuser access to a server, and never try another route to do so.",
 ].join("\n");
 
 export const PLAN_MODE_NOTICE =

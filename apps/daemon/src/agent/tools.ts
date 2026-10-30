@@ -6,7 +6,7 @@ import type OpenAI from "openai";
 import type { Db } from "../db";
 import type { PterodactylClient } from "../api/pterodactyl";
 import type { MemoryKind } from "@coalesce/shared";
-import { filesTree, fetchFiles, writeDoc, writePlan, type Workspace } from "../workspace";
+import { filesTree, fetchFiles, cacheFile, readLocal, LARGE_FILE_LINES, writeDoc, writePlan, type Workspace } from "../workspace";
 import { scanSkills, loadSkillBody } from "../skills";
 import { consumeApproval, requestInteractiveApproval } from "./approval";
 
@@ -61,7 +61,14 @@ export const TOOLS: ToolDef[] = [
       required: ["path"],
     }),
     async run(args, ctx) {
-      return ctx.client.readFile(ctx.uuid, str(args.path));
+      const path = str(args.path);
+      const content = await ctx.client.readFile(ctx.uuid, path);
+      const total = content.split(/\r?\n/).length;
+      if (total <= LARGE_FILE_LINES) return content;
+      // Large file: keep it out of the context. Cache locally, process with read_local.
+      const rel = cacheFile(ctx.ws, path, content);
+      const head = content.split(/\r?\n/).slice(0, 40).join("\n");
+      return `LARGE FILE (${total} lines) downloaded to workspace files/${rel ?? path}. Do not re-read it remotely; use read_local with start/count or search. First 40 lines:\n${head}`;
     },
   },
   {
@@ -154,7 +161,26 @@ export const TOOLS: ToolDef[] = [
       const paths = (args.paths as string[]) ?? [];
       if (!paths.length) return "no paths given";
       const written = await fetchFiles(ctx.client, ctx.uuid, ctx.ws, paths);
-      return written.length ? `fetched: ${written.join(", ")}` : "nothing fetched (invalid paths?)";
+      return written.length ? `fetched into workspace files/: ${written.join(", ")}. Use read_local for slices or search.` : "nothing fetched (invalid paths?)";
+    },
+  },
+  {
+    schema: fn("read_local", "Read a slice of a file already cached in the workspace (see fetch_files / LARGE FILE notices), or grep it. Use for any file over 1000 lines.", {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Server-root-relative path of the cached file" },
+        start: { type: "number", description: "1-based first line (default 1)" },
+        count: { type: "number", description: "Lines to return (default 200, max 400)" },
+        search: { type: "string", description: "Case-insensitive substring; returns matching lines with numbers instead of a slice" },
+      },
+      required: ["path"],
+    }),
+    async run(args, ctx) {
+      return readLocal(ctx.ws, str(args.path), {
+        start: typeof args.start === "number" ? args.start : undefined,
+        count: typeof args.count === "number" ? args.count : undefined,
+        search: typeof args.search === "string" ? args.search : undefined,
+      });
     },
   },
   {
@@ -234,7 +260,7 @@ export function destructiveToolNames(): string[] {
 export const isMutatingTool = (name: string): boolean => TOOLS.some((t) => t.destructive && t.schema.function.name === name);
 
 /** Read-only inspection tools; a call after a change counts as the Review phase. */
-export const isReviewTool = (name: string): boolean => ["read_logs", "read_file", "files_tree", "fetch_files"].includes(name);
+export const isReviewTool = (name: string): boolean => ["read_logs", "read_file", "files_tree", "fetch_files", "read_local"].includes(name);
 
 export function toolSchemas(): OpenAI.Chat.Completions.ChatCompletionTool[] {
   return TOOLS.map((t) => t.schema);

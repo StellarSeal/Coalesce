@@ -35,7 +35,7 @@ const EFFECTFUL_TOOLS = new Set([
 ]);
 
 /** Tools whose whole point is learning something, even with no change applied. */
-const INVESTIGATIVE_TOOLS = new Set(["read_logs", "read_file", "files_tree", "fetch_files"]);
+const INVESTIGATIVE_TOOLS = new Set(["read_logs", "read_file", "files_tree", "fetch_files", "read_local"]);
 
 const MIN_OPERATOR_CHARS = 12;
 const MAX_NOTE_CHARS = 2000;
