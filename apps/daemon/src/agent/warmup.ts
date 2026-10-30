@@ -66,7 +66,12 @@ export async function warmupCli(db: Db, cli: string, model?: string): Promise<Wa
     } catch (e) {
       logger.error("warmup probe session not deleted", { cli, detail: e instanceof Error ? e.message : String(e) });
     }
-    rmSync(scratch, { recursive: true, force: true });
+    // Windows: CLI may still hold the cwd (EBUSY). Cleanup is best-effort; unhandled throw here kills the daemon.
+    try {
+      rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (e) {
+      logger.error("warmup scratch not removed", { cli, detail: e instanceof Error ? e.message : String(e) });
+    }
   }
 }
 
