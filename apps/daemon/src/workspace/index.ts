@@ -3,6 +3,7 @@
 // files/ preserves server-root-relative paths (fetch_files).
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { dirname, join, sep } from "node:path";
 import type { Db } from "../db";
 import { ensureWorkspace as ensureWorkspaceRow, getWorkspace, setSetupDone } from "../db/queries";
@@ -156,10 +157,12 @@ export async function filesTree(
 /** Lines above this are never streamed into the model context; they are cached in files/ and read in slices. */
 export const LARGE_FILE_LINES = 1000;
 
+export const isBinaryFile = (path: string): boolean => /\.(jar|war|zip|gz|tgz|tar|7z|rar|exe|dll|so|bin|class|wasm)$/i.test(path);
+
 const isInside = (root: string, p: string): boolean => p === root || p.startsWith(root + sep);
 
 /** Write content into files/ at its server-root-relative path. Traversal- and link-guarded; returns rel path or null. */
-export function cacheFile(ws: Workspace, p: string, content: string): string | null {
+export function cacheFile(ws: Workspace, p: string, content: string | Uint8Array): string | null {
   const rel = p.replace(/^[\\/]+/, "").replace(/\\/g, "/");
   if (!rel || rel.split("/").includes("..")) return null; // traversal guard
   const dest = join(ws.filesDir, rel);
@@ -183,10 +186,48 @@ export async function fetchFiles(
   for (const p of paths) {
     const rel = p.replace(/^[\\/]+/, "");
     if (!rel || rel.replace(/\\/g, "/").split("/").includes("..")) continue;
-    const saved = cacheFile(ws, p, await client.readFile(uuid, p));
+    const saved = cacheFile(ws, p, isBinaryFile(p) ? await client.readBinaryFile(uuid, p) : await client.readFile(uuid, p));
     if (saved) written.push(saved);
   }
   return written;
+}
+
+/** Cache large remote files when possible; storage failures still permit bounded inspection. */
+export async function readServerFile(
+  client: PterodactylClient,
+  uuid: string,
+  workspace: () => Workspace,
+  path: string,
+  opts: { start?: unknown; count?: unknown; search?: unknown } = {}
+): Promise<string> {
+  if (isBinaryFile(path)) {
+    const bytes = await client.readBinaryFile(uuid, path);
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    let saved: string | null = null;
+    try { saved = cacheFile(workspace(), path, bytes); } catch {}
+    return [saved ? "Cached binary in workspace files/" + saved : "Local binary cache unavailable; continue with permitted metadata", "Bytes: " + bytes.length, "SHA256: " + hash, "Never decode as text or execute this distribution."].join("\n");
+  }
+  const content = await client.readFile(uuid, path);
+  const lines = content.split(/\r?\n/);
+  const large = lines.length > LARGE_FILE_LINES || content.length > 100_000;
+  let notice = "";
+  if (large) {
+    try {
+      const saved = cacheFile(workspace(), path, content);
+      notice = saved ? `Cached in workspace files/${saved}.` : "Local cache unavailable.";
+    } catch {
+      notice = "Local cache unavailable.";
+    }
+  }
+  if (!large && opts.start === undefined && opts.count === undefined && opts.search === undefined) return content;
+  const start = typeof opts.start === "number" && Number.isFinite(opts.start) ? Math.max(1, Math.trunc(opts.start)) : 1;
+  const count = typeof opts.count === "number" && Number.isFinite(opts.count) ? Math.min(400, Math.max(1, Math.trunc(opts.count))) : 200;
+  const search = typeof opts.search === "string" ? opts.search.toLowerCase() : "";
+  const excerpt: string[] = [];
+  for (let i = start - 1; i < lines.length && excerpt.length < count; i++) {
+    if (!search || lines[i]!.toLowerCase().includes(search)) excerpt.push(`${i + 1}: ${lines[i]}`);
+  }
+  return `${notice} Bounded excerpt of ${lines.length} lines. Continue with start/count/search; do not write back a partial excerpt.\n${excerpt.join("\n").slice(0, 20_000)}`;
 }
 
 /** Read a slice of a cached file (1-based start line) or grep it. Local only, contained to files/. */
@@ -200,6 +241,7 @@ export function readLocal(
   const dest = join(ws.filesDir, rel);
   if (!existsSync(dest)) return "not cached locally; fetch_files it first";
   if (!isInside(realpathSync(ws.filesDir), realpathSync(dest))) return "invalid path";
+  if (isBinaryFile(p)) return "Binary distribution: inspect metadata or use a binary-aware analyzer; never read as text or execute.";
   const lines = readFileSync(dest, "utf8").split(/\r?\n/);
   const count = Math.min(Math.max(Math.trunc(opts.count ?? 200), 1), 400);
   if (opts.search) {

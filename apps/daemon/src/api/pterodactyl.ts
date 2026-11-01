@@ -147,6 +147,33 @@ export class PterodactylClient {
     });
   }
 
+  async readBinaryFile(uuid: string, path: string): Promise<Uint8Array> {
+    const url = new URL(await this.downloadFile(uuid, path));
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("Invalid download URL");
+    const res = await fetch(url, { signal: AbortSignal.timeout(120_000), redirect: "error" });
+    if (!res.ok || !res.body) throw new Error(`Binary download failed: ${res.status}`);
+    const limit = 256 * 1024 * 1024;
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > limit) throw new Error("Binary exceeds 256 MiB local processing limit; use metadata instead");
+        chunks.push(value);
+      }
+    } finally {
+      await reader.cancel();
+      reader.releaseLock();
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
+    return bytes;
+  }
+
   downloadFile(uuid: string, path: string): Promise<string> {
     return this.req<{ attributes?: { url?: string } }>(
       `/servers/${uuid}/files/download?file=${encodeURIComponent(path)}`
@@ -240,11 +267,6 @@ export class PterodactylClient {
   }
 
   // --- Full client-scope coverage (admin/ptla_ excluded by design) ---
-
-  chmodFiles(uuid: string, root: string, files: { file: string; mode: string }[]): Promise<unknown> {
-    // ponytail: body shape from panel source conventions — verify against live panel on first use.
-    return this.req(`/servers/${uuid}/files/chmod`, { method: "POST", body: JSON.stringify({ root, files }) });
-  }
 
   listSchedules(uuid: string): Promise<unknown> {
     return this.req(`/servers/${uuid}/schedules`);
@@ -404,9 +426,7 @@ export async function listClientServers(
     }));
 }
 
-/** Merge client-visible + application-wide lists, deduped by uuid. Application entries win (carry node_id).
- * ponytail: some panels (e.g. LuckyVN's) 404 the client list route — the application
- * key list is the authoritative fallback there (see ~/IdeaProjects/PterodactylAPI). */
+/** The client key defines access; the optional application key only enriches visible servers. */
 export async function fetchPanelServers(
   panelUrl: string,
   clientKey: string,
@@ -417,31 +437,16 @@ export async function fetchPanelServers(
   appKeyError?: string;
   clientKeyError?: string;
 }> {
-  let clientServers: PteroServerSummary[] = [];
-  let clientKeyError: string | undefined;
+  if (!clientKey.trim()) throw new Error("Client API key required");
+  const servers = await listClientServers(panelUrl, clientKey);
+  if (!appKey) return { servers, appKeyUsed: false };
   try {
-    clientServers = await listClientServers(panelUrl, clientKey);
+    const metadata = new Map((await listAllApplicationServers(panelUrl, appKey)).map(s => [s.uuid, s]));
+    return {
+      servers: servers.map(s => ({ ...s, nodeId: metadata.get(s.uuid)?.nodeId ?? s.nodeId })),
+      appKeyUsed: true,
+    };
   } catch (e) {
-    clientKeyError = e instanceof Error ? e.message : String(e);
-    if (!appKey) {
-      throw new Error(
-        `client server list unavailable on this panel — provide an application key (ptla_) to enumerate servers. (${clientKeyError})`
-      );
-    }
+    return { servers, appKeyUsed: false, appKeyError: e instanceof Error ? e.message : String(e) };
   }
-  if (!appKey) return { servers: clientServers, appKeyUsed: false };
-  let appServers: PteroServerSummary[] = [];
-  let appKeyError: string | undefined;
-  try {
-    appServers = await listAllApplicationServers(panelUrl, appKey);
-  } catch (e) {
-    appKeyError = e instanceof Error ? e.message : String(e);
-  }
-  const byUuid = new Map<string, PteroServerSummary>();
-  for (const s of clientServers) byUuid.set(s.uuid, s);
-  for (const s of appServers) byUuid.set(s.uuid, s);
-  if (byUuid.size === 0 && (appKeyError || clientKeyError)) {
-    throw new Error(`no servers listed — client: ${clientKeyError ?? "ok"} · application: ${appKeyError ?? "ok"}`);
-  }
-  return { servers: [...byUuid.values()], appKeyUsed: !appKeyError, appKeyError, clientKeyError };
 }

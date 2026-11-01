@@ -6,7 +6,7 @@ import type OpenAI from "openai";
 import type { Db } from "../db";
 import type { PterodactylClient } from "../api/pterodactyl";
 import type { MemoryKind } from "@coalesce/shared";
-import { filesTree, fetchFiles, cacheFile, readLocal, LARGE_FILE_LINES, writeDoc, writePlan, type Workspace } from "../workspace";
+import { filesTree, fetchFiles, readServerFile, readLocal, writeDoc, writePlan, type Workspace } from "../workspace";
 import { scanSkills, loadSkillBody } from "../skills";
 import { consumeApproval, requestInteractiveApproval } from "./approval";
 
@@ -57,18 +57,12 @@ export const TOOLS: ToolDef[] = [
   {
     schema: fn("read_file", "Read a file from the server (config, plugin config, source).", {
       type: "object",
-      properties: { path: { type: "string" } },
+      properties: { path: { type: "string" }, start: { type: "integer", minimum: 1 }, count: { type: "integer", minimum: 1, maximum: 400 }, search: { type: "string" } },
       required: ["path"],
     }),
     async run(args, ctx) {
       const path = str(args.path);
-      const content = await ctx.client.readFile(ctx.uuid, path);
-      const total = content.split(/\r?\n/).length;
-      if (total <= LARGE_FILE_LINES) return content;
-      // Large file: keep it out of the context. Cache locally, process with read_local.
-      const rel = cacheFile(ctx.ws, path, content);
-      const head = content.split(/\r?\n/).slice(0, 40).join("\n");
-      return `LARGE FILE (${total} lines) downloaded to workspace files/${rel ?? path}. Do not re-read it remotely; use read_local with start/count or search. First 40 lines:\n${head}`;
+      return readServerFile(ctx.client, ctx.uuid, () => ctx.ws, path, args);
     },
   },
   {

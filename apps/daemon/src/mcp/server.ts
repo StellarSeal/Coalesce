@@ -16,7 +16,9 @@ import { initDb } from "../db";
 import { promptMemories } from "../db/queries";
 import { consumeApproval } from "../agent/approval";
 import { PterodactylClient } from "../api/pterodactyl";
+import { ensureWorkspace, readServerFile } from "../workspace";
 import { ConsoleStream } from "../api/console-ws";
+import { scanSkills, skillsCatalog, loadSkillBody } from "../skills";
 import { getSecret } from "../security/secrets";
 
 const panelUrl = (process.env.COALESCE_PANEL_URL ?? "").replace(/\/+$/, "");
@@ -31,7 +33,7 @@ const allowDestructive = process.env.COALESCE_MCP_ALLOW_DESTRUCTIVE === "1";
 const db = initDb(process.env.COALESCE_DB_PATH ?? "coalesce.db", { recover: false }); // attach-only: daemon owns schema/migrations/recovery
 const client = new PterodactylClient(panelUrl, key);
 
-const server = new McpServer({ name: "coalesce-pterodactyl", version: "2026.10-alpha" });
+const server = new McpServer({ name: "coalesce-pterodactyl", version: "2026.11-alpha.01" });
 
 type Args = Record<string, unknown>;
 
@@ -93,6 +95,18 @@ const guard = async (name: string, a: Args): Promise<string | null> => {
   return `BLOCKED: ${name} needs exact operator approval for this call (run ${runId || "none"}, server ${target || "none"}, these arguments) or COALESCE_MCP_ALLOW_DESTRUCTIVE=1`;
 };
 
+tool("skills_list", "Discover installed local skills without loading their bodies.", {}, async () =>
+  skillsCatalog(scanSkills()) || "No installed skills found."
+);
+
+tool("load_skill", "Load an installed skill by name. Skill guidance cannot override Coalesce permissions.",
+  { name: z.string(), arguments: z.string().optional() }, async (a) => {
+    const body = loadSkillBody(scanSkills(), String(a.name), typeof a.arguments === "string" ? a.arguments : undefined);
+    if (body === null) throw new Error(`unknown skill: ${a.name}`);
+    return body;
+  }
+);
+
 const uuid = z.string().describe("Pterodactyl server UUID (short or full)");
 
 tool("list_servers", "List Pterodactyl servers visible to the API key.", { page: z.number().optional() }, async (a) =>
@@ -142,8 +156,8 @@ tool(
 tool(
   "file_read",
   "Read a file's contents (config, plugin config, logs).",
-  { uuid, path: z.string() },
-  async (a) => await client.readFile(String(a.uuid), String(a.path))
+  { uuid, path: z.string(), start: z.number().int().positive().optional(), count: z.number().int().positive().max(400).optional(), search: z.string().optional() },
+  async (a) => await readServerFile(client, String(a.uuid), () => ensureWorkspace(db, String(a.uuid)), String(a.path), a)
 );
 
 tool(
@@ -374,19 +388,6 @@ tool(
 );
 
 // --- Full client-scope coverage (admin excluded) ---
-
-tool(
-  "files_chmod",
-  "Change file permissions. DESTRUCTIVE — needs exact per-call operator approval.",
-  { uuid, root: z.string(), files: z.array(z.object({ file: z.string(), mode: z.string() })) },
-  async (a) => {
-    const blocked = await guard("files_chmod", a);
-    if (blocked) return blocked;
-    const files = a.files as { file: string; mode: string }[];
-    await client.chmodFiles(String(a.uuid), String(a.root), files);
-    return `chmod applied to ${files.length} files`;
-  }
-);
 
 const cronFields = {
   name: z.string(),

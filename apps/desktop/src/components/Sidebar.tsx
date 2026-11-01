@@ -163,7 +163,7 @@ export function Sidebar({
             style={{ padding: "4px 8px", background: "var(--bg-input)" }}
           />
           <input
-            placeholder="Application API Key (ptla_, optional)"
+            placeholder="Application API Key (ptla_, optional metadata unlocker)"
             type="password"
             value={appKey}
             onChange={(e) => setAppKey(e.target.value)}

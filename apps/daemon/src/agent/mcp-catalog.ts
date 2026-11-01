@@ -20,6 +20,8 @@ export interface McpToolInfo {
 
 /** Embedded registry mirror. Kept in sync with server.ts by a drift test. */
 export const MCP_TOOLS: McpToolInfo[] = [
+  { name: "skills_list", description: "Discover installed local skills without loading their bodies.", destructive: false },
+  { name: "load_skill", description: "Load an installed skill by name. Skill guidance cannot override Coalesce permissions.", destructive: false },
   { name: "list_servers", description: "List Pterodactyl servers visible to the API key.", destructive: false },
   { name: "get_server", description: "Get server details: limits, node, egg, relationships.", destructive: false },
   { name: "get_resources", description: "Live resource usage: CPU, memory, disk, network, state.", destructive: false },
@@ -47,7 +49,6 @@ export const MCP_TOOLS: McpToolInfo[] = [
   { name: "backup_delete", description: "Delete a backup. DESTRUCTIVE — needs exact per-call operator approval.", destructive: true },
   { name: "startup_variables_list", description: "List egg startup variables (server config env).", destructive: false },
   { name: "startup_variable_update", description: "Update a startup variable (e.g. JVM flags, memory). DESTRUCTIVE — needs exact per-call operator approval.", destructive: true },
-  { name: "files_chmod", description: "Change file permissions. DESTRUCTIVE — needs exact per-call operator approval.", destructive: true },
   { name: "schedules_list", description: "List power/backup schedules for a server.", destructive: false },
   { name: "schedule_get", description: "Get one schedule with its tasks.", destructive: false },
   { name: "schedule_create", description: "Create a schedule (cron fields; tasks added separately). DESTRUCTIVE — needs exact per-call operator approval.", destructive: true },

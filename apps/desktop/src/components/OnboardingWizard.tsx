@@ -333,7 +333,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                     />
                   </div>
                   <div className="setup-field-group" style={{ flex: 1 }}>
-                    <label className="setup-field-label">Application Key (ptla_, optional)</label>
+                    <label className="setup-field-label">Application Key (ptla_, optional metadata unlocker)</label>
                     <input
                       className="setup-field-input"
                       type="password"

@@ -1,6 +1,6 @@
 [package]
 name = "coalesce"
-version = "26.10.0"
+version = "26.11.1"
 description = "Coalesce Desktop Client"
 authors = ["LUCKYVN-NETWORK"]
 edition = "2021"

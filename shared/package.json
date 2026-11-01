@@ -1,6 +1,6 @@
 {
   "name": "@coalesce/shared",
-  "version": "2026.10-alpha",
+  "version": "2026.11-alpha.01",
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts"

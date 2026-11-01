@@ -1,6 +1,6 @@
 {
   "name": "@coalesce/desktop",
-  "version": "2026.10-alpha",
+  "version": "2026.11-alpha.01",
   "type": "module",
   "scripts": {
     "dev": "vite",
