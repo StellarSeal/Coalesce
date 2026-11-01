@@ -3,11 +3,14 @@
   <h1>Coalesce</h1>
   <p><strong>Autonomous AI Minecraft Server Engineering &amp; Operations Agent</strong></p>
 
-  [![Version](https://img.shields.io/badge/Version-2026.10--alpha-8a63d2?style=flat-square)](package.json)
+  [![Version](https://img.shields.io/badge/Version-2026.11--alpha.01-8a63d2?style=flat-square)](https://github.com/StellarSeal/Coalesce/releases)
+  [![Releases](https://img.shields.io/badge/Downloads-Releases-2ea44f?style=flat-square)](https://github.com/StellarSeal/Coalesce/releases)
   [![Platform](https://img.shields.io/badge/Platform-Windows-0078d4?style=flat-square)](https://www.microsoft.com/windows)
   [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%7C_React-24c8db?style=flat-square)](apps/desktop)
   [![Daemon](https://img.shields.io/badge/Daemon-Bun_%7C_TypeScript-fbf0df?style=flat-square)](apps/daemon)
   [![Database](https://img.shields.io/badge/Memory-SQLite_WAL-003b57?style=flat-square)](apps/daemon/src/db)
+
+  <p><a href="https://github.com/StellarSeal/Coalesce/releases"><strong>Download Latest Windows Installer (Releases)</strong></a></p>
 </div>
 
 ---
@@ -15,20 +18,55 @@
 **Coalesce** is an autonomous desktop agent for Windows engineered to maintain, investigate, and repair remote Pterodactyl-managed Minecraft servers. It pairs an autonomous agentic loop with server-specific persistent memory, reading live server logs and stack traces, diagnosing performance anomalies and crash loops, synthesizing local configuration or plugin patches, and deploying validated remediation payloads directly to remote server nodes.
 
 > [!NOTE]
-> **Active Alpha Development:** Coalesce is currently in `v2026.10-alpha`. The core loop is operational end to end: an installable Windows desktop app with a bundled daemon sidecar and auto-updates, authenticated loopback IPC, streaming agent chat with approval gates on destructive actions, persistent SQLite memory, and full Pterodactyl power, command, and file control — with unit tests for the daemon and desktop engines, run in CI. Interfaces and schemas may still shift between releases.
+> **Active Alpha Development:** Coalesce is currently in `v2026.11-alpha.01` (Windows package `26.11.1`). The core loop is operational end to end: an installable Windows desktop app with bundled daemon and MCP sidecars, auto-updates, authenticated loopback IPC, streaming agent chat with Plan Mode and exact-call approval gates on destructive actions, local large/binary file caching, skill discovery, persistent SQLite memory, and client-bounded Pterodactyl control — with automated tests for the daemon and desktop engines, run in CI. Interfaces and schemas may still shift between releases.
 
 ---
 
 ## Highlights & Features
 
-- **Native Windows Desktop Experience:** Ultra-lightweight Tauri v2 frontend pairing React and TypeScript with native Windows tray support, low memory footprint, and OS credential storage.
-- **Autonomous Investigation & Patching Loop:** Evaluates real-time server log streams, diagnoses TPS degradation, exceptions, and exploit attempts, and formulates verifiable remediation patches.
-- **Persistent Server-Specific Memory:** Embedded SQLite store with WAL mode preserving contextual knowledge chunks, recurring anomaly patterns, historical bug-fix patches, and action audits across sessions.
-- **Remote Pterodactyl Infrastructure Control:** Direct client API integration covering remote server state (start, stop, restart, kill), command dispatch, and remote filesystem read/write operations.
-- **Backend Agent Mirroring:** 1:1 conversations with installed CLI agents (Goose and OpenCode are verified; Claude, Codex and Crush are detected but disabled until their launch flags are verified) via headless runs. A model must be chosen explicitly — every Coalesce chat maps to one backend session, executed in an isolated `chats/<sessionId>` workspace and purged on delete; the Coalesce context prefix is injected on the first turn only.
-- **Hardened Security & Credential Isolation:** Tokens signed (not encrypted) with `jose` HS256 JWTs, with zero plaintext token exposure, leveraging Windows Credential Manager for local secret storage. Desktop↔daemon IPC uses a per-run bearer token that never touches disk.
+- **Native Windows Desktop Experience:** Ultra-lightweight Tauri v2 frontend pairing React and TypeScript with native Windows tray support, live console drawer, inline tool/approval cards, and low memory footprint.
+- **Autonomous Investigation & Patching Loop:** Evaluates real-time server log streams, diagnoses TPS degradation, exceptions, and configuration issues, and follows a structured `Understand → Plan → Implement → Review → Record` pipeline with Plan Mode read-only gating.
+- **Client-Bounded Pterodactyl Control:** Direct client API (`ptlc_`) integration covering power actions, console command dispatch, and remote filesystem operations strictly within the user's assigned server permissions. An optional application key (`ptla_`) enriches metadata for client-visible servers only and never widens access or bypasses client permissions. User and file-permission mutations are excluded by design.
+- **Large File & Binary Workspace Caching:** Large text files (>1,000 lines or >100 KB) are cached locally in the per-server workspace `files/` directory and inspected in bounded slices. Binary distributions (`.jar`, archives, native libraries, executables up to 256 MiB) are downloaded as exact bytes with size and SHA256 verification, never decoded as text or executed.
+- **Color-Aware Config Matching:** Strips Minecraft color and formatting codes (`&`/`§`, hex, MiniMessage tags) in temporary comparison views while preserving raw formatting in files, and infers abbreviated or contextually related item/setting names before proposing targeted edits.
+- **Backend Agent Mirroring & Skills:** 1:1 conversations with installed CLI agents (Goose and OpenCode are verified; Claude, Codex, and Crush are detected but disabled until their launch flags are verified) via headless runs. Each Coalesce chat maps to one isolated `chats/<sessionId>` workspace and purges on delete. Project and user skills from `.agents/skills` and `.claude/skills` are discovered automatically and exposed to both the native loop and CLI agents via MCP (`skills_list`, `load_skill`).
+- **Hardened Security & Credential Isolation:** Secrets are wrapped in `jose` HS256 signed JWTs and persisted as Windows DPAPI (`CurrentUser`) encrypted files (`%APPDATA%\coalesce\creds\*.bin`), with zero plaintext token exposure in SQLite or logs. Desktop↔daemon IPC uses a per-run bearer token that never touches disk.
 - **Self-Cleaning Daemon Lifecycle:** The bundled sidecar is tied to the app's lifetime three ways — a Windows job object (kill-on-close), a parent watchdog (daemon polls the desktop PID and self-terminates), and IPC port reclaim (stale sidecars are terminated before spawn) — so an orphaned daemon can never hold the loopback port against the next run.
-- **Branded Installers:** One-command production bundles (`bun run installer`) emit a custom NSIS `.exe` and WiX `.msi` with Coalesce-branded welcome wizards, plus SHA256 checksums.
+- **Branded Installers:** One-command production bundles (`bun run installer`) emit a custom NSIS `.exe` and WiX `.msi` with Coalesce-branded welcome wizards, plus SHA256 checksums. Prebuilt Windows installers (`Coalesce_26.11.1_x64-setup.exe`, `Coalesce_26.11.1_x64_en-US.msi`, and `SHA256SUMS`) are published on the [**GitHub Releases**](https://github.com/StellarSeal/Coalesce/releases) page.
+
+---
+
+## Current Features
+
+| Area | Feature | Current Commit |
+| :--- | :--- | :--- |
+| **Desktop** | Tauri v2 Windows shell, tray integration, and local IPC bridge | [`6e3166b`](https://github.com/StellarSeal/Coalesce/commit/6e3166b) |
+| **Desktop** | Codex-style operator workspace and live server console drawer | [`cd0d0eb`](https://github.com/StellarSeal/Coalesce/commit/cd0d0eb) |
+| **Desktop** | Modernized onboarding wizard, panel setup flow, and client-key labeling | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
+| **Desktop** | Modals, tool history, docs viewer, bulk delete, and per-server settings | [`6b449b2`](https://github.com/StellarSeal/Coalesce/commit/6b449b2) |
+| **Desktop** | Inline tool timeline cards and approval cards with deep secret redaction | [`8dc95c4`](https://github.com/StellarSeal/Coalesce/commit/8dc95c4) |
+| **Desktop** | Persistent operator message display and per-session busy state | [`3c14503`](https://github.com/StellarSeal/Coalesce/commit/3c14503) |
+| **Desktop** | Agent/model pickers, 128k context filter, and one-click CLI rescan | [`c9b5f20`](https://github.com/StellarSeal/Coalesce/commit/c9b5f20) |
+| **Installer** | Branded NSIS `.exe` and WiX `.msi` installer pipeline with SHA256 sums | [`4b6383e`](https://github.com/StellarSeal/Coalesce/commit/4b6383e) |
+| **Installer** | Post-build local app updater with daemon stop/replacement handling | [`50db1aa`](https://github.com/StellarSeal/Coalesce/commit/50db1aa) |
+| **Agent** | Native tool-calling loop with verification nudge and operator stop control | [`d34040b`](https://github.com/StellarSeal/Coalesce/commit/d34040b) |
+| **Agent** | Plan Mode read-only enforcement and `plan_write` rollback plans | [`d34040b`](https://github.com/StellarSeal/Coalesce/commit/d34040b) |
+| **Agent** | Live reply and CLI event streaming with mid-run WebSocket reconnect resume | [`2681ce9`](https://github.com/StellarSeal/Coalesce/commit/2681ce9) |
+| **Agent** | 1:1 mirrored backend CLI sessions in isolated per-chat directories | [`d8b872d`](https://github.com/StellarSeal/Coalesce/commit/d8b872d) |
+| **Agent** | Verified CLI gating (`goose` extension isolation, `opencode` permission deny) | [`0b825dd`](https://github.com/StellarSeal/Coalesce/commit/0b825dd) |
+| **Agent** | Provider/CLI connection warmup with temporary probe session cleanup | [`d3bfd9b`](https://github.com/StellarSeal/Coalesce/commit/d3bfd9b) |
+| **Skills** | Local skill discovery (`.agents/skills`, `.claude/skills`) and MCP skill tools | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
+| **Directives** | Global rules for permissions, large/binary files, and color-code matching | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
+| **Pterodactyl** | Client-key server discovery with optional application-key metadata enrichment | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
+| **Pterodactyl** | Root/stock server list fallback, pagination walk, and 204 write handling | [`6a1139a`](https://github.com/StellarSeal/Coalesce/commit/6a1139a) |
+| **Pterodactyl** | Wings console WebSocket streaming with panel `Origin` header | [`75d52b0`](https://github.com/StellarSeal/Coalesce/commit/75d52b0) |
+| **MCP** | Bundled `coalesce-mcp` stdio server covering client-scope panel operations | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
+| **Workspace** | Per-server docs, remote tree walk, sliced local reads, and binary cache | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
+| **Security** | DPAPI `CurrentUser` encrypted credential files with JWT-signed wrapping | [`b48cf20`](https://github.com/StellarSeal/Coalesce/commit/b48cf20) |
+| **Security** | Loopback-bound daemon IPC with bearer auth and origin allowlisting | [`c3e145c`](https://github.com/StellarSeal/Coalesce/commit/c3e145c) |
+| **Security** | Per-call exact-argument approval gate across native tools and CLI MCP calls | [`0b825dd`](https://github.com/StellarSeal/Coalesce/commit/0b825dd) |
+| **Storage** | SQLite WAL store, turn distillation, foreign-key cleanup, and crash recovery | [`7ea7969`](https://github.com/StellarSeal/Coalesce/commit/7ea7969) |
+| **Lifecycle** | Windows Job Object ownership, parent-PID watchdog, port reclaim, and clean exit | [`d7edb94`](https://github.com/StellarSeal/Coalesce/commit/d7edb94) |
 
 ---
 
@@ -41,7 +79,7 @@ Interactive visualization: [`public/images/architecture.html`](public/images/arc
 | Workspace Package | Role | Technology Stack |
 | :--- | :--- | :--- |
 | **`apps/desktop`** | Windows desktop interface, server status dashboard, task triggers, and operator chat | Tauri v2, React 19, TypeScript, Vite 7 |
-| **`apps/daemon`** | Autonomous reasoning loop, Pterodactyl client, SQLite memory store, and JWT signing | Bun, TypeScript, `bun:sqlite`, `jose` |
+| **`apps/daemon`** | Autonomous reasoning loop, Pterodactyl client, MCP server, SQLite memory store, and DPAPI/JWT security | Bun, TypeScript, `bun:sqlite`, `jose` |
 | **`shared`** | Canonical data models, server profiles, memory records, execution logs, and task contracts | TypeScript |
 
 ---
@@ -52,11 +90,11 @@ The stage table below maps each execution stage to its implementation, tracing t
 
 | Execution Stage | Pipeline Action | Implementation Detail |
 | :---: | :--- | :--- |
-| **1. Trigger** | Operator initiates task via Windows UI | Desktop dispatches an `AgentTask` across local IPC to the daemon |
-| **2. Context Retrieval** | Context hydrate & log ingestion | Daemon queries `server_memories` by `server_uuid` and pulls remote logs via Pterodactyl API |
-| **3. Reasoning** | Root-cause evaluation & patch generation | LLM analyzes stack traces and configurations, preparing localized file modifications |
-| **4. Deployment & Verification** | Payload delivery and health audit | Modded files are pushed through Pterodactyl file APIs, followed by reload/restart command dispatch and log verification |
-| **5. Memory Ingestion** | Context retention & execution log | Final outcome is committed to `execution_logs` and new mitigation learnings are saved to `server_memories` |
+| **1. Trigger** | Operator initiates task via Windows UI | Desktop dispatches an `AgentTask` or chat turn across local IPC to the daemon |
+| **2. Context Retrieval** | Context hydrate, skill scan & file cache | Daemon loads `server_memories`, workspace docs, and installed skills; large text and binary files are cached locally into `files/` |
+| **3. Reasoning & Plan** | Root-cause evaluation & plan generation | Agent inspects sliced configs (stripping color codes for comparison only) and proposes numbered steps with a rollback note |
+| **4. Approval & Deployment** | Exact-call operator gate & verification | Destructive calls require exact per-call approval; after writes or commands, a follow-up read verifies the result |
+| **5. Memory Ingestion** | Context retention & execution log | Turn outcomes and distilled session notes are committed to `execution_logs` and `server_memories` |
 
 ---
 
@@ -64,24 +102,25 @@ The stage table below maps each execution stage to its implementation, tracing t
 
 ### 1. Persistent Server Memory Schema (`apps/daemon/src/db`)
 Coalesce maintains contextual continuity across server reboots and agent runs via SQLite:
-- `servers`: Stores remote panel URL, Node ID, Server UUID, and the Windows Credential Manager reference key.
-- `server_memories`: Maps server UUID to persistent context chunks, historical bug-fix patches, and recurring log anomaly signatures (`bugfix`, `anomaly`, `context`).
-- `execution_logs`: Full audit log of tasks performed, summaries, execution statuses (`success`, `failed`, `rolled_back`), and timestamps.
+- `servers`: Stores remote panel URL, Node ID, Server UUID, and credential target reference (`credentials_ref`).
+- `server_memories`: Maps server UUID to persistent context chunks, historical bug-fix patches, recurring log anomaly signatures, and distilled session notes (`bugfix`, `anomaly`, `context`, `session`).
+- `execution_logs`: Full audit log of tasks performed, summaries, execution statuses (`success`, `failed`, `rolled_back`, `investigated`, `interrupted`), and timestamps.
 
-### 2. Remote Management Client (`apps/daemon/src/api`)
-Direct interface with Pterodactyl client endpoints:
-- Power actions (`start`, `stop`, `restart`, `kill`)
-- Server command dispatch (console command execution)
-- File management (directory listing, reading config/log files, writing patches)
+### 2. Remote Management Client & Workspace (`apps/daemon/src/api`, `apps/daemon/src/workspace`)
+Direct interface with Pterodactyl client endpoints and per-server local cache:
+- Client-scoped server discovery (`ptlc_`) with optional application-key (`ptla_`) metadata enrichment for visible servers only
+- Power actions (`start`, `stop`, `restart`, `kill`) and console command dispatch
+- File management (directory listing, sliced text reads, exact-byte binary downloads with SHA256 hashes, and approval-gated file writes)
 
 ### 3. Local Security Layer (`apps/daemon/src/security`)
-- Panel API keys are resolved from the local Windows Credential Manager (`credentials_ref`), never persisted in plaintext configurations.
-- Inter-process communication and local payloads are signed and verified using HS256 JWTs via `jose`.
+- Panel API keys are wrapped in HS256-signed JWTs (`jose`) and stored as DPAPI (`CurrentUser`) encrypted blobs under `%APPDATA%\coalesce\creds\`, never persisted in plaintext configurations.
+- Inter-process communication and MCP approval tokens are authenticated over loopback with per-turn/per-call verification.
 
-### 4. Backend Agent Bridge (`apps/daemon/src/agent`)
-- Detects installed agent CLIs. Goose and OpenCode run headless (prompt on stdin, streamed output); Claude, Codex and Crush are shown as unsupported until verified. ACP is used only to delete a Goose session.
+### 4. Backend Agent Bridge & Skills (`apps/daemon/src/agent`, `apps/daemon/src/skills`)
+- Detects installed agent CLIs. Goose and OpenCode run headless (prompt on stdin, streamed output); Claude, Codex, and Crush are shown as unsupported until verified. ACP is used only to delete a Goose session.
 - CLI turns are restricted per turn: Goose runs with only the Coalesce MCP extension, OpenCode runs with host shell and edit denied, and destructive Coalesce MCP calls ask the operator for exact approval.
-- Conversations mirror 1:1: one Coalesce chat = one backend session, bound in SQLite (`agent_cli`, `agent_ref` and `agent_model` on `chat_sessions`) and executed inside the server workspace's `chats/<sessionId>` directory.
+- Discovers local skills from project and user `.agents/skills` and `.claude/skills` directories (project precedence) and exposes them on demand via `skills_list` and `load_skill`.
+- Conversations mirror 1:1: one Coalesce chat = one backend session, bound in SQLite (`agent_cli`, `agent_ref`, and `agent_model` on `chat_sessions`) and executed inside the server workspace's `chats/<sessionId>` directory.
 - Deleting a chat (or server) purges the mirrored backend session; the Coalesce context prefix rides only the first turn of a conversation.
 
 ---
