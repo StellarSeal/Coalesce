@@ -1,3 +1,4 @@
+import { databasePath } from "./paths";
 import { loadConfig } from "./config";
 import { initDb } from "./db";
 import { logger, setLogLevel } from "./log";
@@ -6,13 +7,13 @@ import { warmupAll } from "./agent/warmup";
 import { runAgent } from "./agent";
 import { watchParent } from "./watchdog";
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 
 const config = loadConfig();
 setLogLevel(config.logLevel);
 // Absolute store path: installed apps run the sidecar from Program Files -
 // a cwd-relative db would scatter per-launch-context. Env override for tests.
-const dbPath = process.env.COALESCE_DB_PATH ?? join(process.env.APPDATA ?? ".", "coalesce", "coalesce.db");
+const dbPath = databasePath();
 mkdirSync(dirname(dbPath), { recursive: true });
 const db = initDb(dbPath);
 

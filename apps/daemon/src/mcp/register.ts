@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { databasePath } from "../paths";
 // Register the Coalesce MCP server with agentic providers: OpenCode, Crush, goose.
 //
 // Usage: bun run src/mcp/register.ts [opencode|crush|goose|all] [--project]
@@ -18,11 +19,13 @@ const serverPath = join(import.meta.dir, "server.ts").replace(/\\/g, "/");
 const repoRoot = resolve(import.meta.dir, "../../../..").replace(/\\/g, "/");
 
 /** Compiled MCP sidecar (installed apps): prefer over bun+source when present. */
+const triple = process.platform === "darwin" ? "coalesce-mcp-aarch64-apple-darwin" : "coalesce-mcp-x86_64-pc-windows-msvc.exe";
 const mcpExe = [
+  join(dirname(process.execPath), process.platform === "win32" ? "coalesce-mcp.exe" : "coalesce-mcp"),
   // beside the daemon/app exe (installed layout)
-  join(import.meta.dir, "..", "..", "..", "..", "..", "src-tauri", "binaries", "coalesce-mcp-x86_64-pc-windows-msvc.exe"),
+  join(import.meta.dir, "..", "..", "..", "..", "..", "src-tauri", "binaries", triple),
   // dev build output (repo layout)
-  join(repoRoot, "apps", "desktop", "src-tauri", "binaries", "coalesce-mcp-x86_64-pc-windows-msvc.exe"),
+  join(repoRoot, "apps", "desktop", "src-tauri", "binaries", triple),
 ].find((p) => existsSync(p));
 
 /** Command array for the CLI config: compiled exe or bun+source fallback. */
@@ -44,11 +47,7 @@ function buildEnv(): Record<string, string> {
   // Absolute db path — provider spawn cwd is unpredictable.
   // Installed apps anchor under %APPDATA%\coalesce (same as the daemon); dev
   // falls back to the repo root.
-  e.COALESCE_DB_PATH =
-    process.env.COALESCE_DB_PATH ??
-    (process.env.APPDATA
-      ? join(process.env.APPDATA, "coalesce", "coalesce.db").replace(/\\/g, "/")
-      : `${repoRoot}/coalesce.db`);
+  e.COALESCE_DB_PATH = databasePath();
   return e;
 }
 

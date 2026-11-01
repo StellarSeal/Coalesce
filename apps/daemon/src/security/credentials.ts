@@ -1,4 +1,4 @@
-// Windows-native credential store: DPAPI (CurrentUser) encrypted files.
+// Native credential store: macOS Keychain; Windows DPAPI (CurrentUser) encrypted files.
 // No PowerShell module dependency - ProtectedData ships with .NET / PowerShell 5.1+
 // Files live under %APPDATA%\coalesce\creds\<target>.bin; only the current user
 // can decrypt. JWT wrapping (secrets.ts) still applies on top of this layer.
@@ -92,6 +92,15 @@ async function ps(script: string, stdinText?: string): Promise<PsResult> {
 
 /** Store (or overwrite) a credential as a DPAPI-encrypted file. */
 export async function storeRawCredential(target: string, _username: string, secret: string): Promise<void> {
+  if (process.platform === "darwin") {
+    if (!TARGET_RE.test(target)) throw new Error(`invalid credential target: ${target}`);
+    try {
+      await Bun.secrets.set({ service: "vn.lucky.coalesce.credentials", name: target.replace(/[/\\]/g, "_").toLowerCase(), value: secret });
+      return;
+    } catch {
+      throw new Error(`credential write failed for '${target}'`);
+    }
+  }
   const file = fileFor(target);
   const b64 = Buffer.from(secret, "utf8").toString("base64");
   try {
@@ -111,6 +120,17 @@ export async function storeRawCredential(target: string, _username: string, secr
 
 /** Read a credential back. Throws if missing. */
 export async function readRawCredential(target: string): Promise<string> {
+  if (process.platform === "darwin") {
+    if (!TARGET_RE.test(target)) throw new Error(`invalid credential target: ${target}`);
+    let value: string | null;
+    try {
+      value = await Bun.secrets.get({ service: "vn.lucky.coalesce.credentials", name: target.replace(/[/\\]/g, "_").toLowerCase() });
+    } catch {
+      throw new Error(`credential read failed for '${target}'`);
+    }
+    if (value === null) throw new CredentialMissingError(target);
+    return value;
+  }
   const file = fileFor(target);
   let out: string;
   try {

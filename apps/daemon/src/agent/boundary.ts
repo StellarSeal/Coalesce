@@ -1,3 +1,4 @@
+import { databasePath } from "../paths";
 // CLI execution boundary (N2b/N2-R, operator chose Option B: keep CLI tools, gate them).
 //
 // A CLI agent brings host tools (shell, file edit). Coalesce's destructive gate
@@ -60,18 +61,15 @@ const opencodePlanDeny = (): Record<string, string> =>
   Object.fromEntries(MCP_TOOLS.filter((t) => t.destructive).map((t) => [`coalesce_${t.name}`, "deny"]));
 
 export function defaultDbPath(): string {
-  return (
-    process.env.COALESCE_DB_PATH ??
-    join(process.env.APPDATA ?? ".", "coalesce", "coalesce.db")
-  );
+  return databasePath();
 }
 
 /** Locate the compiled MCP sidecar: env override, beside the daemon exe, or the dev build output. */
 export function findMcpExe(): string | null {
-  const triple = "coalesce-mcp-x86_64-pc-windows-msvc.exe";
+  const triple = process.platform === "darwin" ? "coalesce-mcp-aarch64-apple-darwin" : "coalesce-mcp-x86_64-pc-windows-msvc.exe";
   const candidates = [
     process.env.COALESCE_MCP_EXE,
-    join(dirname(process.execPath), "coalesce-mcp.exe"),
+    join(dirname(process.execPath), process.platform === "win32" ? "coalesce-mcp.exe" : "coalesce-mcp"),
     join(dirname(process.execPath), triple),
     join(import.meta.dir, "..", "..", "..", "desktop", "src-tauri", "binaries", triple),
   ];

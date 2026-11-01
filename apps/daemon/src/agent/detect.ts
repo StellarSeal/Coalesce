@@ -108,6 +108,13 @@ export const AGENT_CLIS: AgentCliDef[] = [
 export function resolveCmd(cmd: string): string | null {
   const direct = Bun.which(cmd);
   if (direct) return direct;
+  if (process.platform === "darwin") {
+    const home = process.env.HOME ?? "";
+    return [join(home, ".local", "bin", cmd), join(home, ".opencode", "bin", cmd),
+      join(home, ".bun", "bin", cmd), join(home, ".cargo", "bin", cmd),
+      join("/opt/homebrew/bin", cmd), join("/usr/local/bin", cmd)]
+      .find((p) => Bun.which(p)) ?? null;
+  }
   if (process.platform !== "win32") return null;
   // Real-world install layouts (Goose): installer dir names vary by channel
   // ("Goose", "Goose-win32-x64") and the per-user bin lands in %LOCALAPPDATA%\Goose\bin.
@@ -128,7 +135,7 @@ export function resolveCmd(cmd: string): string | null {
  */
 async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
   // cmd /c shim: npm installs ship .cmd wrappers Bun.spawn can't exec directly.
-  const proc = Bun.spawn(["cmd", "/c", ...cmd], { stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(process.platform === "win32" ? ["cmd", "/c", ...cmd] : cmd, { stdout: "pipe", stderr: "pipe" });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;

@@ -1,3 +1,4 @@
+import { dataDirectory } from "../paths";
 // Per-server workspace: workspaces/<slug>/{setup.json, docs/, files/}.
 // Created lazily on first use — one folder per server, no overlap.
 // files/ preserves server-root-relative paths (fetch_files).
@@ -25,7 +26,7 @@ export interface ServerSetup {
 }
 
 const workspacesRoot = (): string =>
-  process.env.COALESCE_WORKSPACES ?? join(process.env.APPDATA ?? ".", "coalesce", "workspaces");
+  process.env.COALESCE_WORKSPACES ?? join(dataDirectory(), "workspaces");
 
 // Full sanitized UUID — truncation collided across servers sharing a 12-char
 // prefix. Existing rows keep their stored path; only new roots use this.

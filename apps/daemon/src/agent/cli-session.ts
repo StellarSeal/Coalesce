@@ -15,7 +15,7 @@ export function sessionArgs(cli: string, sessionId: string, ref: string | null):
 async function exec(cmd: string, args: string[], cwd?: string, timeoutMs = 20_000): Promise<string> {
   const path = resolveCmd(cmd);
   if (!path) throw new Error(cmd + " not found");
-  const proc = Bun.spawn(["cmd", "/c", path, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd });
+  const proc = Bun.spawn(process.platform === "win32" ? ["cmd", "/c", path, ...args] : [path, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let finished = false;
   try {
@@ -63,7 +63,7 @@ export async function resolveRef(cli: string, sessionId: string, cwd?: string): 
 async function gooseAcpDelete(gooseId: string, cwd?: string): Promise<void> {
   const path = resolveCmd("goose");
   if (!path) throw new Error("goose not found");
-  const proc = Bun.spawn(["cmd", "/c", path, "acp"], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd });
+  const proc = Bun.spawn(process.platform === "win32" ? ["cmd", "/c", path, "acp"] : [path, "acp"], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd });
   const reader = proc.stdout.getReader();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {

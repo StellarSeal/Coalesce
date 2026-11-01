@@ -1,8 +1,14 @@
+#[cfg(windows)]
+mod daemon_job;
+/// macOS lifecycle twin of `daemon_job`: no Job Objects, no forced port reclaim.
+#[cfg(target_os = "macos")]
+#[path = "daemon_job_macos.rs"]
 mod daemon_job;
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -29,6 +35,36 @@ fn shutdown_gate(started: &AtomicBool, complete: &AtomicBool) -> Option<bool> {
 /// environment and to the webview through `get_ipc_token` — never a file, URL,
 /// or committed config.
 struct IpcToken(String);
+
+/// CREATE_NO_WINDOW — hide the daemon terminal. Windows-only flag; other
+/// platforms have no console window to hide in the first place.
+#[cfg(windows)]
+fn hide_window(cmd: &mut Command) {
+    cmd.creation_flags(0x0800_0000);
+}
+
+#[cfg(not(windows))]
+fn hide_window(_cmd: &mut Command) {}
+
+/// Spawn the daemon child with its IPC credential and watchdog parent PID,
+/// piped stdio (drained on background threads), and no console window on
+/// Windows. `COALESCE_PARENT_PID` lets the daemon's watchdog poll this
+/// desktop and self-terminate when it dies.
+fn daemon_command(
+    program: impl AsRef<std::ffi::OsStr>,
+    args: &[&str],
+    ipc_token: &str,
+    parent_pid: &str,
+) -> std::io::Result<Child> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .env("COALESCE_IPC_TOKEN", ipc_token)
+        .env("COALESCE_PARENT_PID", parent_pid)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    hide_window(&mut cmd);
+    cmd.spawn()
+}
 
 #[tauri::command]
 fn ping(name: &str) -> String {
@@ -148,8 +184,8 @@ pub fn run() {
                 .build(app)?;
 
             // Launch the daemon child. Installed apps run the bundled sidecar
-            // (bundle.externalBin -> coalesce-daemon.exe beside the app exe);
-            // dev falls back to bun on the daemon source.
+            // (bundle.externalBin -> coalesce-daemon beside the app exe,
+            // .exe on Windows); dev falls back to bun on the daemon source.
             let ipc_token = uuid::Uuid::new_v4().to_string();
             app.manage(IpcToken(ipc_token.clone()));
             // A stale daemon from a previous run (orphaned child, replaced
@@ -158,9 +194,16 @@ pub fn run() {
             if let Err(e) = daemon_job::reclaim_ipc_port(ipc_port()) {
                 log::warn!("ipc port reclaim failed: {e}");
             }
+            // Windows bundles name the sidecar coalesce-daemon.exe; macOS
+            // bundles have no extension.
+            let sidecar_name = if cfg!(windows) {
+                "coalesce-daemon.exe"
+            } else {
+                "coalesce-daemon"
+            };
             let sidecar = std::env::current_exe()
                 .ok()
-                .and_then(|p| p.parent().map(|d| d.join("coalesce-daemon.exe")))
+                .and_then(|p| p.parent().map(|d| d.join(sidecar_name)))
                 .filter(|p| p.exists());
             // Daemon watchdog: the daemon polls this PID and self-terminates
             // when the desktop dies, so it can never orphan on the IPC port.
@@ -169,31 +212,15 @@ pub fn run() {
             // pass an absolute path so the daemon boots from any cwd. npm-global
             // installs ship a bun.cmd shim, not bun.exe - fall back to it too.
             let daemon_src = concat!(env!("CARGO_MANIFEST_DIR"), "/../../daemon/src/index.ts");
-            let child = match sidecar {
-                Some(bin) => Command::new(bin)
-                    .env("COALESCE_IPC_TOKEN", &ipc_token)
-                    .env("COALESCE_PARENT_PID", &parent_pid)
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .creation_flags(0x08000000) // CREATE_NO_WINDOW — hide daemon terminal
-                    .spawn(),
-                None => Command::new("bun")
-                    .args(["run", daemon_src])
-                    .env("COALESCE_IPC_TOKEN", &ipc_token)
-                    .env("COALESCE_PARENT_PID", &parent_pid)
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .creation_flags(0x08000000) // CREATE_NO_WINDOW
-                    .spawn()
+            let child = match &sidecar {
+                Some(bin) => daemon_command(bin, &[], &ipc_token, &parent_pid),
+                // bun resolves `run <path>` against the workspace root, not the
+                // cwd - the absolute daemon_src above boots it from any cwd.
+                // npm-global installs ship a bun.cmd shim, not bun.exe - fall
+                // back to it too.
+                None => daemon_command("bun", &["run", daemon_src], &ipc_token, &parent_pid)
                     .or_else(|_| {
-                        Command::new("bun.cmd")
-                            .args(["run", daemon_src])
-                            .env("COALESCE_IPC_TOKEN", &ipc_token)
-                            .env("COALESCE_PARENT_PID", &parent_pid)
-                            .stdout(Stdio::piped())
-                            .stderr(Stdio::piped())
-                            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-                            .spawn()
+                        daemon_command("bun.cmd", &["run", daemon_src], &ipc_token, &parent_pid)
                     }),
             };
             if let Ok(mut child) = child {
