@@ -593,8 +593,13 @@ tool(
         if (entry.buffer.length > MAX_BUFFER) entry.buffer.shift();
       },
     });
-    await entry.stream.start();
-    entry.stream.requestLogs();
+    try {
+      await entry.stream.start();
+      entry.stream.requestLogs();
+    } catch (error) {
+      entry.stream.stop();
+      throw error;
+    }
     consoles.set(uuid, entry);
     return "connected";
   }
