@@ -31,6 +31,7 @@
         <!-- https://docs.microsoft.com/en-us/windows/win32/msi/reinstallmode -->
         <!-- reinstall all files; rewrite all registry entries; reinstall all shortcuts -->
         <Property Id="REINSTALLMODE" Value="amus" />
+        <SetProperty Id="REINSTALL" Value="ALL" After="FindRelatedProducts" Sequence="both">Installed AND NOT REMOVE</SetProperty>
 
         <!-- Auto launch app after installation, useful for passive mode which usually used in updates -->
         <Property Id="AUTOLAUNCHAPP" Secure="yes" />

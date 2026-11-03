@@ -64,12 +64,12 @@ export function defaultDbPath(): string {
   return databasePath();
 }
 
-/** Locate the compiled MCP sidecar: env override, beside the daemon exe, or the dev build output. */
+/** Prefer the installed MCP sidecar so stale development overrides cannot bypass updates. */
 export function findMcpExe(): string | null {
   const triple = process.platform === "darwin" ? "coalesce-mcp-aarch64-apple-darwin" : "coalesce-mcp-x86_64-pc-windows-msvc.exe";
   const candidates = [
-    process.env.COALESCE_MCP_EXE,
     join(dirname(process.execPath), process.platform === "win32" ? "coalesce-mcp.exe" : "coalesce-mcp"),
+    process.env.COALESCE_MCP_EXE,
     join(dirname(process.execPath), triple),
     join(import.meta.dir, "..", "..", "..", "desktop", "src-tauri", "binaries", triple),
   ];

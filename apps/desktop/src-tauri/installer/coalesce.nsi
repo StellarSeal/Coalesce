@@ -252,7 +252,7 @@ Function PageReinstall
   ; Reinstalling the same version
   ${If} $R0 = 0
     StrCpy $R1 "$(alreadyInstalledLong)"
-    StrCpy $R2 "$(addOrReinstall)"
+    StrCpy $R2 "Update/reinstall all components"
     StrCpy $R3 "$(uninstallApp)"
     !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseMaintenanceOption)"
   ; Upgrading
@@ -694,6 +694,10 @@ Section Install
   !endif
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+
+  SetOverwrite on
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\coalesce-daemon.exe" "Coalesce daemon"
+  !insertmacro CheckIfAppIsRunning "$INSTDIR\coalesce-mcp.exe" "Coalesce MCP"
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
