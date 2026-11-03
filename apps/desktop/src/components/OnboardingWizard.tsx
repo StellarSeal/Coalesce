@@ -248,7 +248,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                               <p role="alert" style={{ color: "var(--danger)" }}>No configured models found for {a.name}.</p>
                             ) : modelChecks[a.id]?.models ? (
                               <details>
-                                <summary>{modelChecks[a.id].models!.length} configured model(s)</summary>
+                                <summary>{modelChecks[a.id].models!.length} {a.id === "claude" || a.id === "codex" ? "public model(s), account access unverified" : "configured model(s)"}</summary>
                                 <ul>{modelChecks[a.id].models!.map((model) => <li key={model}>{model}</li>)}</ul>
                               </details>
                             ) : <span>Loading configured models...</span>}

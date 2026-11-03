@@ -117,6 +117,7 @@ Direct interface with Pterodactyl client endpoints and per-server local cache:
 - Inter-process communication and MCP approval tokens are authenticated over loopback with per-turn/per-call verification.
 
 ### 4. Backend Agent Bridge & Skills (`apps/daemon/src/agent`, `apps/daemon/src/skills`)
+- Claude Code and Codex fall back to public model IDs from Anthropic documentation and the OpenAI SDK catalog when no verified native listing exists. Public IDs do not confirm account access; Crush model discovery remains unchanged.
 - Antigravity discovers model IDs through `agy models`; execution remains disabled until its launch restrictions are verified.
 - Detects installed agent CLIs. Goose and OpenCode run headless (prompt on stdin, streamed output); Claude, Codex, Antigravity, and Crush are shown as unsupported until verified. ACP is used only to delete a Goose session.
 - CLI turns are restricted per turn: Goose runs with only the Coalesce MCP extension, OpenCode runs with host shell and edit denied, and destructive Coalesce MCP calls ask the operator for exact approval.

@@ -210,6 +210,25 @@ export async function listAgentModels(id: string): Promise<string[]> {
   const add = (value: unknown) => {
     if (typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._:/@+~-]*$/.test(value)) models.add(value);
   };
+  if (id === "claude" || id === "codex") {
+    // Public catalog fallback, not proof of account access; sources match claude-ai-models.
+    const url = id === "claude"
+      ? "https://docs.anthropic.com/en/docs/about-claude/models"
+      : "https://raw.githubusercontent.com/openai/openai-python/main/src/openai/types/shared/chat_model.py";
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      if (!response.ok) throw new Error("Catalog request failed");
+      const text = await response.text();
+      const pattern = id === "claude"
+        ? /\bclaude-(?:opus|sonnet|haiku)-[a-z0-9._-]+/g
+        : /"((?:gpt-[0-9][a-z0-9._-]*|o[0-9][-a-z0-9]*|chatgpt-[a-z0-9-]+|codex-[a-z0-9-]+))"/g;
+      for (const match of text.matchAll(pattern)) add(match[1] ?? match[0]);
+      if (!models.size) throw new Error("Empty model catalog");
+      return [...models].sort();
+    } catch {
+      throw new Error(`${def.name} public model catalog unavailable; account access is not verified`);
+    }
+  }
   if (id === "goose") {
     // `info` (not --verbose) reveals paths only, and respects GOOSE_PATH_ROOT.
     const info = await probe([resolved, "info"], 10_000);
