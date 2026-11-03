@@ -117,6 +117,7 @@ Direct interface with Pterodactyl client endpoints and per-server local cache:
 - Inter-process communication and MCP approval tokens are authenticated over loopback with per-turn/per-call verification.
 
 ### 4. Backend Agent Bridge & Skills (`apps/daemon/src/agent`, `apps/daemon/src/skills`)
+- Agent replies use adaptive Markdown: concise paragraphs, selective emphasis, headings, lists, metric tables, and code blocks where useful instead of a fixed report template.
 - Windows maintenance reinstalls refresh all bundled components, checking daemon/MCP locks before replacing files. Installed agents prefer the adjacent MCP sidecar over stale development overrides.
 - Console connections wait for Wings authentication before requesting logs. Failed connections report actionable errors; reconnects refresh authentication without replaying console commands.
 - Claude Code and Codex fall back to public model IDs from Anthropic documentation and the OpenAI SDK catalog when no verified native listing exists. Public IDs do not confirm account access; Crush model discovery remains unchanged.
