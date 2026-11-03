@@ -434,7 +434,15 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 }
                 let ref = link.ref;
                 if (ref) {
-                  if (!(await cliBackend.backendSessionExists(cli, ref, cwd))) return json({ error: "linked backend session is missing; create a new conversation" }, 409);
+                  if (!(await cliBackend.backendSessionExists(cli, ref, cwd))) {
+                    // Backend dropped its session (failed first turn, manual
+                    // purge, expiry). The Coalesce transcript is canonical:
+                    // restart the backend conversation instead of bricking
+                    // the chat with a 409.
+                    logger.warn("linked backend session missing; restarting backend conversation", { id: session.id, cli });
+                    setAgentLink(deps.db, session.id, cli, null, model);
+                    ref = null;
+                  }
                 } else {
                   ref = await cliBackend.resolveRef(cli, session.id, cwd);
                   if (ref) setAgentLink(deps.db, session.id, cli, ref, model ?? "");
