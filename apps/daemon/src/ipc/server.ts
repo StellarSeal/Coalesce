@@ -479,6 +479,8 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                         emitAgentEvent({ type: "agent:tool", taskId: session.id, tool: ev.name, argsPreview: ev.argsPreview, toolCallId: ev.callId });
                       } else if (ev.kind === "tool_result") {
                         emitAgentEvent({ type: "agent:tool_result", taskId: session.id, tool: ev.name, ok: ev.ok, toolCallId: ev.callId });
+                      } else if (ev.kind === "thought") {
+                        emitAgentEvent({ type: "agent:thought", taskId: session.id, text: ev.text });
                       } else {
                         emitAgentEvent({ type: "agent:text_delta", taskId: session.id, text: ev.text });
                       }

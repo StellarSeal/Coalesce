@@ -4,6 +4,7 @@
 export type AgentEvent =
   | { type: "agent:task_start"; taskId: string; serverUuid: string; prompt: string; runId?: string }
   | { type: "agent:iteration"; taskId: string; n: number }
+  | { type: "agent:thought"; taskId: string; text: string }
   | { type: "agent:text_delta"; taskId: string; text: string }
   | { type: "agent:tool"; taskId: string; tool: string; argsPreview: string; toolCallId?: string }
   | { type: "agent:tool_result"; taskId: string; tool: string; ok: boolean; toolCallId?: string }

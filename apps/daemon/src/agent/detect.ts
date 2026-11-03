@@ -33,6 +33,7 @@ export interface AgentCliDef {
 export type CliStreamEvent =
   | { kind: "tool"; name: string; argsPreview: string; callId: string }
   | { kind: "tool_result"; name: string; ok: boolean; callId: string }
+  | { kind: "thought"; text: string }
   | { kind: "text"; text: string };
 
 export const AGENT_CLIS: AgentCliDef[] = [
@@ -290,6 +291,32 @@ export async function listAgentModels(id: string): Promise<string[]> {
 }
 
 /** Headless CLI turn; caller supplies the conversation resume flags. */
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Kill a process and its children: goose's MCP sidecars inherit our pipe
+ * handles, and a surviving sidecar holds stdout open, hanging the turn.
+ * ponytail: Windows taskkill tree; unix reaps only the root pid. */
+export function killTree(pid: number): void {
+  if (process.platform === "win32") {
+    Bun.spawnSync(["taskkill", "/T", "/F", "/PID", String(pid)], { stdout: "ignore", stderr: "ignore" });
+  } else {
+    try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+  }
+}
+
+/** Reap sidecar children that outlived their (already-exited) parent: their
+ * PPID still names the dead root, so they are findable by that dead id.
+ * ponytail: name-unfiltered kill of that pid's children; a job object is the
+ * ceiling if sidecars ever need surviving parents. */
+function killOrphanChildren(pid: number): void {
+  if (process.platform !== "win32") return;
+  Bun.spawnSync(
+    ["powershell", "-NoProfile", "-Command",
+      `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+}
+
 export async function runCliAgent(
   id: string,
   prompt: string,
@@ -353,7 +380,16 @@ const scrubbedEnv = (): Record<string, string> => {
     cwd,
   });
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; proc.kill(); }, timeoutMs);
+  let lastPulse = Date.now();
+  const pulse = () => { lastPulse = Date.now(); };
+  // Idle watchdog, not a wall-clock budget: long turns keep pulsing on text
+  // deltas and tool events, while a silently-hung backend is killed outright.
+  const idleTimer = setInterval(() => {
+    if (Date.now() - lastPulse > timeoutMs) {
+      timedOut = true;
+      killTree(proc.pid);
+    }
+  }, 1000);
   try {
     // Guard stdin errors too: a broken pipe must kill/wait before the session unlocks.
     if (proc.stdin && typeof proc.stdin.write === "function") {
@@ -363,19 +399,38 @@ const scrubbedEnv = (): Record<string, string> => {
     // Drain diagnostics, but never persist them as an assistant reply or expose secrets.
     const errP = new Response(proc.stderr).text();
     const outP = def.streamJson
-      ? parseCliStream(proc.stdout as ReadableStream<Uint8Array>, def.name, onEvent)
+      ? parseCliStream(proc.stdout as ReadableStream<Uint8Array>, def.name, onEvent ? (ev) => { pulse(); onEvent(ev); } : undefined)
       : new Response(proc.stdout).text();
-    const [out, , code] = await Promise.all([outP, errP, proc.exited]);
-    if (timedOut) throw new Error(`${def.name} timed out`);
-    if (code !== 0) throw new Error(`${def.name} exited ${code}`);
+    // Process exit first, then a short grace for stream EOF: a sidecar spawned
+    // by the CLI inherits the pipe handles, and an orphaned one holds stdout
+    // open forever after the CLI itself already finished cleanly.
+    const code = await proc.exited;
+    let out: string | null = null;
+    await Promise.race([
+      Promise.all([outP, errP]).then(([o]) => {
+        out = o;
+      }),
+      sleep(2000),
+    ]);
+    if (out === null) {
+      // Cancel the readers to EOF — parseCliStream still yields what streamed.
+      try { await (proc.stdout as ReadableStream<Uint8Array>).cancel(); } catch { /* already closed */ }
+      try { await (proc.stderr as ReadableStream<Uint8Array>).cancel(); } catch { /* already closed */ }
+      killOrphanChildren(proc.pid);
+      out = await outP.catch(() => "");
+    }
+    if (timedOut && (code !== 0 || !out.trim())) throw new Error(`${def.name} timed out`);
+    // A bad exit with streamed text keeps the text: real content beats an
+    // error row that also deletes the reply the operator watched stream.
+    if (code !== 0 && !out.trim()) throw new Error(`${def.name} exited ${code}`);
     return out.trim();
   } catch (e) {
     // Cleanup must not replace the actual failure (the timeout may already have killed it).
-    try { proc.kill(); } catch { /* already stopped */ }
+    killTree(proc.pid);
     await proc.exited.catch(() => {});
     throw e;
   } finally {
-    clearTimeout(timer);
+    clearInterval(idleTimer);
   }
 }
 
@@ -383,11 +438,12 @@ const scrubbedEnv = (): Record<string, string> => {
  * NDJSON lifecycle stream (goose stream-json): each stdout line is one event —
  * toolRequest / toolResponse / assistant text deltas / complete. Non-JSON noise
  * (the ASCII banner) is skipped. Text deltas are coalesced at 150ms (same budget
- * as the native loop) and the accumulated text becomes the reply, so the
+ * as the native loop). Text streamed before each tool call is flushed as a
+ * `thought` event; the returned reply is only the trailing segment, so the
  * persisted assistant message is clean — no banner, no tool transcript.
  * ponytail: schema pinned against goose 1.52.0; re-verify on major bumps.
  */
-async function parseCliStream(
+export async function parseCliStream(
   stdout: ReadableStream<Uint8Array>,
   name: string,
   onEvent: ((ev: CliStreamEvent) => void) | undefined
@@ -425,6 +481,12 @@ async function parseCliStream(
         if (ev.type !== "message" || !Array.isArray(ev.message?.content)) continue;
         for (const c of ev.message.content) {
           if (c.type === "toolRequest" && c.id && c.toolCall?.value) {
+            // Pre-tool narration is a thought paragraph, not reply text: flush
+            // it as its own event; the reply is only the trailing segment.
+            if (text.trim()) {
+              onEvent?.({ kind: "thought", text: text.trim() });
+              text = "";
+            }
             const tool = String(c.toolCall.value.name ?? "tool");
             toolNames.set(String(c.id), tool);
             onEvent?.({
