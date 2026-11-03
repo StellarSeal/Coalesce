@@ -21,7 +21,11 @@ jobs:
         run: cd apps/daemon && node ../../node_modules/typescript/bin/tsc --noEmit
 
   test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-14]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,5 +35,15 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: npm ci
       - run: npm test
-
-  # ponytail: tauri build job (rust toolchain) - add when src-tauri lands.
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build installers
+        run: npm run installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            installer/*.exe
+            installer/*.msi
+            installer/*.dmg
+            installer/*_SHA256SUMS.txt
+          if-no-files-found: error

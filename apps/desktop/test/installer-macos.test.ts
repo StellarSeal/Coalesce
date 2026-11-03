@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { createHash } from "node:crypto";
 import { publishInstallers } from "../scripts/installer";
 
@@ -65,7 +65,7 @@ test("windows x64 still publishes both nsis and msi bundles", async () => {
       writeFileSync(join(bundleRoot, "nsis", "Coalesce_9.9.9_x64-setup.exe"), "exe");
       writeFileSync(join(bundleRoot, "msi", "Coalesce_9.9.9_x64_en-US.msi"), "msi");
       const published = await publishInstallers(bundleRoot, output, "9.9.9", Date.now() - 60_000);
-      expect(published.map((p) => p.slice(p.lastIndexOf("/") + 1))).toEqual([
+      expect(published.map((p) => basename(p))).toEqual([
         "Coalesce_9.9.9_x64-setup.exe",
         "Coalesce_9.9.9_x64_en-US.msi",
       ]);
