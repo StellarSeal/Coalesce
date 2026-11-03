@@ -126,6 +126,7 @@ Direct interface with Pterodactyl client endpoints and per-server local cache:
 - Antigravity discovers model IDs through `agy models`; execution remains disabled until its launch restrictions are verified.
 - Detects installed agent CLIs. Goose and OpenCode run headless (prompt on stdin, streamed output); Claude, Codex, Antigravity, and Crush are shown as unsupported until verified. ACP is used only to delete a Goose session.
 - CLI turns are restricted per turn: Goose runs with only the Coalesce MCP extension, OpenCode runs with host shell and edit denied, and destructive Coalesce MCP calls ask the operator for exact approval.
+- CLI turns surface parsed, redacted diagnostics on non-zero exit or timeout instead of generic exit codes, resolving direct Windows binaries to avoid cmd.exe shim leaks.
 - Discovers local skills from project and user `.agents/skills` and `.claude/skills` directories (project precedence) and exposes them on demand via `skills_list` and `load_skill`.
 - Conversations mirror 1:1: one Coalesce chat = one backend session, bound in SQLite (`agent_cli`, `agent_ref`, and `agent_model` on `chat_sessions`) and executed inside the server workspace's `chats/<sessionId>` directory.
 - Deleting a chat (or server) purges the mirrored backend session; the Coalesce context prefix rides only the first turn of a conversation.

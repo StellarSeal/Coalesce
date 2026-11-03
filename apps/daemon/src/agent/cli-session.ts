@@ -1,6 +1,6 @@
 // Conversation mirroring: 1 Coalesce session = 1 backend agent CLI session.
 // ponytail: goose 1.52.0 + opencode 1.18.33 only; verify other CLIs before adding.
-import { resolveCmd } from "./detect";
+import { resolveCmd, extractCliError, readRecentCliLog } from "./detect";
 
 export const backendName = (sessionId: string) => `coalesce-${sessionId}`;
 
@@ -15,17 +15,25 @@ export function sessionArgs(cli: string, sessionId: string, ref: string | null):
 async function exec(cmd: string, args: string[], cwd?: string, timeoutMs = 20_000): Promise<string> {
   const path = resolveCmd(cmd);
   if (!path) throw new Error(cmd + " not found");
-  const proc = Bun.spawn(process.platform === "win32" ? ["cmd", "/c", path, ...args] : [path, ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd });
+  const argv = process.platform === "win32" && /\.(cmd|bat)$/i.test(path) ? ["cmd", "/c", path, ...args] : [path, ...args];
+  const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let finished = false;
   try {
     return await Promise.race([
       (async () => {
         // Drain stderr without exposing provider/config diagnostics (may contain secrets).
-        const [out, , code] = await Promise.all([
+        const [out, err, code] = await Promise.all([
           new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
         ]);
-        if (code !== 0) throw new Error(cmd + " exited " + code);
+        if (code !== 0) {
+          let detail = extractCliError(err, out);
+          if (!detail) {
+            const logTail = readRecentCliLog(cmd);
+            if (logTail) detail = extractCliError(logTail);
+          }
+          throw new Error(detail ? `${cmd} exited ${code}: ${detail}` : `${cmd} exited ${code}`);
+        }
         finished = true;
         return out;
       })(),

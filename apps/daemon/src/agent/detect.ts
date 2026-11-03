@@ -4,10 +4,12 @@
 // MCP server (see .agents/docs/mcp-setup.md), so no duplicate provider setup.
 
 import type { AgentCliInfo } from "@coalesce/shared";
-import { existsSync } from "node:fs";
+import { existsSync, statSync, openSync, readSync, closeSync } from "node:fs";
+import { homedir } from "node:os";
 import { readFile, readdir } from "node:fs/promises";
 import { parse as parseYaml } from "yaml";
 import { join } from "node:path";
+import { redact } from "../session/distill";
 
 export interface AgentCliDef {
   id: string;
@@ -117,9 +119,103 @@ export const AGENT_CLIS: AgentCliDef[] = [
  * installer never registers its bin dir, and npm shims live in %APPDATA%\npm.
  * ponytail: minimal location list - extend when a real install reports missing.
  */
+/**
+ * Bounded read of recent agent CLI log files (up to trailing 64KB) to surface
+ * background stream errors (e.g. HTTP 402/403/503) that the CLI only logged to disk.
+ */
+export function readRecentCliLog(cli: string): string {
+  const home = homedir();
+  const candidates = [
+    join(home, ".local", "share", cli, "log", `${cli}.log`),
+    ...(process.platform === "win32" && process.env.APPDATA ? [join(process.env.APPDATA, cli, "logs", "main.log")] : []),
+  ];
+  for (const logFile of candidates) {
+    try {
+      if (existsSync(logFile)) {
+        const stat = statSync(logFile);
+        const start = Math.max(0, stat.size - 65536);
+        const buf = Buffer.alloc(stat.size - start);
+        const fd = openSync(logFile, "r");
+        try {
+          readSync(fd, buf, 0, buf.length, start);
+          return buf.toString("utf-8");
+        } finally {
+          closeSync(fd);
+        }
+      }
+    } catch {
+      // ignore read error
+    }
+  }
+  return "";
+}
+
+/**
+ * Extract a clean, safe diagnostic line from CLI stderr, stdout, or recent log entries
+ * (stripping ANSI codes, unescaping inner JSON strings, parsing error payloads,
+ * redacting credentials, and truncating).
+ */
+export function extractCliError(stderr: string, stdout?: string): string {
+  const raw = (stderr.trim() || stdout?.trim() || "")
+    .replace(/\x1B\[[0-9;]*[a-zA-Z]/g, "")
+    .replace(/\r\n/g, "\n");
+  if (!raw) return "";
+
+  // Normalize escaped quotes from log entries / inner JSON strings
+  const normalized = raw.replaceAll('\\"', '"');
+
+  // 1. JSON payload with message / error fields
+  const jsonMatch = normalized.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const parsed = JSON.parse(jsonMatch[0]);
+      const msg =
+        parsed?.data?.message ||
+        parsed?.error?.message ||
+        parsed?.message ||
+        (typeof parsed?.error === "string" ? parsed.error : null);
+      if (typeof msg === "string" && msg.trim()) {
+        return redact(msg.trim().slice(0, 300));
+      }
+    } catch {
+      // not JSON, fallback to line scanning
+    }
+  }
+
+  // 2. Nested JSON error message string (e.g. `{"error":{"message":"..."}}`)
+  const nested = normalized.match(/\{"error":\{"message":"([^"]+)"/)
+    || normalized.match(/"message":"([^"]+)"/);
+  if (nested && nested[1]) {
+    return redact(nested[1].slice(0, 300));
+  }
+
+  // 3. Line scan, skipping stack traces and progress markers
+  const lines = normalized
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("at ") && !l.startsWith("> "));
+
+  const errLine =
+    lines.slice().reverse().find((l) => /^error:?\s+/i.test(l)) ||
+    lines.slice().reverse().find((l) => /level=error/i.test(l) || /"stream error"/i.test(l)) ||
+    lines.slice().reverse().find((l) => /error/i.test(l)) ||
+    lines.slice().reverse().find((l) => !l.startsWith("timestamp=")) ||
+    lines[lines.length - 1] ||
+    "";
+
+  const errVal = errLine.match(/error(?:\.error)?="([^"]+)"/) || errLine.match(/message="([^"]+)"/);
+  const candidate = errVal ? errVal[1] : errLine;
+
+  const cleaned = candidate
+    .replace(/^error:?\s+/i, "")
+    .replace(/^.*level=error\s*/i, "")
+    .trim();
+  return redact((cleaned || candidate).slice(0, 300));
+}
+
 export function resolveCmd(cmd: string): string | null {
   const direct = Bun.which(cmd);
-  if (direct) return direct;
+  if (direct && !(process.platform === "win32" && /\.(cmd|bat)$/i.test(direct))) return direct;
   if (process.platform === "darwin") {
     const home = process.env.HOME ?? "";
     return [join(home, ".local", "bin", cmd), join(home, ".opencode", "bin", cmd),
@@ -128,6 +224,14 @@ export function resolveCmd(cmd: string): string | null {
       .find((p) => Bun.which(p)) ?? null;
   }
   if (process.platform !== "win32") return null;
+  // Prefer direct Windows .exe over .cmd shims (avoids cmd.exe wrapping and pipe orphan on kill)
+  const npmDir = process.env.APPDATA ? join(process.env.APPDATA, "npm") : "";
+  const directExe = [
+    join(npmDir, "node_modules", `${cmd}-ai`, "bin", `${cmd}.exe`),
+    join(npmDir, "node_modules", cmd, "bin", `${cmd}.exe`),
+  ].find((p) => existsSync(p));
+  if (directExe) return directExe;
+  if (direct) return direct;
   // Real-world install layouts (Goose): installer dir names vary by channel
   // ("Goose", "Goose-win32-x64") and the per-user bin lands in %LOCALAPPDATA%\Goose\bin.
   const cands = [
@@ -148,7 +252,8 @@ export function resolveCmd(cmd: string): string | null {
  */
 async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
   // cmd /c shim: npm installs ship .cmd wrappers Bun.spawn can't exec directly.
-  const proc = Bun.spawn(process.platform === "win32" ? ["cmd", "/c", ...cmd] : cmd, { stdout: "pipe", stderr: "pipe" });
+  const argv = process.platform === "win32" && /\.(cmd|bat)$/i.test(cmd[0]) ? ["cmd", "/c", ...cmd] : cmd;
+  const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" });
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -406,9 +511,11 @@ const scrubbedEnv = (): Record<string, string> => {
     // open forever after the CLI itself already finished cleanly.
     const code = await proc.exited;
     let out: string | null = null;
+    let err = "";
     await Promise.race([
-      Promise.all([outP, errP]).then(([o]) => {
+      Promise.all([outP, errP]).then(([o, e]) => {
         out = o;
+        err = e;
       }),
       sleep(2000),
     ]);
@@ -418,11 +525,21 @@ const scrubbedEnv = (): Record<string, string> => {
       try { await (proc.stderr as ReadableStream<Uint8Array>).cancel(); } catch { /* already closed */ }
       killOrphanChildren(proc.pid);
       out = await outP.catch(() => "");
+      err = await errP.catch(() => "");
     }
-    if (timedOut && (code !== 0 || !out.trim())) throw new Error(`${def.name} timed out`);
+    let detail = extractCliError(err, out);
+    if (!detail) {
+      const logTail = readRecentCliLog(def.cmd);
+      if (logTail) detail = extractCliError(logTail);
+    }
+    if (timedOut && (code !== 0 || !out.trim())) {
+      throw new Error(detail ? `${def.name} timed out: ${detail}` : `${def.name} timed out`);
+    }
     // A bad exit with streamed text keeps the text: real content beats an
     // error row that also deletes the reply the operator watched stream.
-    if (code !== 0 && !out.trim()) throw new Error(`${def.name} exited ${code}`);
+    if (code !== 0 && !out.trim()) {
+      throw new Error(detail ? `${def.name} exited ${code}: ${detail}` : `${def.name} exited ${code}`);
+    }
     return out.trim();
   } catch (e) {
     // Cleanup must not replace the actual failure (the timeout may already have killed it).
