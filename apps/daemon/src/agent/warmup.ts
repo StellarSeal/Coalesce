@@ -1,17 +1,18 @@
-// Startup warm-up: probe every connection the daemon depends on (native LLM,
-// each installed agent CLI, each server's panel) before agent turns run.
-// Results land in the daemon log (audit) and gate CLI turns — a fast, explicit
-// 503 beats a doomed 10-minute turn against a dead backend.
-// ponytail: one "pong" probe per CLI with its DEFAULT model — per-model probes
+// Startup warm-up: cheap passive probes only (native LLM models.list, each
+// server's panel). Agent CLIs are NOT probed at startup: a real model request
+// per installed CLI burned CPU/tokens during launch. A CLI is probed on demand
+// (ipc/server.ts) after a turn finds its last probe failed, so a fast, explicit
+// 503 still beats a doomed 10-minute turn against a dead backend.
+// ponytail: one "pong" probe per CLI with its DEFAULT model - per-model probes
 // would cost one gateway call per model; add if a model-specific outage ever
 // needs proactive detection.
 
 import type { Db } from "../db";
 import { logger } from "../log";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AGENT_CLIS, detectAgents, runCliAgent } from "./detect";
+import { AGENT_CLIS, runCliAgent } from "./detect";
 import { sessionArgs, resolveRef, deleteBackendSession } from "./cli-session";
 import { checkProviderConnection } from "./index";
 import { getSecret } from "../security/secrets";
@@ -52,7 +53,7 @@ export async function warmupCli(db: Db, cli: string, model?: string): Promise<Wa
   // The probe creates a named backend session (CLIs have no no-session mode);
   // it is deleted afterwards, best-effort.
   const probeId = `warmup-${cli}-${Date.now()}`;
-  const scratch = mkdtempSync(join(tmpdir(), "coalesce-warmup-"));
+  const scratch = await mkdtemp(join(tmpdir(), "coalesce-warmup-"));
   try {
     const reply = await runCliAgent(cli, "Reply with exactly: pong", model, 60_000, undefined, sessionArgs(cli, probeId, null), scratch);
     const text = reply.trim();
@@ -68,7 +69,7 @@ export async function warmupCli(db: Db, cli: string, model?: string): Promise<Wa
     }
     // Windows: CLI may still hold the cwd (EBUSY). Cleanup is best-effort; unhandled throw here kills the daemon.
     try {
-      rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch (e) {
       logger.error("warmup scratch not removed", { cli, detail: e instanceof Error ? e.message : String(e) });
     }
@@ -101,17 +102,11 @@ async function warmupPanel(db: Db, uuid: string, panelUrl: string, credentialsRe
   }
 }
 
-/** Probe everything; never throws — each probe records its own outcome. */
+/** Passive probes only; never throws - each probe records its own outcome. */
 export async function warmupAll(db: Db): Promise<void> {
+  const t0 = Date.now();
   const jobs: Promise<unknown>[] = [warmupNative(db)];
   for (const s of listServers(db)) jobs.push(warmupPanel(db, s.uuid, s.panelUrl, s.credentialsRef));
-  try {
-    const installed = await detectAgents();
-    for (const a of installed.filter((a) => a.installed)) jobs.push(warmupCli(db, a.id));
-  } catch {
-    // detection failure is logged by the probe-less state below
-    logger.error("warmup failed", { target: "detect", detail: "agent detection failed" });
-  }
   await Promise.all(jobs);
-  logger.info("warmup complete", { probes: states.size });
+  logger.info("warmup complete", { probes: states.size, ms: Date.now() - t0 });
 }

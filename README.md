@@ -121,6 +121,7 @@ Direct interface with Pterodactyl client endpoints and per-server local cache:
 - Agent replies use adaptive Markdown: concise paragraphs, selective emphasis, headings, lists, metric tables, and code blocks where useful instead of a fixed report template.
 - Windows maintenance reinstalls refresh all bundled components, checking daemon/MCP locks before replacing files. Installed agents prefer the adjacent MCP sidecar over stale development overrides.
 - Console connections wait for Wings authentication before requesting logs. Failed connections report actionable errors; reconnects refresh authentication without replaying console commands.
+- Startup warm-up is passive (provider model list and panel checks). Installed agent CLIs are no longer sent a model request at launch; a CLI is probed on demand when its last probe failed, and the daemon logs boot and warm-up timings.
 - Claude Code and Codex fall back to public model IDs from Anthropic documentation and the OpenAI SDK catalog when no verified native listing exists. Public IDs do not confirm account access; Crush model discovery remains unchanged.
 - Antigravity discovers model IDs through `agy models`; execution remains disabled until its launch restrictions are verified.
 - Detects installed agent CLIs. Goose and OpenCode run headless (prompt on stdin, streamed output); Claude, Codex, Antigravity, and Crush are shown as unsupported until verified. ACP is used only to delete a Goose session.

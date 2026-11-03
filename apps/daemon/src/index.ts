@@ -31,11 +31,10 @@ const shutdown = (reason: string): never => {
 process.on("SIGINT", () => shutdown("sigint"));
 
 server = startIpcServer(config, { db, shutdown });
-logger.info("daemon ready", { port: config.ipcPort, panel: config.panelUrl });
+logger.info("daemon ready", { port: config.ipcPort, panel: config.panelUrl, bootMs: Math.round(process.uptime() * 1000) });
 
-// Warm-up: probe native provider, every panel, and every installed agent CLI.
-// Fire-and-forget - IPC must accept immediately; results land in the log and
-// gate CLI turns (see ipc/server.ts).
+// Warm-up: passive native-provider and panel probes. Fire-and-forget - IPC
+// must accept immediately; agent CLIs are probed on demand (see ipc/server.ts).
 void warmupAll(db);
 
 // Parent watchdog: the desktop passes its PID; if it dies (crash, installer
