@@ -188,52 +188,61 @@ pub fn run() {
             // .exe on Windows); dev falls back to bun on the daemon source.
             let ipc_token = uuid::Uuid::new_v4().to_string();
             app.manage(IpcToken(ipc_token.clone()));
-            // A stale daemon from a previous run (orphaned child, replaced
-            // install) still holding the IPC port would answer this webview
-            // with 401s forever — reclaim the port before spawning ours.
-            if let Err(e) = daemon_job::reclaim_ipc_port(ipc_port()) {
-                log::warn!("ipc port reclaim failed: {e}");
-            }
-            // Windows bundles name the sidecar coalesce-daemon.exe; macOS
-            // bundles have no extension.
-            let sidecar_name = if cfg!(windows) {
-                "coalesce-daemon.exe"
-            } else {
-                "coalesce-daemon"
-            };
-            let sidecar = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(|d| d.join(sidecar_name)))
-                .filter(|p| p.exists());
-            // Daemon watchdog: the daemon polls this PID and self-terminates
-            // when the desktop dies, so it can never orphan on the IPC port.
-            let parent_pid = std::process::id().to_string();
-            // bun resolves `run <path>` against the workspace root, not the cwd -
-            // pass an absolute path so the daemon boots from any cwd. npm-global
-            // installs ship a bun.cmd shim, not bun.exe - fall back to it too.
-            let daemon_src = concat!(env!("CARGO_MANIFEST_DIR"), "/../../daemon/src/index.ts");
-            let child = match &sidecar {
-                Some(bin) => daemon_command(bin, &[], &ipc_token, &parent_pid),
-                // bun resolves `run <path>` against the workspace root, not the
-                // cwd - the absolute daemon_src above boots it from any cwd.
-                // npm-global installs ship a bun.cmd shim, not bun.exe - fall
-                // back to it too.
-                None => daemon_command("bun", &["run", daemon_src], &ipc_token, &parent_pid)
-                    .or_else(|_| {
-                        daemon_command("bun.cmd", &["run", daemon_src], &ipc_token, &parent_pid)
-                    }),
-            };
-            if let Ok(mut child) = child {
-                if let Some(out) = child.stdout.take() {
-                    drain_pipe(out);
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let state = handle.state::<DaemonState>();
+                // Serialize reclaim/spawn/store with cleanup, only on workers.
+                let mut child_slot = state.0.lock().unwrap();
+                if SHUTTING_DOWN.load(Ordering::SeqCst) {
+                    return;
                 }
-                if let Some(err) = child.stderr.take() {
-                    drain_pipe(err);
+                // A stale daemon from a previous run (orphaned child, replaced
+                // install) still holding the IPC port would answer this webview
+                // with 401s forever — reclaim the port before spawning ours.
+                if let Err(e) = daemon_job::reclaim_ipc_port(ipc_port()) {
+                    log::warn!("ipc port reclaim failed: {e}");
                 }
-                *app.state::<DaemonState>().0.lock().unwrap() = Some(child);
-            } else {
-                log::warn!("daemon spawn failed: bun/bun.cmd not runnable on PATH");
-            }
+                // Windows bundles name the sidecar coalesce-daemon.exe; macOS
+                // bundles have no extension.
+                let sidecar_name = if cfg!(windows) {
+                    "coalesce-daemon.exe"
+                } else {
+                    "coalesce-daemon"
+                };
+                let sidecar = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|d| d.join(sidecar_name)))
+                    .filter(|p| p.exists());
+                // Daemon watchdog: the daemon polls this PID and self-terminates
+                // when the desktop dies, so it can never orphan on the IPC port.
+                let parent_pid = std::process::id().to_string();
+                // bun resolves `run <path>` against the workspace root, not the cwd -
+                // pass an absolute path so the daemon boots from any cwd. npm-global
+                // installs ship a bun.cmd shim, not bun.exe - fall back to it too.
+                let daemon_src = concat!(env!("CARGO_MANIFEST_DIR"), "/../../daemon/src/index.ts");
+                let child = match &sidecar {
+                    Some(bin) => daemon_command(bin, &[], &ipc_token, &parent_pid),
+                    // bun resolves `run <path>` against the workspace root, not the
+                    // cwd - the absolute daemon_src above boots it from any cwd.
+                    // npm-global installs ship a bun.cmd shim, not bun.exe - fall
+                    // back to it too.
+                    None => daemon_command("bun", &["run", daemon_src], &ipc_token, &parent_pid)
+                        .or_else(|_| {
+                            daemon_command("bun.cmd", &["run", daemon_src], &ipc_token, &parent_pid)
+                        }),
+                };
+                if let Ok(mut child) = child {
+                    if let Some(out) = child.stdout.take() {
+                        drain_pipe(out);
+                    }
+                    if let Some(err) = child.stderr.take() {
+                        drain_pipe(err);
+                    }
+                    *child_slot = Some(child);
+                } else {
+                    log::warn!("daemon spawn failed: bun/bun.cmd not runnable on PATH");
+                }
+            });
 
             Ok(())
         })
@@ -259,9 +268,9 @@ pub fn run() {
             let handle = app_handle.clone();
             let token = app_handle.state::<IpcToken>().0.clone();
             let port: u16 = ipc_port();
-            // Take the child under a short lock; never hold state guards in the worker.
-            let mut child = app_handle.state::<DaemonState>().0.lock().unwrap().take();
             std::thread::spawn(move || {
+                // Wait for in-flight startup off the UI thread before taking its child.
+                let mut child = handle.state::<DaemonState>().0.lock().unwrap().take();
                 if let Some(child) = child.as_mut() {
                     graceful_shutdown_worker(child, &token, port);
                 }
