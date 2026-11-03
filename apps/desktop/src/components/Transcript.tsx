@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeHighlight from "rehype-highlight";
 import type { ChatMessage } from "@coalesce/shared";
 import type { AgentEventPayload } from "../lib/ipc";
-import { buildTimeline, truncate, type ToolCallView } from "../lib/timeline";
+import { buildTimeline, redactArgs, truncate, type ToolCallView } from "../lib/timeline";
 import { pendingOperatorText } from "../lib/pendingMessage";
 import { safeUrl } from "../lib/markdown";
 import { ToolHistory } from "./ToolHistory";
@@ -15,6 +16,10 @@ interface TranscriptProps {
   activity?: AgentEventPayload | null;
   /** Accumulated live reply text for the running turn (streamed deltas). */
   liveText?: string;
+  /** Pre-tool narration paragraphs flushed so far this turn (live only). */
+  thoughts?: string[];
+  /** Wall-clock start of the running turn — drives the elapsed counter. */
+  turnStartTs?: string | null;
   /** Tool calls made so far in the running turn (from live agent events). */
   liveCalls?: ToolCallView[];
   /** Operator text sent this turn that no durable row shows yet. */
@@ -28,7 +33,7 @@ interface TranscriptProps {
 /** One renderer for live and final assistant text — same plugins, same URL policy. */
 function Markdown({ text }: { text: string }) {
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm]} urlTransform={safeUrl}>
+    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} urlTransform={safeUrl}>
       {text}
     </ReactMarkdown>
   );
@@ -51,11 +56,49 @@ function activityLabel(a: AgentEventPayload): string {
   }
 }
 
+const fmtElapsed = (ms: number): string => {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+
+/** Live status line: elapsed time, the running tool with its args, and tool
+ * progress — more than a static "Working on it…". Ticks once per second. */
+function ActivityLine({
+  activity = null,
+  liveCalls,
+  startedAt,
+}: {
+  activity?: AgentEventPayload | null;
+  liveCalls: ToolCallView[];
+  startedAt: string | null;
+}) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const open = [...liveCalls].reverse().find((c) => c.result === null);
+  const done = liveCalls.filter((c) => c.result !== null).length;
+  const started = startedAt ? Date.parse(startedAt) : NaN;
+  const bits = [
+    open
+      ? `running ${open.name}${open.args ? ` ${redactArgs(open.args, 120)}` : ""}`
+      : activity
+        ? activityLabel(activity)
+        : "Reasoning…",
+    liveCalls.length > 0 ? `${done}/${liveCalls.length} tools` : null,
+    !isNaN(started) ? fmtElapsed(Date.now() - started) : null,
+  ].filter(Boolean);
+  return <span className="think-label">{bits.join(" · ")}</span>;
+}
+
 export function Transcript({
   messages,
   loading,
   activity,
   liveText,
+  thoughts = [],
+  turnStartTs = null,
   liveCalls = [],
   pendingUserText = null,
   pendingApproval,
@@ -85,7 +128,7 @@ export function Transcript({
 
   useEffect(() => {
     if (pinned) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, loading, liveText, pinned]);
+  }, [messages, loading, liveText, thoughts, pinned]);
 
   return (
     <div className="transcript" ref={scrollRef} onScroll={onScroll} style={{ position: "relative" }}>
@@ -182,12 +225,24 @@ export function Transcript({
       {loading && (
         <div className="message-box assistant">
           <div className="message-meta">Coalesce Agent</div>
+          {/* Pre-tool narration: one dim paragraph per flushed segment, gone
+              once the durable reply replaces the turn. */}
+          {thoughts.length > 0 && (
+            <details className="thought-block" open>
+              <summary className="think-label">agent notes · {thoughts.length}</summary>
+              {thoughts.map((t, i) => (
+                <div key={i} className="message-bubble md thought-para">
+                  <Markdown text={t} />
+                </div>
+              ))}
+            </details>
+          )}
           {liveCalls.length > 0 && <ToolHistory calls={liveCalls} label="Tool activity" defaultOpen />}
           {liveText ? (
             <div className="message-bubble md">
               <Markdown text={liveText} />
               <div className="message-meta" style={{ marginTop: "6px" }}>
-                {activity ? activityLabel(activity) : "…"}
+                <ActivityLine activity={activity} liveCalls={liveCalls} startedAt={turnStartTs} />
               </div>
             </div>
           ) : (
@@ -197,9 +252,7 @@ export function Transcript({
                 <i />
                 <i />
               </span>
-              <span className="think-label">
-                {activity ? activityLabel(activity) : "Reasoning & executing tools…"}
-              </span>
+              <ActivityLine activity={activity} liveCalls={liveCalls} startedAt={turnStartTs} />
             </div>
           )}
         </div>

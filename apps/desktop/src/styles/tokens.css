@@ -1502,7 +1502,9 @@ button {
 }
 
 .message-bubble.md code {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--accent-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 12px;
@@ -1552,6 +1554,123 @@ button {
   border: none;
   border-top: 1px solid var(--border-subtle);
   margin: 10px 0;
+}
+
+/* Markdown accent colors: headings, emphasis, lists and tables carry hue. */
+.message-bubble.md h1,
+.message-bubble.md h2 {
+  color: var(--accent);
+}
+
+.message-bubble.md h3,
+.message-bubble.md h4 {
+  color: var(--text-main);
+}
+
+.message-bubble.md strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.message-bubble.md em {
+  color: var(--warning);
+}
+
+.message-bubble.md li::marker {
+  color: var(--accent);
+}
+
+.message-bubble.md th {
+  background: var(--bg-hover);
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+/* Syntax tokens (highlight.js classes emitted by rehype-highlight) — Tokyo-night
+ * hues matching the token palette above. */
+.hljs-comment,
+.hljs-quote {
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-tag,
+.hljs-name,
+.hljs-literal,
+.hljs-doctag {
+  color: #bb9af7;
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: #9ece6a;
+}
+
+.hljs-number,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-attr,
+.hljs-selector-attr {
+  color: #ff9e64;
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #7aa2f7;
+}
+
+.hljs-built_in,
+.hljs-class,
+.hljs-type {
+  color: #e0af68;
+}
+
+.hljs-attribute,
+.hljs-property {
+  color: #73daca;
+}
+
+.hljs-meta {
+  color: var(--text-muted);
+}
+
+.hljs-deletion {
+  color: #f7768e;
+}
+
+/* Live agent thoughts: pre-tool narration as separate dim paragraphs, gone
+ * when the durable reply replaces the turn. */
+.thought-block {
+  border-left: 2px solid var(--border-strong);
+  margin: 0 0 8px;
+  padding-left: 10px;
+}
+
+.thought-block summary {
+  cursor: pointer;
+  color: var(--text-dim);
+  font-size: 11px;
+  list-style: none;
+  user-select: none;
+}
+
+.thought-block summary::before {
+  content: "› ";
+}
+
+.thought-block[open] summary::before {
+  content: "▾ ";
+}
+
+.thought-para {
+  color: var(--text-muted);
+  font-size: 12px;
+  opacity: 0.85;
+  margin: 0 0 6px;
 }
 
 /* Thinking indicator: bouncing dots + fading label */

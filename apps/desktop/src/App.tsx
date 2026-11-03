@@ -87,6 +87,9 @@ export default function App() {
   // Live streamed reply text for the running turn — ephemeral, kept out of
   // agentEvents (drawer + activity line stay on durable events only).
   const [liveText, setLiveText] = useState<{ sessionId: string; text: string } | null>(null);
+  // Pre-tool narration paragraphs for the running turn; replaced by the durable
+  // reply when the turn ends (never persisted — the reply is the record).
+  const [thoughts, setThoughts] = useState<{ sessionId: string; items: string[] } | null>(null);
   // Text the operator sent for the running turn. Rendered independently of the
   // durable transcript so a mid-turn refetch cannot make it disappear.
   const [pendingUserText, setPendingUserText] = useState<{ sessionId: string; text: string } | null>(null);
@@ -203,9 +206,10 @@ export default function App() {
       if (sess.length === 0) setMessages([]);
     } catch {
       if (sessionsReqRef.current !== reqId) return;
-      setSessions([]);
-      setActiveSession(null);
-      setMessages([]);
+      // Transient list failure (daemon restarting, network blip): keep the
+      // sessions on screen. Wiping them collapsed the chat and its agent
+      // status; only an explicit delete removes a session.
+      fail("Could not refresh conversations", new Error("daemon unreachable"));
     }
   }, []);
 
@@ -241,6 +245,32 @@ export default function App() {
 
     const unAgent = connectAgentEvents(
       (ev) => {
+        if (ev.type === "agent:task_start" && ev.taskId) {
+          // New turn: drop any stale live state for that session.
+          setThoughts((prev) => (prev?.sessionId === ev.taskId ? null : prev));
+          setLiveText((prev) => (prev?.sessionId === ev.taskId ? null : prev));
+        }
+        if (ev.type === "agent:thought" && ev.taskId && typeof ev.text === "string") {
+          // The daemon flushes each finished pre-tool paragraph; its copy is the
+          // canonical complete segment, so it replaces the streamed partial.
+          const sid = ev.taskId;
+          const para = ev.text;
+          setThoughts((prev) => {
+            const items = prev?.sessionId === sid ? prev.items : [];
+            return { sessionId: sid, items: [...items, para] };
+          });
+          setLiveText((prev) => (prev?.sessionId === sid ? null : prev));
+          return;
+        }
+        if (ev.type === "agent:done" && ev.taskId) {
+          // Event-side completion: the HTTP send can hang on orphaned CLI
+          // pipes; the status line must flip off the moment the turn is over.
+          setBusySession(ev.taskId, false);
+          setThoughts((prev) => (prev?.sessionId === ev.taskId ? null : prev));
+          setLiveText((prev) => (prev?.sessionId === ev.taskId ? null : prev));
+          setPendingUserText((prev) => (prev?.sessionId === ev.taskId ? null : prev));
+          return;
+        }
         if (ev.type === "agent:text_delta" && ev.taskId && typeof ev.text === "string") {
           setLiveText({ sessionId: ev.taskId, text: ev.text });
           return;
@@ -434,6 +464,10 @@ export default function App() {
   // Live tool history for the running turn: events since its last task_start.
   const turnStart = sessionEvents.map((e) => e.type).lastIndexOf("agent:task_start");
   const activeLiveCalls = activeBusy ? liveToolCalls(sessionEvents.slice(Math.max(0, turnStart))) : [];
+  // Pre-tool narration for the active session's running turn.
+  const activeThoughts = activeBusy && thoughts && thoughts.sessionId === activeSession?.id ? thoughts.items : [];
+  const activeTurnStartTs =
+    activeBusy && turnStart >= 0 ? sessionEvents[turnStart]?.ts ?? null : null;
   // Context tokens: `sessions` carries live agent:usage patches.
   const activeContextTokens =
     sessions.find((s) => s.id === activeSession?.id)?.contextTokens ?? activeSession?.contextTokens ?? 0;
@@ -591,6 +625,7 @@ export default function App() {
     } finally {
       setBusySession(sessionId, false);
       setLiveText(null);
+      setThoughts(null);
       setPendingApproval(null);
       setPendingUserText(null);
     }
@@ -720,6 +755,8 @@ export default function App() {
                   activity={activity}
                   liveText={activeLiveText}
                   liveCalls={activeLiveCalls}
+                  thoughts={activeThoughts}
+                  turnStartTs={activeTurnStartTs}
                   pendingApproval={pendingApproval}
                   onGrantApproval={handleGrantApproval}
                   onDenyApproval={handleDenyApproval}
@@ -734,6 +771,8 @@ export default function App() {
                   activity={activity}
                   liveText={activeLiveText}
                   liveCalls={activeLiveCalls}
+                  thoughts={activeThoughts}
+                  turnStartTs={activeTurnStartTs}
                   pendingApproval={pendingApproval}
                   onGrantApproval={handleGrantApproval}
                   onDenyApproval={handleDenyApproval}
@@ -754,6 +793,8 @@ export default function App() {
             activity={activity}
             liveText={activeLiveText}
                   liveCalls={activeLiveCalls}
+                  thoughts={activeThoughts}
+                  turnStartTs={activeTurnStartTs}
             pendingApproval={pendingApproval}
             onGrantApproval={handleGrantApproval}
             onDenyApproval={handleDenyApproval}
