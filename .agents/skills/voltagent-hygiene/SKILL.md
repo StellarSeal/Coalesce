@@ -1,6 +1,6 @@
 ---
 name: voltagent-hygiene
-description: VoltAgent hygiene standards for commit messages, artifact isolation, and staging verification.
+description: Apply to every repository change. Enforce one verified logical change per commit, feature-scoped README updates when requested, explicit staging, and VoltAgent commit standards.
 ---
 
 # VoltAgent Hygiene Guidelines
@@ -49,7 +49,16 @@ All commits must match the following Conventional Commit specification:
 - Agent test scripts or temp files in project root
 - Plaintext API tokens, private keys, or credentials anywhere in git history
 
-## 3. Staging & Verification Workflow
+## 3. Change Boundaries & README Updates
+
+- Commit each completed, verified logical change before starting an unrelated change. Do not accumulate features for a bulk commit.
+- Keep implementation, its regression tests, and directly related documentation together. A logical change may span files; do not split it into broken intermediate commits.
+- When a README update is requested, update only the sections relevant to that feature and include those README hunks in the feature's commit, not a later bulk documentation commit.
+- Preserve unrelated pre-existing edits, including README edits. Stage only the current change's files or hunks; if ownership cannot be separated safely, stop and ask rather than commit someone else's work.
+- Failed verification blocks the commit. Report the blocker instead of committing unverified work.
+- Commit authorization does not authorize a push; push only when separately requested.
+
+## 4. Staging & Verification Workflow
 
 1. **Targeted Staging:** Explicitly stage intended files with `git add <path/to/file>`. Do not use `git add .` or `git add -A`.
 2. **Diff Inspection:** Run `git diff --cached` to verify changes and ensure zero secrets or unintended files are staged.
