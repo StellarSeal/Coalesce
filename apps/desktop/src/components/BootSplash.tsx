@@ -1,31 +1,71 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import type { StartupStage } from "../lib/startup";
 
-/** Quick boot animation. Plays on every startup (~1.6s), then unmounts. */
-export function BootSplash({ onDone }: { onDone: () => void }) {
+const LABEL: Record<StartupStage, string> = {
+  daemon: "Starting daemon",
+  workspace: "Loading workspace",
+  ready: "Ready",
+};
+
+/** Exit fallback in case transitionend never fires (reduced motion, hidden window). */
+const EXIT_FALLBACK_MS = 400;
+
+/**
+ * Status-driven splash: reflects real startup stage, shows failure + retry,
+ * and fades out (opacity only) when `exiting`, then calls `onExited`.
+ */
+export function BootSplash({
+  stage,
+  error,
+  exiting,
+  onRetry,
+  onExited,
+}: {
+  stage: StartupStage;
+  error: string | null;
+  exiting: boolean;
+  onRetry: () => void;
+  onExited: () => void;
+}) {
+  const done = useRef(false);
+  const finish = () => {
+    if (done.current) return;
+    done.current = true;
+    onExited();
+  };
   useEffect(() => {
-    const t = setTimeout(onDone, 1600);
+    if (!exiting) return;
+    const t = setTimeout(finish, EXIT_FALLBACK_MS);
     return () => clearTimeout(t);
-  }, [onDone]);
-
-  const lines = [
-    "daemon core online",
-    "credential vault sealed",
-    "pterodactyl bridge ready",
-    "interface materialized",
-  ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exiting]);
 
   return (
-    <div className="boot-splash">
+    <div
+      className={`boot-splash${exiting ? " boot-exit" : ""}`}
+      role="status"
+      aria-live="polite"
+      onTransitionEnd={(e) => {
+        if (exiting && e.target === e.currentTarget) finish();
+      }}
+    >
       <div className="boot-logo">COALESCE</div>
       <div className="boot-sub">server operations, unified</div>
-      <div className="boot-lines">
-        {lines.map((l, i) => (
-          <div key={l} className="boot-line" style={{ animationDelay: `${0.25 + i * 0.22}s` }}>
-            &gt; {l}
-          </div>
-        ))}
+      <div className="boot-status">
+        {error ? (
+          <>
+            <span className="boot-error">{error}</span>
+            <button className="boot-retry" onClick={onRetry}>
+              Retry
+            </button>
+          </>
+        ) : (
+          <span key={stage} className="boot-stage">
+            {LABEL[stage]}
+          </span>
+        )}
       </div>
-      <div className="boot-bar">
+      <div className={`boot-bar${error ? " boot-bar-idle" : ""}`}>
         <div className="boot-bar-fill" />
       </div>
     </div>

@@ -32,6 +32,7 @@ import {
   type WorkspaceInfo,
 } from "./lib/ipc";
 import { liveToolCalls } from "./lib/timeline";
+import { runStartup, type StartupStage } from "./lib/startup";
 import { SettingsModal, applyPrefs, loadPrefs } from "./components/SettingsModal";
 import { Toast } from "./components/ui";
 import { Sidebar } from "./components/Sidebar";
@@ -64,6 +65,9 @@ function TilePane({
     </div>
   );
 }
+
+/** Splash never flashes: shown at least this long even if startup is instant. */
+const MIN_SPLASH_MS = 350;
 
 export default function App() {
   const [servers, setServers] = useState<ServerProfile[]>([]);
@@ -99,6 +103,10 @@ export default function App() {
 
   // Act 2: boot animation, first-time wizard, tab tiling
   const [booting, setBooting] = useState(true);
+  const [bootStage, setBootStage] = useState<StartupStage>("daemon");
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootExiting, setBootExiting] = useState(false);
+  const [bootAttempt, setBootAttempt] = useState(0);
   const [showWizard, setShowWizard] = useState(false);
   const [showAgentCheck, setShowAgentCheck] = useState(false);
   const [tile, setTile] = useState<TileState | null>(null);
@@ -153,6 +161,9 @@ export default function App() {
       // daemon might be booting
     }
   }, [activeServer]);
+
+  const refreshServersRef = useRef(refreshServers);
+  refreshServersRef.current = refreshServers;
 
   // Fetch workspace info
   const refreshWorkspace = useCallback(async (serverUuid: string) => {
@@ -291,17 +302,31 @@ export default function App() {
     // transcript, replacing the optimistic message.
   }, [activeSession, activeBusy, refreshMessages]);
 
-  // Boot animation done → first-time check
-  const handleBootDone = useCallback(() => {
-    setBooting(false);
-    // No Pterodactyl panel setup = mandatory wizard (checked from daemon state,
-    // not localStorage — survives reloads until a panel is connected).
-    listAccessPoints()
-      .then((aps) => {
-        if (aps.length === 0) setShowWizard(true);
+  // Real startup: wait for authenticated daemon health, then a successful
+  // workspace query. Onboarding opens only when that query succeeded empty;
+  // a failed request shows Retry instead of being mistaken for first run.
+  useEffect(() => {
+    const ctl = { aborted: false };
+    const began = Date.now();
+    setBootError(null);
+    setBootStage("daemon");
+    runStartup({ health: daemonHealth, accessPoints: listAccessPoints }, setBootStage, { signal: ctl })
+      .then(async ({ needsOnboarding }) => {
+        const wait = Math.max(0, MIN_SPLASH_MS - (Date.now() - began));
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        if (ctl.aborted) return;
+        await refreshServersRef.current();
+        if (ctl.aborted) return;
+        if (needsOnboarding) setShowWizard(true);
+        setBootExiting(true);
       })
-      .catch(() => setShowWizard(true)); // daemon down -> wizard is the safe default
-  }, []);
+      .catch((e) => {
+        if (!ctl.aborted) setBootError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      ctl.aborted = true;
+    };
+  }, [bootAttempt]);
 
   // Agent CLI + model pickers
   const refreshAgentSel = useCallback(async () => {
@@ -324,6 +349,7 @@ export default function App() {
   // Detect CLIs; auto-select the first installed one so the model picker is
   // always live (agent.cli stayed unset until a manual pick — dropdown never showed).
   useEffect(() => {
+    if (booting) return;
     (async () => {
       let clis: AgentCliInfo[] = [];
       try {
@@ -354,7 +380,7 @@ export default function App() {
         agentModels(cur.id).then(setModels).catch(() => setModels([]));
       }
     })();
-  }, []);
+  }, [booting]);
 
   const handleAgentChange = async (id: string) => {
     try {
@@ -613,7 +639,11 @@ export default function App() {
   };
 
   return (
-    <div className="app-container">
+    <div
+      className={`app-container${booting && !bootExiting ? " app-booting" : ""}`}
+      inert={booting && !bootExiting}
+      aria-hidden={booting && !bootExiting}
+    >
       <Sidebar
         servers={servers}
         activeServer={activeServer}
@@ -830,7 +860,15 @@ export default function App() {
       {showWizard && <OnboardingWizard onDone={handleWizardDone} />}
       {showAgentCheck && <OnboardingWizard agentsOnly onDone={() => void handleAgentCheckDone()} />}
 
-      {booting && <BootSplash onDone={handleBootDone} />}
+      {booting && (
+        <BootSplash
+          stage={bootStage}
+          error={bootError}
+          exiting={bootExiting}
+          onRetry={() => setBootAttempt((n) => n + 1)}
+          onExited={() => setBooting(false)}
+        />
+      )}
     </div>
   );
 }
