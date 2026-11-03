@@ -96,7 +96,7 @@ export interface ProviderStatus {
   source: ProviderSource;
 }
 
-// --- Act 2b: local agent CLI detection (OpenCode / Claude Code / Codex / Crush / Goose) ---
+// --- Act 2b: local agent CLI detection (OpenCode / Claude Code / Codex / Antigravity / Crush / Goose) ---
 
 export interface AgentCliInfo {
   id: string;

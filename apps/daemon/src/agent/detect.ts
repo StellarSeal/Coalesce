@@ -60,7 +60,6 @@ export const AGENT_CLIS: AgentCliDef[] = [
     listModelsCmds: [],
   },
   {
-    // ponytail: launch flags unverified against an installed build - operational mode disabled
     verified: false,
     id: "codex",
     name: "Codex",
@@ -69,6 +68,18 @@ export const AGENT_CLIS: AgentCliDef[] = [
     modelArgs: (m) => ["--model", m],
     modelPos: "inline",
     listModelsCmds: [],
+  },
+  {
+    // ponytail: launch flags unverified against an installed build - operational mode disabled
+    verified: false,
+    // agy 1.4.12: CLI/model listing confirmed; execution boundary and session lifecycle unverified
+    id: "antigravity",
+    name: "Antigravity",
+    cmd: "agy",
+    runArgs: (p) => ["-p", p],
+    modelArgs: (m) => ["--model", m],
+    modelPos: "inline",
+    listModelsCmds: [["models"]],
   },
   // ponytail: `crush run` / model flags drift across versions — verify against local build on first use.
   {
@@ -119,6 +130,7 @@ export function resolveCmd(cmd: string): string | null {
   // Real-world install layouts (Goose): installer dir names vary by channel
   // ("Goose", "Goose-win32-x64") and the per-user bin lands in %LOCALAPPDATA%\Goose\bin.
   const cands = [
+    ...(cmd === "agy" ? [join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe")] : []),
     join(process.env.ProgramFiles ?? "", "Goose", "dist-windows", "resources", "bin", `${cmd}.exe`),
     join(process.env.ProgramFiles ?? "", "Goose-win32-x64", "dist-windows", "resources", "bin", `${cmd}.exe`),
     join(process.env.LOCALAPPDATA ?? "", "Goose", "bin", `${cmd}.exe`),
@@ -153,7 +165,7 @@ async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number |
 let detectCache: Promise<AgentCliInfo[]> | undefined;
 
 /**
- * Probe PATH for each known agent CLI - all five concurrently, one round trip.
+ * Probe PATH for each known agent CLI concurrently, one round trip.
  * ponytail: the successful aggregate is cached for the app lifetime - installed
  * CLI changes need a restart; add an explicit refresh only when requested.
  */
@@ -227,6 +239,15 @@ export async function listAgentModels(id: string): Promise<string[]> {
       throw new Error("Unable to read Goose configured models");
     }
     return [...models];
+  }
+  if (id === "antigravity") {
+    const result = await probe([resolved, "models"], 10_000);
+    if (result.code !== 0) throw new Error(result.code === null ? "Antigravity model listing timed out" : "Antigravity model listing failed; check agy authentication");
+    const lines = result.stdout.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && line !== "Fetching available models...");
+    if (lines.some((line) => !/^[A-Za-z0-9][A-Za-z0-9._:/@+~-]*\t\S.*$/.test(line))) {
+      throw new Error("Antigravity returned an unsupported model listing");
+    }
+    return [...new Set(lines.map((line) => line.split("\t")[0]))];
   }
   if (id === "opencode") {
     const result = await probe([resolved, "models"], 10_000);

@@ -10,7 +10,7 @@ let accessPointCalls = 0;
 let scans = 0;
 mock.module("../src/lib/ipc", () => ({
   rescanAgents: async () => { scans++; return [
-    { id: "codex", name: "Codex", installed: true, version: "1", verified: true },
+    { id: "antigravity", name: "Antigravity", installed: true, version: "1", verified: true },
     { id: "goose", name: "Goose", installed: true, version: "2", verified: true },
     { id: "claude", name: "Claude", installed: false, version: null, verified: false },
   ]; },
@@ -39,8 +39,8 @@ test("agents-only rescans, preserves selection, lists models/errors, selects and
   expect(container.querySelector("input")).toBeNull();
   const buttons = Array.from(container.querySelectorAll("button"));
   expect(buttons.find((b) => b.textContent === "Goose")?.getAttribute("aria-pressed")).toBe("true");
-  await act(async () => { buttons.find((b) => b.textContent === "Codex")!.click(); });
-  expect(selected).toEqual(["codex"]);
+  await act(async () => { buttons.find((b) => b.textContent === "Antigravity")!.click(); });
+  expect(selected).toEqual(["antigravity"]);
   await act(async () => { buttons.find((b) => b.textContent === "Close")!.click(); });
   expect(closed).toBe(true);
 });
