@@ -433,7 +433,9 @@ export async function runCliAgent(
   /** Server conversation folder, never the daemon/development working directory. */
   cwd?: string,
   /** Per-turn env added after credential scrubbing (boundary settings; never the panel key). */
-  extraEnv: Record<string, string> = {}
+  extraEnv: Record<string, string> = {},
+  /** Operator Stop: kills the CLI process tree and rejects with "stopped by operator". */
+  signal?: AbortSignal
 ): Promise<string> {
   const def = AGENT_CLIS.find((a) => a.id === id);
   if (!def) throw new Error(`unknown agent cli: ${id}`);
@@ -485,6 +487,10 @@ const scrubbedEnv = (): Record<string, string> => {
     cwd,
   });
   let timedOut = false;
+  let stopped = false;
+  const onAbort = () => { stopped = true; killTree(proc.pid); };
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener("abort", onAbort, { once: true });
   let lastPulse = Date.now();
   const pulse = () => { lastPulse = Date.now(); };
   // Idle watchdog, not a wall-clock budget: long turns keep pulsing on text
@@ -527,6 +533,7 @@ const scrubbedEnv = (): Record<string, string> => {
       out = await outP.catch(() => "");
       err = await errP.catch(() => "");
     }
+    if (stopped) throw new Error("stopped by operator");
     let detail = extractCliError(err, out);
     if (!detail) {
       const logTail = readRecentCliLog(def.cmd);
@@ -548,6 +555,7 @@ const scrubbedEnv = (): Record<string, string> => {
     throw e;
   } finally {
     clearInterval(idleTimer);
+    signal?.removeEventListener("abort", onAbort);
   }
 }
 

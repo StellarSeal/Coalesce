@@ -21,7 +21,7 @@ import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
 import { runSessionTurn, compactSession, withSessionLock, withSessionLocks, withServerDeletion, isServerDeleting, SessionBusyError } from "../session";
-import { stopSessionTurn } from "../session/abort";
+import { stopSessionTurn, beginSessionTurn, endSessionTurn, wasStopped } from "../session/abort";
 import {
   listPendingApprovals,
   recordApproval,
@@ -462,6 +462,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 // transcript streams text + tool activity instead of one final blob.
                 emitAgentEvent({ type: "agent:task_start", taskId: session.id, serverUuid: session.serverUuid, prompt: body.content });
                 let reply = "";
+                const stopSignal = beginSessionTurn(session.id);
                 const turnToken = boundary.gated
                   ? issueTurnToken({ serverUuid: session.serverUuid, runId: session.id, planMode: body.planMode === true })
                   : "";
@@ -488,9 +489,13 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                     // Restriction flags precede the continuity flags.
                     [...boundary.argv, ...sessionArgs(cli, session.id, ref)],
                     cwd,
-                    turnEnv
+                    turnEnv,
+                    stopSignal
                   );
                 } catch (e) {
+                  if (wasStopped(session.id)) {
+                    reply = "(stopped by operator)";
+                  } else {
                   // Durable failure record: after a reload a vanished reply is
                   // indistinguishable from a hang. Persist a marked error reply
                   // (thrown message only - CLI stderr stays drained) and leave
@@ -498,7 +503,9 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                   const msg = e instanceof Error ? e.message : String(e);
                   logger.error("cli agent turn failed", { id: session.id, cli, error: msg });
                   reply = `Error: agent CLI (${cli}) failed - ${msg}. No reply was produced; resend to retry.`;
+                  }
                 } finally {
+                  endSessionTurn(session.id);
                   if (turnToken) revokeTurnToken(turnToken);
                   emitAgentEvent({ type: "agent:done", taskId: session.id, summary: reply.slice(0, 500) });
                   if (!ref) {
