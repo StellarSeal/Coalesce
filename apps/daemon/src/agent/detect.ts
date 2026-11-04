@@ -400,13 +400,30 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Kill a process and its children: goose's MCP sidecars inherit our pipe
  * handles, and a surviving sidecar holds stdout open, hanging the turn.
- * ponytail: Windows taskkill tree; unix reaps only the root pid. */
+ * Windows uses taskkill /T; unix walks pgrep -P children-first. */
 export function killTree(pid: number): void {
   if (process.platform === "win32") {
     Bun.spawnSync(["taskkill", "/T", "/F", "/PID", String(pid)], { stdout: "ignore", stderr: "ignore" });
-  } else {
-    try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
+    return;
   }
+  killTreeUnix(pid, 0);
+}
+
+/** Children before parents: a leaf can reparent to init mid-kill; killing
+ * bottom-up means the root's death cannot orphan anything still listed.
+ * ponytail: pgrep -P walk with a depth cap; a job object is the ceiling if
+ * process groups ever need surviving parents. */
+function killTreeUnix(pid: number, depth: number): void {
+  if (depth > 8) return;
+  let kids = "";
+  try {
+    const res = Bun.spawnSync(["pgrep", "-P", String(pid)], { stdout: "pipe", stderr: "ignore" });
+    kids = new TextDecoder().decode(res.stdout);
+  } catch {
+    // pgrep missing or failed — fall through to the root kill
+  }
+  for (const k of kids.split(/\s+/).filter(Boolean)) killTreeUnix(Number(k), depth + 1);
+  try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
 }
 
 /** Reap sidecar children that outlived their (already-exited) parent: their
