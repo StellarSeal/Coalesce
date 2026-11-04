@@ -19,6 +19,7 @@ import { consumeApproval } from "../agent/approval";
 import { PterodactylClient } from "../api/pterodactyl";
 import { ensureWorkspace, readServerFile } from "../workspace";
 import { ConsoleStream } from "../api/console-ws";
+import { ConsoleCapture } from "./console-capture";
 import { scanSkills, skillsCatalog, loadSkillBody } from "../skills";
 import { getSecret } from "../security/secrets";
 
@@ -576,7 +577,7 @@ tool(
 
 // --- Console (wings WebSocket via ring buffer) ---
 
-const consoles = new Map<string, { stream: ConsoleStream; buffer: { ts: number; line: string }[] }>();
+const consoles = new Map<string, { stream: ConsoleStream; capture: ConsoleCapture; buffer: { ts: number; line: string }[] }>();
 const MAX_BUFFER = 2000;
 
 tool(
@@ -586,10 +587,11 @@ tool(
   async (a) => {
     const uuid = String(a.uuid);
     if (consoles.has(uuid)) return "already connected";
-    const entry = { stream: null as unknown as ConsoleStream, buffer: [] as { ts: number; line: string }[] };
+    const entry = { stream: null as unknown as ConsoleStream, capture: new ConsoleCapture(), buffer: [] as { ts: number; line: string }[] };
     entry.stream = new ConsoleStream(client, uuid, {
       onLine: (line) => {
-        entry.buffer.push({ ts: Date.now(), line });
+        entry.capture.push(line);
+        entry.buffer.push({ ts: Date.now(), line: line.slice(0, 4096) });
         if (entry.buffer.length > MAX_BUFFER) entry.buffer.shift();
       },
     });
@@ -608,7 +610,7 @@ tool(
 tool(
   "console_read",
   "Read buffered console lines. Params: since (ms epoch), max_lines (default 200).",
-  { uuid, since: z.number().optional(), max_lines: z.number().optional() },
+  { uuid, since: z.number().int().nonnegative().safe().optional(), max_lines: z.number().int().min(1).max(MAX_BUFFER).optional() },
   async (a) => {
     const entry = consoles.get(String(a.uuid));
     if (!entry) return "not connected — call console_connect first";
@@ -621,15 +623,15 @@ tool(
 
 tool(
   "console_send",
-  "Send a console command to the live stream. DESTRUCTIVE — needs exact per-call operator approval.",
+  "Send a console command and return the earliest observed output within 1500ms (up to 200 lines / 32000 characters). Output may include unrelated logs; this is not command completion. Do not poll console_read repeatedly. DESTRUCTIVE — needs exact per-call operator approval.",
   { uuid, command: z.string() },
   async (a) => {
     const blocked = await guard("console_send", a);
     if (blocked) return blocked;
     const entry = consoles.get(String(a.uuid));
     if (!entry) return "not connected — call console_connect first";
-    entry.stream.sendCommand(String(a.command));
-    return `sent: ${a.command}`;
+    const output = await entry.capture.send(() => entry.stream.sendCommand(String(a.command)));
+    return JSON.stringify({ sent: String(a.command), ...output, note: "Bounded observation only, not command completion. Unrelated logs may be included. Do not repeatedly poll console_read." });
   }
 );
 

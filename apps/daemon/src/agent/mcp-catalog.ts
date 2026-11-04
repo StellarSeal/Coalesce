@@ -67,7 +67,7 @@ export const MCP_TOOLS: McpToolInfo[] = [
   { name: "server_set_docker_image", description: "Change the server's docker image (changes runtime). DESTRUCTIVE — gated.", destructive: true },
   { name: "console_connect", description: "Attach live console stream for a server (wings WS). Replays recent logs.", destructive: false },
   { name: "console_read", description: "Read buffered console lines. Params: since (ms epoch), max_lines (default 200).", destructive: false },
-  { name: "console_send", description: "Send a console command to the live stream. DESTRUCTIVE — needs exact per-call operator approval.", destructive: true },
+  { name: "console_send", description: "Send a console command and return the earliest observed output within 1500ms (up to 200 lines / 32000 characters). Output may include unrelated logs; this is not command completion. Do not poll console_read repeatedly. DESTRUCTIVE — needs exact per-call operator approval.", destructive: true },
   { name: "console_disconnect", description: "Detach the console stream for a server.", destructive: false },
 ];
 
