@@ -3,7 +3,7 @@
   <h1>Coalesce</h1>
   <p><strong>Autonomous AI Minecraft Server Engineering &amp; Operations Agent</strong></p>
 
-  [![Version](https://img.shields.io/badge/Version-2026.11--alpha.01-8a63d2?style=flat-square)](https://github.com/StellarSeal/Coalesce/releases)
+  [![Version](https://img.shields.io/badge/Version-2026.11--alpha.02-8a63d2?style=flat-square)](https://github.com/StellarSeal/Coalesce/releases)
   [![Releases](https://img.shields.io/badge/Downloads-Releases-2ea44f?style=flat-square)](https://github.com/StellarSeal/Coalesce/releases)
   [![Platform](https://img.shields.io/badge/Platform-Windows-0078d4?style=flat-square)](https://www.microsoft.com/windows)
   [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%7C_React-24c8db?style=flat-square)](apps/desktop)
@@ -18,7 +18,7 @@
 **Coalesce** is an autonomous desktop agent for Windows engineered to maintain, investigate, and repair remote Pterodactyl-managed Minecraft servers. It pairs an autonomous agentic loop with server-specific persistent memory, reading live server logs and stack traces, diagnosing performance anomalies and crash loops, synthesizing local configuration or plugin patches, and deploying validated remediation payloads directly to remote server nodes.
 
 > [!NOTE]
-> **Active Alpha Development:** Coalesce is currently in `v2026.11-alpha.01` (Windows package `26.11.1`). The core loop is operational end to end: an installable Windows desktop app with bundled daemon and MCP sidecars, auto-updates, authenticated loopback IPC, streaming agent chat with Plan Mode and exact-call approval gates on destructive actions, local large/binary file caching, skill discovery, persistent SQLite memory, and client-bounded Pterodactyl control — with automated tests for the daemon and desktop engines, run in CI. Interfaces and schemas may still shift between releases.
+> **Active Alpha Development:** Coalesce is currently in `v2026.11-alpha.02` (Windows package `26.11.2`). The core loop is operational end to end: an installable Windows desktop app with bundled daemon and MCP sidecars, auto-updates, authenticated loopback IPC, streaming agent chat with Plan Mode and exact-call approval gates on destructive actions, local large/binary file caching, skill discovery, persistent SQLite memory, and client-bounded Pterodactyl control — with automated tests for the daemon and desktop engines, run in CI. Interfaces and schemas may still shift between releases.
 
 ---
 
@@ -33,7 +33,7 @@
 - **Hardened Security & Credential Isolation:** Secrets are wrapped in `jose` HS256 signed JWTs and persisted as Windows DPAPI (`CurrentUser`) encrypted files (`%APPDATA%\coalesce\creds\*.bin`), with zero plaintext token exposure in SQLite or logs. Desktop↔daemon IPC uses a per-run bearer token that never touches disk.
 - **Self-Cleaning Daemon Lifecycle:** The bundled sidecar is tied to the app's lifetime three ways — a Windows job object (kill-on-close), a parent watchdog (daemon polls the desktop PID and self-terminates), and IPC port reclaim (stale sidecars are terminated before spawn) — so an orphaned daemon can never hold the loopback port against the next run.
 - **Status-Driven Startup:** The window opens immediately while the daemon starts off the UI thread. The splash reports the real stage (starting daemon, loading workspace, ready), offers Retry on failure, and opens first-run onboarding only after a successful empty panel query. Transitions animate opacity and transform only and honor reduced motion.
-- **Branded Installers:** One-command production bundles (`bun run installer`) emit a custom NSIS `.exe` and WiX `.msi` with Coalesce-branded welcome wizards, plus SHA256 checksums. Prebuilt Windows installers (`Coalesce_26.11.1_x64-setup.exe`, `Coalesce_26.11.1_x64_en-US.msi`, and `SHA256SUMS`) are published on the [**GitHub Releases**](https://github.com/StellarSeal/Coalesce/releases) page.
+- **Branded Installers:** One-command production bundles (`bun run installer`) emit a custom NSIS `.exe` and WiX `.msi` with Coalesce-branded welcome wizards, plus SHA256 checksums. Prebuilt Windows installers (`Coalesce_26.11.2_x64-setup.exe`, `Coalesce_26.11.2_x64_en-US.msi`, and `Coalesce_26.11.2_SHA256SUMS.txt`) are published on the [**GitHub Releases**](https://github.com/StellarSeal/Coalesce/releases) page.
 
 ---
 

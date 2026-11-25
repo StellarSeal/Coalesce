@@ -1,6 +1,6 @@
 {
   "name": "coalesce",
-  "version": "2026.11-alpha.01",
+  "version": "2026.11-alpha.02",
   "private": true,
   "workspaces": [
     "shared",
