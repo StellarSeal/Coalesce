@@ -452,6 +452,10 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                 // a resumed backend conversation must keep stating its boundary.
                 const profile = getServer(deps.db, session.serverUuid)!;
                 const boundary = turnBoundary(cli, { panelUrl: profile.panelUrl, credentialsRef: profile.credentialsRef, serverUuid: session.serverUuid, runId: session.id, planMode: body.planMode === true });
+                if (boundary.refused) {
+                  logger.warn("cli turn refused: gate unavailable", { id: session.id, cli, reason: boundary.refused });
+                  return json({ error: boundary.refused }, 503);
+                }
                 const disclosure = boundary.disclosure;
                 const prompt = ref
                   ? `${disclosure ? disclosure + "\n\n" : ""}${body.content}`

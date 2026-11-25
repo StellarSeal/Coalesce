@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { TOOLS, toolCatalog, destructiveToolNames } from "../src/agent/tools";
 import { MCP_TOOLS, parseMcpRegistry, renderCatalog } from "../src/agent/mcp-catalog";
 import { buildCliContextPrefix, absentNativeTools } from "../src/agent/policy";
-import { turnBoundary } from "../src/agent/boundary";
+import { turnBoundary, windowsShortPath } from "../src/agent/boundary";
 
 describe("native tool catalog", () => {
   test("lists every registered tool exactly once", () => {
@@ -97,13 +97,33 @@ describe("CLI execution boundary", () => {
     expect(b.disclosure).not.toContain("no per-tool approval prompt");
   });
 
-  test("goose without a usable MCP exe is reported ungated, not faked", () => {
-    for (const mcpExe of [null, "C:/Program Files/x/coalesce-mcp.exe"]) {
-      const b = turnBoundary("goose", { ...input, mcpExe });
+  test("goose without a usable MCP exe is refused, never run ungated", () => {
+    const cases = [
+      { ...input, mcpExe: null },
+      { ...input, mcpExe: "C:/Program Files/x/coalesce-mcp.exe", shortPath: () => null },
+      { ...input, mcpExe: "C:/Program Files/x/coalesce-mcp.exe", shortPath: () => "C:/Program Files/x/coalesce-mcp.exe" },
+      { ...input, mcpExe: "C:/bin/coalesce-mcp.exe", credentialsRef: "" },
+    ];
+    for (const c of cases) {
+      const b = turnBoundary("goose", c);
       expect(b.gated).toBe(false);
+      expect(b.refused).toBeTruthy();
       expect(b.argv).toEqual([]);
       expect(b.env).toEqual({});
     }
+  });
+
+  test("goose uses the short alias for a spaced install path", () => {
+    const b = turnBoundary("goose", { ...input, mcpExe: "C:/Program Files/Coalesce/coalesce-mcp.exe", shortPath: () => "C:/PROGRA~1/Coalesce/coalesce-mcp.exe" });
+    expect(b.gated).toBe(true);
+    expect(b.refused).toBeUndefined();
+    expect(b.argv).toEqual(["--no-profile", "--with-extension", "coalesce:C:/PROGRA~1/Coalesce/coalesce-mcp.exe"]);
+  });
+
+  test("windowsShortPath resolves a real spaced path on Windows", () => {
+    const alias = windowsShortPath(process.platform === "win32" ? process.env.ProgramFiles ?? "C:\\Program Files" : "/tmp");
+    if (process.platform !== "win32") expect(alias).toBeNull();
+    else if (alias !== null) expect(alias).not.toMatch(/\s/); // null only when 8.3 names are disabled
   });
 
   test("opencode denies host shell, edit and external directories per run", () => {

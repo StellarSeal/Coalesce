@@ -13,10 +13,12 @@ import { databasePath } from "../paths";
 //   opencode 1.19 `OPENCODE_PERMISSION` per-run override denying bash, edit
 //                (covers write) and external_directory removes those tools.
 //
-// A gate that cannot be built (MCP exe missing) is reported as ungated, never faked.
+// A verified CLI whose gate cannot be built (MCP exe missing, unusable path) is
+// refused, never run ungated and never faked as gated.
 
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { dlopen, FFIType, ptr } from "bun:ffi";
 import { MCP_TOOLS } from "./mcp-catalog";
 import { PLAN_MODE_NOTICE } from "./policy";
 
@@ -31,11 +33,15 @@ export interface TurnBoundaryInput {
   serverUuid?: string;
   /** Read-only turn: destructive Coalesce tools are refused for this turn. */
   planMode?: boolean;
+  /** Override for tests; otherwise the Windows 8.3 short path. */
+  shortPath?: (path: string) => string | null;
 }
 
 export interface TurnBoundary {
   /** True only when host tools were really removed for this turn. */
   gated: boolean;
+  /** Set when the turn must not run at all: a verified CLI whose gate cannot be built. */
+  refused?: string;
   mechanism: "extension-isolation" | "permission-deny" | "none";
   /** Argv placed after the CLI's stdin/model flags. */
   argv: string[];
@@ -85,7 +91,37 @@ const ungated = (planMode?: boolean): TurnBoundary => ({
   disclosure: UNGATED + (planMode ? "\n" + PLAN_MODE_NOTICE + " (Advisory only: this CLI cannot be restricted.)" : ""),
 });
 
-/** Per-turn boundary. Unknown/unverified CLIs and unbuildable gates come back ungated. */
+const refused = (reason: string): TurnBoundary => ({ gated: false, refused: reason, mechanism: "none", argv: [], env: {}, disclosure: "" });
+
+/** Windows 8.3 alias (`C:\PROGRA~1\...`) for a path; null off Windows or when unavailable. */
+export function windowsShortPath(path: string): string | null {
+  if (process.platform !== "win32") return null;
+  try {
+    const k32 = dlopen("kernel32.dll", {
+      GetShortPathNameW: { args: [FFIType.ptr, FFIType.ptr, FFIType.u32], returns: FFIType.u32 },
+    });
+    try {
+      const src = Buffer.from(path + "\0", "utf16le");
+      const cap = 32768;
+      const out = Buffer.alloc(cap * 2);
+      const n = k32.symbols.GetShortPathNameW(ptr(src), ptr(out), cap) as number;
+      return n > 0 && n < cap ? out.toString("utf16le", 0, n * 2) : null;
+    } finally {
+      k32.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** goose splits --with-extension on whitespace, so the exe path must contain none. */
+function gooseSafeExe(exe: string, shortPath: (p: string) => string | null): string | null {
+  if (!/\s/.test(exe)) return exe;
+  const alias = shortPath(exe);
+  return alias && !/\s/.test(alias) ? alias : null;
+}
+
+/** Per-turn boundary. Unknown CLIs come back ungated; a verified CLI whose gate cannot be built is refused. */
 export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundary {
   const plan = input.planMode ? "\n" + PLAN_MODE_NOTICE : "";
   if (cli === "opencode") {
@@ -99,10 +135,11 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
     };
   }
   if (cli === "goose") {
-    const exe = input.mcpExe === undefined ? findMcpExe() : input.mcpExe;
-    // ponytail: --with-extension takes one whitespace-split string; a spaced exe path is
-    // unverified, so refuse rather than risk a silently mis-parsed extension.
-    if (!exe || /\s/.test(exe) || !input.panelUrl || !input.credentialsRef) return ungated(input.planMode);
+    const found = input.mcpExe === undefined ? findMcpExe() : input.mcpExe;
+    if (!found) return refused("Coalesce MCP sidecar not found; goose cannot be restricted, so the turn was not run. Reinstall Coalesce.");
+    const exe = gooseSafeExe(found, input.shortPath ?? windowsShortPath);
+    if (!exe) return refused(`Coalesce MCP sidecar path contains spaces and has no short alias (${found}); goose cannot be restricted, so the turn was not run. Install Coalesce to a path without spaces.`);
+    if (!input.panelUrl || !input.credentialsRef) return refused("Server profile has no panel URL or credential reference; goose cannot be restricted, so the turn was not run.");
     const env: Record<string, string> = {
       COALESCE_PANEL_URL: input.panelUrl.replace(/\/+$/, ""),
       COALESCE_CRED_REF: input.credentialsRef,
