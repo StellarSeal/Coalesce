@@ -106,6 +106,7 @@ fn get_secret(key: String) -> Result<Option<String>, String> {
 
 /// Drain a child pipe on a background thread. Piped stdout/stderr that nobody
 /// reads fills the OS pipe buffer and deadlocks the daemon once it logs enough.
+/// Lines go to the app log (a rotating file under the OS log dir in every build).
 fn drain_pipe<R: Read + Send + 'static>(mut pipe: R) {
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];
@@ -136,13 +137,15 @@ pub fn run() {
             get_ipc_token
         ])
         .setup(|app| {
-            if cfg!(debug_assertions) {
-                app.handle().plugin(
-                    tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
-                )?;
-            }
+            // Every build keeps a bounded log file (daemon output included) under
+            // the OS log dir; release builds otherwise kept no diagnostics at all.
+            app.handle().plugin(
+                tauri_plugin_log::Builder::default()
+                    .level(log::LevelFilter::Info)
+                    .max_file_size(5_000_000)
+                    .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
+                    .build(),
+            )?;
 
             // Setup system tray
             let show = MenuItem::with_id(app, "show", "Show Coalesce", true, None::<&str>)?;
