@@ -5,7 +5,7 @@
 
   [![Version](https://img.shields.io/badge/Version-2026.11--alpha.02-8a63d2?style=flat-square)](https://github.com/StellarSeal/Coalesce/releases)
   [![Releases](https://img.shields.io/badge/Downloads-Releases-2ea44f?style=flat-square)](https://github.com/StellarSeal/Coalesce/releases)
-  [![Platform](https://img.shields.io/badge/Platform-Windows-0078d4?style=flat-square)](https://www.microsoft.com/windows)
+  [![Platform](https://img.shields.io/badge/Platform-Windows_%7C_macOS_(experimental)-0078d4?style=flat-square)](#platform-support)
   [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%7C_React-24c8db?style=flat-square)](apps/desktop)
   [![Daemon](https://img.shields.io/badge/Daemon-Bun_%7C_TypeScript-fbf0df?style=flat-square)](apps/daemon)
   [![Database](https://img.shields.io/badge/Memory-SQLite_WAL-003b57?style=flat-square)](apps/daemon/src/db)
@@ -20,6 +20,11 @@
 > [!NOTE]
 > **Active Alpha Development:** Coalesce is currently in `v2026.11-alpha.02` (Windows package `26.11.2`). The core loop is operational end to end: an installable Windows desktop app with bundled daemon and MCP sidecars, auto-updates, authenticated loopback IPC, streaming agent chat with Plan Mode and exact-call approval gates on destructive actions, local large/binary file caching, skill discovery, persistent SQLite memory, and client-bounded Pterodactyl control — with automated tests for the daemon and desktop engines, run in CI. Interfaces and schemas may still shift between releases.
 
+<a id="platform-support"></a>
+
+> [!WARNING]
+> **macOS is experimental.** An Apple Silicon (`aarch64`) `.dmg` is built in CI and attached to releases, but it is ad-hoc signed and **not notarized**, so Gatekeeper blocks it until you allow it under *System Settings → Privacy & Security*. Known gaps: CLI agent child processes can outlive the app on quit, stale-daemon port reclaim is not implemented, and goose MCP registration targets the Windows config path. Windows x64 is the supported platform.
+
 ---
 
 ## Highlights & Features
@@ -29,9 +34,9 @@
 - **Client-Bounded Pterodactyl Control:** Direct client API (`ptlc_`) integration covering power actions, console command dispatch, and remote filesystem operations strictly within the user's assigned server permissions. An optional application key (`ptla_`) enriches metadata for client-visible servers only and never widens access or bypasses client permissions. User and file-permission mutations are excluded by design.
 - **Large File & Binary Workspace Caching:** Large text files (>1,000 lines or >100 KB) are cached locally in the per-server workspace `files/` directory and inspected in bounded slices. Binary distributions (`.jar`, archives, native libraries, executables up to 256 MiB) are downloaded as exact bytes with size and SHA256 verification, never decoded as text or executed.
 - **Color-Aware Config Matching:** Strips Minecraft color and formatting codes (`&`/`§`, hex, MiniMessage tags) in temporary comparison views while preserving raw formatting in files, and infers abbreviated or contextually related item/setting names before proposing targeted edits.
-- **Backend Agent Mirroring & Skills:** 1:1 conversations with installed CLI agents (Goose and OpenCode are verified; Claude, Codex, Antigravity, and Crush are detected but disabled until their launch flags are verified) via headless runs. Each Coalesce chat maps to one isolated `chats/<sessionId>` workspace and purges on delete. Project and user skills from `.agents/skills` and `.claude/skills` are discovered automatically and exposed to both the native loop and CLI agents via MCP (`skills_list`, `load_skill`).
-- **Hardened Security & Credential Isolation:** Secrets are wrapped in `jose` HS256 signed JWTs and persisted as Windows DPAPI (`CurrentUser`) encrypted files (`%APPDATA%\coalesce\creds\*.bin`), with zero plaintext token exposure in SQLite or logs. Desktop↔daemon IPC uses a per-run bearer token that never touches disk.
-- **Self-Cleaning Daemon Lifecycle:** The bundled sidecar is tied to the app's lifetime three ways — a Windows job object (kill-on-close), a parent watchdog (daemon polls the desktop PID and self-terminates), and IPC port reclaim (stale sidecars are terminated before spawn) — so an orphaned daemon can never hold the loopback port against the next run.
+- **Backend Agent Mirroring & Skills:** 1:1 conversations with installed CLI agents (Goose and OpenCode are verified; Claude, Codex, Antigravity, and Crush are detected but disabled until their launch flags are verified) via headless runs. Each Coalesce chat maps to one isolated `chats/<sessionId>` workspace; deleting the chat purges its mirrored backend session (the local chat folder is kept). Project and user skills from `.agents/skills` and `.claude/skills` are discovered automatically and exposed to both the native loop and CLI agents via MCP (`skills_list`, `load_skill`).
+- **Hardened Security & Credential Isolation:** Secrets are wrapped in `jose` HS256 signed JWTs and persisted as Windows DPAPI (`CurrentUser`) encrypted files (`%APPDATA%\coalesce\creds\*.bin`), or in the login Keychain on macOS. Panel API keys never reach SQLite or logs; note that tool output the agent reads (for example plugin configs) is kept in the local chat history. Desktop↔daemon IPC uses a per-run bearer token that never touches disk. Destructive tools run only after exact, per-call operator approval, and a CLI agent that cannot be restricted to Coalesce tools is refused rather than run unrestricted.
+- **Self-Cleaning, Supervised Daemon Lifecycle:** The bundled sidecar is tied to the app's lifetime three ways — a Windows job object (kill-on-close), a parent watchdog (daemon polls the desktop PID and self-terminates), and IPC port reclaim (stale sidecars are terminated before spawn) — so an orphaned daemon can never hold the loopback port against the next run. If the daemon crashes, the desktop restarts it with backoff. Every build writes a rotating log (daemon output included) to `%LOCALAPPDATA%\vn.lucky.coalesce.desktop\logs` on Windows or `~/Library/Logs/vn.lucky.coalesce.desktop` on macOS.
 - **Status-Driven Startup:** The window opens immediately while the daemon starts off the UI thread. The splash reports the real stage (starting daemon, loading workspace, ready), offers Retry on failure, and opens first-run onboarding only after a successful empty panel query. Transitions animate opacity and transform only and honor reduced motion.
 - **Branded Installers:** One-command production bundles (`bun run installer`) emit a custom NSIS `.exe` and WiX `.msi` with Coalesce-branded welcome wizards, plus SHA256 checksums. Prebuilt Windows installers (`Coalesce_26.11.2_x64-setup.exe`, `Coalesce_26.11.2_x64_en-US.msi`, and `Coalesce_26.11.2_SHA256SUMS.txt`) are published on the [**GitHub Releases**](https://github.com/StellarSeal/Coalesce/releases) page.
 
@@ -139,7 +144,7 @@ Direct interface with Pterodactyl client endpoints and per-server local cache:
 - **Node.js** 20+ and **npm**
 - **[Bun](https://bun.sh)** (runtime for daemon and background tools)
 - **[Rust & Cargo](https://rustup.rs/)** (required for compiling the Tauri v2 desktop application)
-- **Windows 10 / 11**
+- **Windows 10 / 11** (x64), or **macOS** on Apple Silicon (experimental)
 
 ### Setup & Development
 ```bash
@@ -160,10 +165,11 @@ npm run desktop
 ### Production Installers
 ```bash
 # Windows x64: branded NSIS .exe + WiX .msi into ./installer (gitignored)
+# macOS arm64 (experimental): ad-hoc signed .dmg into ./installer
 cd apps/desktop
 bun run installer
 ```
-Compiles the daemon/MCP sidecars into an isolated scratch dir, builds both bundles with the custom Coalesce welcome wizards, and publishes them with a `SHA256SUMS` file. Requires the Tauri prerequisites above; NSIS/WiX toolchains are fetched automatically on first run.
+Compiles the daemon/MCP sidecars into an isolated scratch dir, builds the platform's bundles (with the custom Coalesce welcome wizards on Windows), and publishes them with a `SHA256SUMS` file. Requires the Tauri prerequisites above (on Windows, the Visual Studio C++ build tools); NSIS/WiX toolchains are fetched automatically on first run.
 
 ---
 
