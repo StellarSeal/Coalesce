@@ -19,16 +19,31 @@ const db = initDb(dbPath);
 
 let server: ReturnType<typeof startIpcServer> | undefined;
 
-const shutdown = (reason: string): never => {
+const shutdown = (reason: string, code = 0): never => {
   logger.info("shutting down", { reason });
   server?.stop();
   db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
   db.close();
-  process.exit(0);
+  process.exit(code);
 };
 
 // Windows: SIGINT fires on Ctrl+C; Tauri parent uses POST /shutdown (reliable path).
 process.on("SIGINT", () => shutdown("sigint"));
+process.on("SIGTERM", () => shutdown("sigterm"));
+// A stray rejection in fire-and-forget work must not take the daemon down.
+process.on("unhandledRejection", (reason) => {
+  logger.error("unhandled rejection", { error: reason instanceof Error ? reason.stack ?? reason.message : String(reason) });
+});
+// State is unknown after an uncaught throw: log it, close the db cleanly, exit
+// non-zero so the desktop supervisor restarts a fresh daemon.
+process.on("uncaughtException", (err) => {
+  logger.error("uncaught exception", { error: err.stack ?? err.message });
+  try {
+    shutdown("crash", 1);
+  } catch {
+    process.exit(1);
+  }
+});
 
 server = startIpcServer(config, { db, shutdown });
 logger.info("daemon ready", { port: config.ipcPort, panel: config.panelUrl, bootMs: Math.round(process.uptime() * 1000) });
