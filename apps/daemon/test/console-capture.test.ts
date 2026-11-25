@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ConsoleCapture } from "./console-capture";
+import { ConsoleCapture } from "../src/mcp/console-capture";
 
 test("retains earliest command output despite more than 2000 flood lines", async () => {
   const capture = new ConsoleCapture();
