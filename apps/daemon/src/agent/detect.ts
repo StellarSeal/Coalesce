@@ -250,21 +250,29 @@ export function resolveCmd(cmd: string): string | null {
  * decide what that means. The old spawnSync blocked the event loop ~0.5-1s
  * per CLI and stalled every concurrent request with it.
  */
-async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+export async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
   // cmd /c shim: npm installs ship .cmd wrappers Bun.spawn can't exec directly.
   const argv = process.platform === "win32" && /\.(cmd|bat)$/i.test(cmd[0]) ? ["cmd", "/c", ...cmd] : cmd;
   const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" });
   let timedOut = false;
+  // Kill the tree, not just the root: a shim's grandchild keeps our pipes open.
   const timer = setTimeout(() => {
     timedOut = true;
-    proc.kill();
+    killTree(proc.pid);
   }, timeoutMs);
+  let grace: ReturnType<typeof setTimeout> | undefined;
   try {
-    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-    const code = await proc.exited;
-    return { code: timedOut ? null : code, stdout: out, stderr: err };
+    const read = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]).then(
+      async ([out, err]) => ({ code: timedOut ? null : await proc.exited, stdout: out, stderr: err }),
+    );
+    // Never wait past the deadline, even if an unkillable descendant holds the pipes.
+    const giveUp = new Promise<{ code: null; stdout: string; stderr: string }>((resolve) => {
+      grace = setTimeout(() => resolve({ code: null, stdout: "", stderr: "probe timed out" }), timeoutMs + 1_000);
+    });
+    return await Promise.race([read, giveUp]);
   } finally {
     clearTimeout(timer);
+    clearTimeout(grace);
   }
 }
 
