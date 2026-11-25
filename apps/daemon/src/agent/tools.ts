@@ -1,5 +1,6 @@
 // Agent tool registry. Each tool: OpenAI function schema + runner against Pterodactyl/SQLite.
-// Destructive tools (write_file, power, send_command) are gated by ctx.confirmDestructive.
+// Destructive tools (write_file, power, send_command) run only with an exact, one-use
+// operator approval bound to a live run. There is no blanket "allow destructive" switch.
 // Console commands are gated blanket — no substring-based safe-command heuristic.
 
 import type OpenAI from "openai";
@@ -15,9 +16,8 @@ export interface ToolCtx {
   db: Db;
   uuid: string;
   ws: Workspace;
-  confirmDestructive: boolean;
+  /** Live run identity; destructive tools need it for exact approval. */
   runId?: string;
-  requireExactApproval?: boolean;
   interactiveApproval?: boolean;
   /** Read-only turn: destructive tools are refused; propose changes with plan_write instead. */
   planMode?: boolean;
@@ -274,30 +274,22 @@ export async function runTool(
     };
   }
   if (tool.destructive) {
-    let approved = false;
-
-    // 1. Check exact approval in DB (server + run + tool + canonical args, one-use)
-    if (ctx.runId && ctx.db) {
-      approved = consumeApproval(ctx.db, ctx.uuid, ctx.runId, name, args);
+    if (!ctx.runId) {
+      return {
+        ok: false,
+        content: `BLOCKED: '${name}' changes the server and needs exact operator approval, which only a live chat turn can ask for. Describe the change instead.`,
+      };
     }
 
-    // 2. Interactive approval for active turns if not pre-approved
-    if (!approved && ctx.runId && ctx.interactiveApproval !== false) {
+    // 1. Exact approval recorded in DB (server + run + tool + canonical args, one-use)
+    let approved = !!ctx.db && consumeApproval(ctx.db, ctx.uuid, ctx.runId, name, args);
+
+    // 2. Otherwise ask the operator for this exact call
+    if (!approved && ctx.interactiveApproval !== false) {
       approved = await requestInteractiveApproval(ctx.uuid, ctx.runId, name, args);
     }
 
-    // 3. Fallback: if ctx.confirmDestructive is true AND exact approval not strictly required
-    if (!approved && !ctx.requireExactApproval && ctx.confirmDestructive) {
-      approved = true;
-    }
-
     if (!approved) {
-      if (!ctx.runId && !ctx.confirmDestructive) {
-        return {
-          ok: false,
-          content: "BLOCKED: destructive operation requires task.confirmDestructive=true from the operator.",
-        };
-      }
       return {
         ok: false,
         content: `BLOCKED: destructive operation '${name}' requires exact operator approval for this call (server, run, tool, arguments).`,

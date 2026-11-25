@@ -2,7 +2,6 @@ import type {
   ServerProfile,
   ChatSession,
   ChatMessage,
-  AgentTask,
   PteroAccessPoint,
   PteroServerSummary,
   ProviderStatus,
@@ -275,19 +274,6 @@ export async function writeDoc(serverUuid: string, name: string, content: string
     body: JSON.stringify({ name, content }),
   });
   return res.data.name;
-}
-
-// CLI Task Dispatch
-export async function dispatchTask(task: {
-  serverUuid: string;
-  prompt: string;
-  confirmDestructive?: boolean;
-}): Promise<string> {
-  const res = await req<{ data: { id: string } }>("/tasks", {
-    method: "POST",
-    body: JSON.stringify(task),
-  });
-  return res.data.id;
 }
 
 // WebSockets — browser WS cannot set headers: token goes on the first frame.

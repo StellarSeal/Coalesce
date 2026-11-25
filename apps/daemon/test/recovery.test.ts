@@ -62,7 +62,7 @@ test("startup closes only missing interrupted/failed results; replay pairs them 
       expect(messages.filter(m => m.tool_call_id === "failed")).toHaveLength(1);
       return { role: "assistant", content: "Recovered without retrying tools." };
     } } as Provider;
-    const ctx = { db, uuid: "test", ws: openWorkspace(dir), confirmDestructive: false,
+    const ctx = { db, uuid: "test", ws: openWorkspace(dir),
       client: new Proxy({}, { get() { throw new Error("historical tool dispatched"); } }),
     } as ToolCtx;
     await runSessionTurn({ db, provider, ctx, sessionId: session.id }, "continue");

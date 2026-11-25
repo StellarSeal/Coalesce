@@ -12,7 +12,7 @@ import { getAgentLink, setAgentLink } from "../db/queries";
 import { sessionArgs, resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
 import { warmupCli, warmupState } from "../agent/warmup";
 import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
-import { runAgent, buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
+import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt, updateContextTokens, maybeAutoTitle } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
 import { turnBoundary } from "../agent/boundary";
@@ -28,7 +28,7 @@ import {
   grantPendingApproval,
   denyPendingApproval,
 } from "../agent/approval";
-import type { AgentModelsResponse, AgentTask } from "@coalesce/shared";
+import type { AgentModelsResponse } from "@coalesce/shared";
 import { ensureChatDirectory, ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
 
 
@@ -150,33 +150,6 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             nodeId: typeof body.nodeId === "number" ? body.nodeId : null,
           });
           return json({ data: profile }, 201);
-        },
-      },
-      "/tasks": {
-        POST: async (req) => {
-          const body = await req.json().catch(() => null);
-          if (!body || typeof body.prompt !== "string" || !body.prompt) {
-            return json({ error: "prompt required" }, 400);
-          }
-          // No implicit configured fallback: dispatch without an explicit,
-          // existing target is rejected — the caller must select a server.
-          const serverUuid = typeof body.serverUuid === "string" ? body.serverUuid : "";
-          if (!serverUuid) return json({ error: "serverUuid required — select a server" }, 400);
-          if (!getServer(deps.db, serverUuid)) {
-            return json({ error: `no server profile for uuid ${serverUuid}` }, 400);
-          }
-          const task: AgentTask = {
-            id: crypto.randomUUID(),
-            serverUuid,
-            prompt: body.prompt,
-            confirmDestructive: body.confirmDestructive === true,
-            createdAt: new Date().toISOString(),
-          };
-          // Fire-and-forget; progress via /logs WS stream, outcome via execution_logs.
-          void runAgent(deps.db, task).catch((e) =>
-            logger.error("agent task failed", { id: task.id, error: String(e) })
-          );
-          return json({ data: { id: task.id } }, 202);
         },
       },
       // --- Act 2: onboarding — provider, credentials, Pterodactyl, access points ---
@@ -536,11 +509,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           }
           let built: Awaited<ReturnType<typeof buildAgentContext>>;
           try {
-            built = await buildAgentContext(
-              deps.db,
-              session.serverUuid,
-              body.confirmDestructive === true
-            );
+            built = await buildAgentContext(deps.db, session.serverUuid);
           } catch (e) {
             // Missing profile / unconfigured provider: explicit rejection, no turn.
             return json({ error: e instanceof Error ? e.message : String(e) }, 400);
@@ -623,7 +592,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         POST: async (req) => {
           const session = getSession(deps.db, req.params.id);
           if (!session) return new Response(null, { status: 404 });
-          const { provider, ctx } = await buildAgentContext(deps.db, session.serverUuid, false);
+          const { provider, ctx } = await buildAgentContext(deps.db, session.serverUuid);
           let summary;
           try {
             summary = await compactSession(

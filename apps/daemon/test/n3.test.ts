@@ -8,6 +8,9 @@ import { runToolLoop, type LoopMessage } from "../src/agent/loop";
 import type { Provider } from "../src/agent/provider";
 import { openWorkspace } from "../src/workspace";
 import { turnBoundary } from "../src/agent/boundary";
+import { recordApproval } from "../src/agent/approval";
+import { initDb } from "../src/db";
+import { upsertServer } from "../src/db/queries";
 import { PIPELINE, PLAN_MODE_NOTICE, buildCliContextPrefix } from "../src/agent/policy";
 import { MCP_TOOLS } from "../src/agent/mcp-catalog";
 
@@ -43,7 +46,7 @@ describe("plan_write", () => {
 
 describe("plan mode", () => {
   test("refuses every destructive native tool, even with approval flags set", async () => {
-    const ctx = { planMode: true, confirmDestructive: true, runId: "r", interactiveApproval: false } as unknown as ToolCtx;
+    const ctx = { planMode: true, runId: "r", interactiveApproval: false } as unknown as ToolCtx;
     for (const t of TOOLS.filter((x) => x.destructive)) {
       const r = await runTool(String(t.schema.function.name), {}, ctx);
       expect(r.ok).toBe(false);
@@ -56,7 +59,30 @@ describe("plan mode", () => {
     const r = await runTool("read_logs", {}, ctx);
     expect(r.ok).toBe(true);
   });
+});
 
+describe("destructive approval", () => {
+  test("a headless task (no live run) can never run a destructive tool", async () => {
+    let wrote = false;
+    // Legacy blanket flag must have no effect.
+    const ctx = { confirmDestructive: true, uuid: "u", client: { writeFile: async () => { wrote = true; } } } as unknown as ToolCtx;
+    for (const t of TOOLS.filter((x) => x.destructive)) {
+      const r = await runTool(String(t.schema.function.name), { path: "a", content: "b", command: "stop", signal: "stop" }, ctx);
+      expect(r.ok).toBe(false);
+      expect(r.content).toContain("BLOCKED");
+    }
+    expect(wrote).toBe(false);
+  });
+
+  test("a live run without an exact approval is blocked", async () => {
+    const ctx = { runId: "r", interactiveApproval: false, uuid: "u", client: { writeFile: async () => null } } as unknown as ToolCtx;
+    const r = await runTool("write_file", { path: "a", content: "b" }, ctx);
+    expect(r.ok).toBe(false);
+    expect(r.content).toContain("exact operator approval");
+  });
+});
+
+describe("plan mode boundaries", () => {
   test("goose gets the MCP plan flag, opencode denies every destructive MCP tool", () => {
     const input = { panelUrl: "http://p", credentialsRef: "r", mcpExe: "C:/b/mcp.exe", planMode: true };
     expect(turnBoundary("goose", input).env.COALESCE_PLAN_MODE).toBe("1");
@@ -101,13 +127,20 @@ const call = (id: string, name: string, args: object = {}) => ({
 const done = (t: string) => ({ role: "assistant" as const, content: t });
 
 describe("review nudge", () => {
+  // A live run with both write_file calls pre-approved, exactly as the operator would.
+  const db = initDb(join(tmp(), "t.db"));
+  upsertServer(db, { name: "u", panelUrl: "https://example.invalid", uuid: "u", credentialsRef: "unused" });
   const ctx = {
-    confirmDestructive: true,
+    db,
+    runId: "r",
+    interactiveApproval: false,
     client: { writeFile: async () => null, readFile: async () => "ok" },
     uuid: "u",
   } as unknown as ToolCtx;
+  const approveWrite = () => recordApproval(db, "u", "r", "write_file", { path: "a", content: "b" });
 
   test("a change with no read after it is nudged exactly once, then allowed to finish", async () => {
+    approveWrite();
     const seen: LoopMessage[][] = [];
     const provider = scripted([call("1", "write_file", { path: "a", content: "b" }), done("done"), done("done anyway")], seen);
     const r = await runToolLoop(provider, ctx, [], 12);
@@ -123,6 +156,7 @@ describe("review nudge", () => {
   });
 
   test("a read after the change satisfies the review: no nudge, verified", async () => {
+    approveWrite();
     const seen: LoopMessage[][] = [];
     const provider = scripted([call("1", "write_file", { path: "a", content: "b" }), call("2", "read_file", { path: "a" }), done("verified")], seen);
     const r = await runToolLoop(provider, ctx, [], 12);

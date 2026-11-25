@@ -70,8 +70,8 @@ export async function checkProviderConnection(
   return checkProvider(s);
 }
 
-/** Build provider + tool context for a server. Shared by CLI tasks, /tasks route, and chat sessions. */
-export async function buildAgentContext(db: Db, serverUuid: string, confirmDestructive: boolean) {
+/** Build provider + tool context for a server. Shared by the CLI --task trigger and chat sessions. */
+export async function buildAgentContext(db: Db, serverUuid: string) {
   const profile = getServer(db, serverUuid);
   if (!profile) throw new Error(`no server profile for uuid ${serverUuid}`);
   const llm = await storedLlm(db);
@@ -82,12 +82,13 @@ export async function buildAgentContext(db: Db, serverUuid: string, confirmDestr
   const client = new PterodactylClient(profile.panelUrl, panelToken);
   const provider = createProvider(llm);
   const ws = ensureWorkspace(db, serverUuid);
-  const ctx: ToolCtx = { client, db, uuid: serverUuid, ws, confirmDestructive };
+  const ctx: ToolCtx = { client, db, uuid: serverUuid, ws };
   return { provider, ctx };
 }
 
+/** Headless task run (CLI --task). No live run, so destructive tools stay blocked. */
 export async function runAgent(db: Db, task: AgentTask): Promise<{ summary: string; status: string }> {
-  const { provider, ctx } = await buildAgentContext(db, task.serverUuid, task.confirmDestructive === true);
+  const { provider, ctx } = await buildAgentContext(db, task.serverUuid);
 
   logger.info("agent task start", { task: task.prompt, server: task.serverUuid });
   const result = await runTask(

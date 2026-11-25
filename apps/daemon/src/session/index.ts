@@ -296,7 +296,6 @@ export async function runSessionTurn(
     };
     const runId = createRun(db, sessionId, ctx.uuid, settingsSnapshot);
     ctx.runId = runId;
-    ctx.requireExactApproval = true;
     let runState: "succeeded" | "failed" | "interrupted" = "succeeded";
     // Daemon-owned stop signal. The request signal covers "client gone"; this
     // one covers an explicit Stop that outlives the open request.

@@ -91,7 +91,7 @@ The stage table below maps each execution stage to its implementation, tracing t
 
 | Execution Stage | Pipeline Action | Implementation Detail |
 | :---: | :--- | :--- |
-| **1. Trigger** | Operator initiates task via Windows UI | Desktop dispatches an `AgentTask` or chat turn across local IPC to the daemon |
+| **1. Trigger** | Operator initiates task via Windows UI | Desktop sends a chat turn across local IPC to the daemon |
 | **2. Context Retrieval** | Context hydrate, skill scan & file cache | Daemon loads `server_memories`, workspace docs, and installed skills; large text and binary files are cached locally into `files/` |
 | **3. Reasoning & Plan** | Root-cause evaluation & plan generation | Agent inspects sliced configs (stripping color codes for comparison only) and proposes numbered steps with a rollback note |
 | **4. Approval & Deployment** | Exact-call operator gate & verification | Destructive calls require exact per-call approval; after writes or commands, a follow-up read verifies the result |
