@@ -38,6 +38,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build installers
         run: npm run installer
+      - name: Rust unit tests
+        shell: bash
+        run: |
+          # tauri-build requires the externalBin sidecars to exist; tests never run them.
+          triple=$(rustc -vV | sed -n 's/^host: //p')
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          mkdir -p apps/desktop/src-tauri/binaries apps/desktop/dist
+          for n in coalesce-daemon coalesce-mcp; do
+            f="apps/desktop/src-tauri/binaries/$n-$triple$ext"
+            [ -f "$f" ] || touch "$f"
+          done
+          cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}
