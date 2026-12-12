@@ -56,6 +56,9 @@ import { SessionTabs, type TileState } from "./components/SessionTabs";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { AppShell } from "./components/AppShell";
 import { ApprovalInboxBanner } from "./components/ApprovalInboxBanner";
+import { OverviewView } from "./views/OverviewView";
+import { ConsoleView } from "./views/ConsoleView";
+import { ActivityView } from "./views/ActivityView";
 import type { AppViewId } from "./lib/navigation";
 
 /** Read-only side pane used when two sessions are tiled side-by-side. */
@@ -930,6 +933,21 @@ export default function App() {
         />
             </div>
           </div>
+        ) : activeView === "overview" ? (
+          <OverviewView
+            server={activeServer}
+            daemonOnline={daemonOnline}
+            setupDone={Boolean(workspaceInfo?.setup_done)}
+            onNavigate={setActiveView}
+          />
+        ) : activeView === "console" ? (
+          <ConsoleView
+            logs={logs}
+            daemonOnline={daemonOnline}
+            onClear={() => setLogs([])}
+          />
+        ) : activeView === "activity" ? (
+          <ActivityView server={activeServer} />
         ) : (
           <div className="shell-view-scroll">
             <div className="shell-view-header">

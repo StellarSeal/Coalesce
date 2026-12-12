@@ -8,7 +8,9 @@ Object.assign(globalThis, { window, document: window.document, navigator: window
 const selected: string[] = [];
 let accessPointCalls = 0;
 let scans = 0;
+const realIpc = await import("../src/lib/ipc");
 mock.module("../src/lib/ipc", () => ({
+  ...realIpc,
   rescanAgents: async () => { scans++; return [
     { id: "antigravity", name: "Antigravity", installed: true, version: "1", verified: true },
     { id: "goose", name: "Goose", installed: true, version: "2", verified: true },
