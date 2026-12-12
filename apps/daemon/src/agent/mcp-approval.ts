@@ -16,6 +16,8 @@ import { requestInteractiveApproval, denyPendingForRun } from "./approval";
 
 interface TurnGrant {
   serverUuid: string;
+  serverId?: string;
+  sessionId?: string;
   runId: string;
   planMode: boolean;
 }
@@ -65,6 +67,13 @@ export async function handleMcpApproval(db: Db, input: unknown, timeoutMs = 60_0
   if (typeof target !== "string" || !sameServer(profile.uuid, target)) {
     return no(403, "call targets a different server than this turn is bound to");
   }
-  const approved = await requestInteractiveApproval(grant.serverUuid, grant.runId, tool, args as Record<string, unknown>, timeoutMs);
+  const approved = await requestInteractiveApproval(
+    grant.serverUuid,
+    grant.runId,
+    tool,
+    args as Record<string, unknown>,
+    timeoutMs,
+    { sessionId: grant.sessionId, serverId: grant.serverId }
+  );
   return { status: 200, body: { approved } };
 }

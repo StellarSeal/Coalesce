@@ -16,6 +16,7 @@ import {
   setContextTokens,
   touchSession,
   getSession,
+  getServer,
   setSessionTitle,
   getContextSettings,
   createRun,
@@ -26,6 +27,7 @@ import {
 import { readSetup, listDocs, readDoc, type Workspace } from "../workspace";
 import { scanSkills, skillsCatalog } from "../skills";
 import { emitAgentEvent } from "../agent/events";
+import { denyPendingForRun } from "../agent/approval";
 import { TARGET_POLICY, targetLine, PIPELINE, PLAN_MODE_NOTICE } from "../agent/policy";
 import { providerStatus } from "../agent";
 import { autoTitle } from "./title";
@@ -347,12 +349,19 @@ export async function runSessionTurn(
       ...(await providerStatus(db)), // configured/provider/model/baseUrl/source — never the key
       instructionsChars: readSetup(ctx.ws).instructions?.length ?? 0,
     };
+    const serverId = ctx.serverId || getServer(db, ctx.uuid)?.serverId || ctx.uuid;
     const runId = createRun(db, sessionId, ctx.uuid, settingsSnapshot);
     ctx.runId = runId;
+    ctx.sessionId = sessionId;
+    ctx.serverId = serverId;
     let runState: "succeeded" | "failed" | "interrupted" = "succeeded";
+    let doneSummary = "";
+    let taskStarted = false;
     // Daemon-owned stop signal. The request signal covers "client gone"; this
     // one covers an explicit Stop that outlives the open request.
     const stopSignal = beginSessionTurn(sessionId);
+    const combinedSignal = combineSignals(deps.signal, stopSignal);
+    ctx.signal = combinedSignal;
     try {
       let compacted = false;
       const cs = getContextSettings(db);
@@ -363,7 +372,8 @@ export async function runSessionTurn(
         compacted = result !== "nothing to compact";
       }
       addMessage(db, sessionId, "user", userMessage, true, runId);
-      emitAgentEvent({ type: "agent:task_start", taskId: sessionId, serverUuid: ctx.uuid, prompt: userMessage, runId });
+      emitAgentEvent({ type: "agent:task_start", taskId: sessionId, sessionId, serverUuid: ctx.uuid, serverId, prompt: userMessage, runId });
+      taskStarted = true;
       const messages: LoopMessage[] = [
         { role: "system", content: buildSessionSystemPrompt(db, ctx.ws, ctx.uuid, ctx.planMode === true) },
         ...historyToProviderMessages(db, sessionId),
@@ -404,7 +414,7 @@ export async function runSessionTurn(
         sessionId,
         persist,
         // Either the requester going away or an operator Stop ends the loop.
-        combineSignals(deps.signal, stopSignal)
+        combinedSignal
       );
       // A stop is a checkpoint, not a failure: the user message and every
       // completed tool result are already durable, so the next turn resumes
@@ -418,9 +428,7 @@ export async function runSessionTurn(
       updateContextTokens(db, sessionId, ctx.ws, ctx.uuid, provider.usage?.());
       if (!stopped && !hitLimit) maybeAutoTitle(db, sessionId);
       touchSession(db, sessionId);
-      // Flush the WAL so the checkpoint survives even an abrupt exit next.
-      checkpoint(db);
-      emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: outcome.slice(0, 500), runId });
+      doneSummary = outcome.slice(0, 500);
       return { reply: outcome, compacted };
     } catch (e) {
       // An operator Stop unwinds the loop as an abort. Treat it as a normal
@@ -430,20 +438,21 @@ export async function runSessionTurn(
         const outcome = "(stopped by operator)";
         addMessage(db, sessionId, "assistant", packAssistant(outcome, []), true, runId);
         touchSession(db, sessionId);
-        checkpoint(db);
-        emitAgentEvent({ type: "agent:done", taskId: sessionId, summary: outcome, runId });
+        doneSummary = outcome;
         return { reply: outcome, compacted: false };
       }
       // The requester leaving is not a session failure either: nothing
       // durable was lost, and the client may reconnect and continue.
       if (isAbortError(e)) {
         runState = "interrupted";
-        checkpoint(db);
+        doneSummary = "(interrupted)";
         throw e;
       }
       runState = "failed";
+      doneSummary = (e instanceof Error ? e.message : String(e)).slice(0, 500);
       throw e;
     } finally {
+      denyPendingForRun(runId);
       finishRun(db, runId, runState);
       // Distil the finished turn into durable knowledge for later sessions.
       // Reads only persisted rows, so a stopped or failed turn distils too.
@@ -452,7 +461,12 @@ export async function runSessionTurn(
       } catch {
         // Distillation is a convenience, never a reason to fail a turn.
       }
+      // Flush the WAL so durable terminal state survives even an abrupt exit.
+      checkpoint(db);
       endSessionTurn(sessionId);
+      if (taskStarted) {
+        emitAgentEvent({ type: "agent:done", taskId: sessionId, sessionId, serverId, summary: doneSummary, runId });
+      }
     }
   });
 }

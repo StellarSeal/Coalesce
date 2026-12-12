@@ -84,6 +84,7 @@ export function applyAgentEvent(state: SessionLiveState, ev: AgentEventPayload):
   }
   if (ev.type === "agent:approval_request") {
     const key =
+      ev.sessionId ||
       (ev.runId && state.runToSession[ev.runId]) ||
       (sid && state.runToSession[sid]) ||
       sid ||

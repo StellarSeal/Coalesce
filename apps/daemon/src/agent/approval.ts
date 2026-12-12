@@ -7,6 +7,8 @@ import { emitAgentEvent } from "./events";
 export interface PendingApproval {
   id: string;
   serverUuid: string;
+  serverId?: string;
+  sessionId?: string;
   runId: string;
   tool: string;
   args: Record<string, unknown>;
@@ -14,6 +16,7 @@ export interface PendingApproval {
   createdAt: string;
   resolve: (approved: boolean) => void;
   timer: ReturnType<typeof setTimeout>;
+  cleanupSignal?: () => void;
 }
 
 // In-memory pending interactive requests: one-use, timed out, bound to run.
@@ -81,6 +84,27 @@ export function consumeApproval(
   return true;
 }
 
+export interface InteractiveApprovalMeta {
+  sessionId?: string;
+  serverId?: string;
+  signal?: AbortSignal;
+}
+
+function finalizePending(pending: PendingApproval, approved: boolean): void {
+  clearTimeout(pending.timer);
+  pending.cleanupSignal?.();
+  pendingApprovals.delete(pending.id);
+  emitAgentEvent({
+    type: "agent:approval_resolved",
+    taskId: pending.runId,
+    sessionId: pending.sessionId,
+    runId: pending.runId,
+    approvalId: pending.id,
+    approved,
+  });
+  pending.resolve(approved);
+}
+
 /**
  * Interactive approval request during a live turn.
  * Emits agent:approval_request, pauses turn until operator grants or denies via IPC.
@@ -90,27 +114,25 @@ export async function requestInteractiveApproval(
   runId: string,
   tool: string,
   args: Record<string, unknown>,
-  timeoutMs = 60_000
+  timeoutMs = 60_000,
+  meta?: InteractiveApprovalMeta
 ): Promise<boolean> {
+  if (meta?.signal?.aborted) return false;
   const id = crypto.randomUUID();
   const canonical = canonicalizeArgs(args);
   const now = new Date().toISOString();
 
   return new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => {
-      pendingApprovals.delete(id);
-      emitAgentEvent({
-        type: "agent:approval_resolved",
-        taskId: runId,
-        approvalId: id,
-        approved: false,
-      });
-      resolve(false);
+      const pending = pendingApprovals.get(id);
+      if (pending) finalizePending(pending, false);
     }, timeoutMs);
 
-    pendingApprovals.set(id, {
+    const entry: PendingApproval = {
       id,
       serverUuid,
+      serverId: meta?.serverId,
+      sessionId: meta?.sessionId,
       runId,
       tool,
       args,
@@ -118,13 +140,26 @@ export async function requestInteractiveApproval(
       createdAt: now,
       resolve,
       timer,
-    });
+    };
+
+    if (meta?.signal) {
+      const onAbort = () => {
+        const pending = pendingApprovals.get(id);
+        if (pending) finalizePending(pending, false);
+      };
+      meta.signal.addEventListener("abort", onAbort, { once: true });
+      entry.cleanupSignal = () => meta.signal?.removeEventListener("abort", onAbort);
+    }
+
+    pendingApprovals.set(id, entry);
 
     emitAgentEvent({
       type: "agent:approval_request",
       taskId: runId,
+      sessionId: meta?.sessionId,
       approvalId: id,
       serverUuid,
+      serverId: meta?.serverId,
       runId,
       tool,
       argsPreview: canonical.slice(0, 300),
@@ -157,9 +192,6 @@ export function grantPendingApproval(
     }
   }
 
-  clearTimeout(pending.timer);
-  pendingApprovals.delete(id);
-
   if (db) {
     // Record into DB as consumed for durable audit
     const now = new Date().toISOString();
@@ -172,14 +204,7 @@ export function grantPendingApproval(
     }
   }
 
-  emitAgentEvent({
-    type: "agent:approval_resolved",
-    taskId: pending.runId,
-    approvalId: id,
-    approved: true,
-  });
-
-  pending.resolve(true);
+  finalizePending(pending, true);
   return { ok: true };
 }
 
@@ -188,17 +213,7 @@ export function denyPendingApproval(id: string): boolean {
   const pending = pendingApprovals.get(id);
   if (!pending) return false;
 
-  clearTimeout(pending.timer);
-  pendingApprovals.delete(id);
-
-  emitAgentEvent({
-    type: "agent:approval_resolved",
-    taskId: pending.runId,
-    approvalId: id,
-    approved: false,
-  });
-
-  pending.resolve(false);
+  finalizePending(pending, false);
   return true;
 }
 
@@ -215,6 +230,8 @@ export function denyPendingForRun(runId: string): number {
 export function listPendingApprovals(): Array<{
   id: string;
   serverUuid: string;
+  serverId?: string;
+  sessionId?: string;
   runId: string;
   tool: string;
   args: Record<string, unknown>;
@@ -223,6 +240,8 @@ export function listPendingApprovals(): Array<{
   return Array.from(pendingApprovals.values()).map((p) => ({
     id: p.id,
     serverUuid: p.serverUuid,
+    ...(p.serverId ? { serverId: p.serverId } : {}),
+    ...(p.sessionId ? { sessionId: p.sessionId } : {}),
     runId: p.runId,
     tool: p.tool,
     args: p.args,
@@ -234,6 +253,7 @@ export function listPendingApprovals(): Array<{
 export function resetPendingApprovals(): void {
   for (const p of pendingApprovals.values()) {
     clearTimeout(p.timer);
+    p.cleanupSignal?.();
     p.resolve(false);
   }
   pendingApprovals.clear();

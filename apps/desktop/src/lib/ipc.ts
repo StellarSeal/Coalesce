@@ -312,7 +312,9 @@ export function connectLogs(onLine: (line: string) => void): () => void {
 export interface AgentEventPayload {
   type: string;
   taskId?: string;
+  sessionId?: string;
   serverUuid?: string;
+  serverId?: string;
   prompt?: string;
   n?: number;
   tool?: string;

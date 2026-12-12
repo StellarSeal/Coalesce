@@ -16,9 +16,14 @@ export interface ToolCtx {
   client: PterodactylClient;
   db: Db;
   uuid: string;
+  serverId?: string;
   ws: Workspace;
+  /** Live session identity; emitted explicitly alongside runId on events. */
+  sessionId?: string;
   /** Live run identity; destructive tools need it for exact approval. */
   runId?: string;
+  /** Abort signal for the active turn; cancels any waiting interactive approval. */
+  signal?: AbortSignal;
   interactiveApproval?: boolean;
   /** Read-only turn: destructive tools are refused; propose changes with plan_write instead. */
   planMode?: boolean;
@@ -287,7 +292,11 @@ export async function runTool(
 
     // 2. Otherwise ask the operator for this exact call
     if (!approved && ctx.interactiveApproval !== false) {
-      approved = await requestInteractiveApproval(ctx.uuid, ctx.runId, name, args);
+      approved = await requestInteractiveApproval(ctx.uuid, ctx.runId, name, args, undefined, {
+        sessionId: ctx.sessionId,
+        serverId: ctx.serverId,
+        signal: ctx.signal,
+      });
     }
 
     if (!approved) {

@@ -2,17 +2,17 @@
 // Events are notifications — the persisted transcript/run state is canonical.
 
 export type AgentEvent =
-  | { type: "agent:task_start"; taskId: string; serverUuid: string; prompt: string; runId?: string }
+  | { type: "agent:task_start"; taskId: string; sessionId?: string; serverUuid: string; serverId?: string; prompt: string; runId?: string }
   | { type: "agent:iteration"; taskId: string; n: number }
   | { type: "agent:thought"; taskId: string; text: string }
   | { type: "agent:text_delta"; taskId: string; text: string }
   | { type: "agent:tool"; taskId: string; tool: string; argsPreview: string; toolCallId?: string }
   | { type: "agent:tool_result"; taskId: string; tool: string; ok: boolean; toolCallId?: string }
   | { type: "agent:status"; taskId: string; status: string }
-  | { type: "agent:done"; taskId: string; summary: string; runId?: string }
+  | { type: "agent:done"; taskId: string; sessionId?: string; serverId?: string; summary: string; runId?: string }
   | { type: "agent:usage"; taskId: string; contextTokens: number; limit: number }
-  | { type: "agent:approval_request"; taskId: string; approvalId: string; serverUuid: string; runId: string; tool: string; argsPreview: string; args?: unknown }
-  | { type: "agent:approval_resolved"; taskId: string; approvalId: string; approved: boolean };
+  | { type: "agent:approval_request"; taskId: string; sessionId?: string; approvalId: string; serverUuid: string; serverId?: string; runId: string; tool: string; argsPreview: string; args?: unknown }
+  | { type: "agent:approval_resolved"; taskId: string; sessionId?: string; runId?: string; approvalId: string; approved: boolean };
 
 /** Stamped event: sequence + wall-clock time added at emission. */
 export type StampedEvent = AgentEvent & { seq: number; ts: string };

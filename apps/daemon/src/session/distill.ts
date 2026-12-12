@@ -18,14 +18,21 @@ import type { Db } from "../db";
 import type { ChatMessage, ExecutionStatus } from "@coalesce/shared";
 import { listMessages, listRunMessages, getSession } from "../db/queries";
 import { TOOLS } from "../agent/tools";
+import { MCP_TOOLS } from "../agent/mcp-catalog";
 import { redact } from "../security/redact";
 
 export { redact };
 
+/** Strip MCP server prefixes (`coalesce__` / `coalesce_`) so CLI and native tools classify identically. */
+function normalizeToolName(name: string): string {
+  return name.replace(/^coalesce(?:__|_)([a-z0-9_]+)$/i, "$1");
+}
+
 /** Tool names the registry marks destructive — they change the server. */
-const DESTRUCTIVE_TOOLS = new Set(
-  TOOLS.filter((t) => t.destructive).map((t) => String((t.schema.function as { name?: string }).name ?? ""))
-);
+const DESTRUCTIVE_TOOLS = new Set([
+  ...TOOLS.filter((t) => t.destructive).map((t) => String((t.schema.function as { name?: string }).name ?? "")),
+  ...MCP_TOOLS.filter((t) => t.destructive).map((t) => t.name),
+]);
 
 /** Anything that can leave durable knowledge behind, destructive or not. */
 const EFFECTFUL_TOOLS = new Set([
@@ -38,7 +45,14 @@ const EFFECTFUL_TOOLS = new Set([
 ]);
 
 /** Tools whose whole point is learning something, even with no change applied. */
-const INVESTIGATIVE_TOOLS = new Set(["read_logs", "read_file", "files_tree", "fetch_files", "read_local"]);
+const INVESTIGATIVE_TOOLS = new Set([
+  "read_logs",
+  "read_file",
+  "files_tree",
+  "fetch_files",
+  "read_local",
+  ...MCP_TOOLS.filter((t) => !t.destructive && t.name !== "memory_write" && t.name !== "docs_write").map((t) => t.name),
+]);
 
 const MIN_OPERATOR_CHARS = 12;
 const MAX_NOTE_CHARS = 2000;
@@ -59,29 +73,57 @@ function toolResultOk(raw: string): boolean {
 }
 
 /**
- * Pair each assistant tool-call envelope with the tool result that followed it.
- * Assistant rows pack their tool calls into the content JSON (see packAssistant),
- * so names come from there and are matched positionally to the tool rows.
+ * Pair each assistant tool-call envelope with its tool result.
+ * Matches by `tool_call_id` when present so out-of-order CLI results cannot
+ * attribute success to the wrong tool; falls back to positional FIFO matching
+ * only for legacy envelopes without call IDs.
  */
 export function collectToolCalls(messages: ChatMessage[]): ToolCallRecord[] {
   const out: ToolCallRecord[] = [];
-  const pending: string[] = [];
+  const entries: { name: string; id?: string; consumed: boolean }[] = [];
+  const byCallId = new Map<string, { name: string; id?: string; consumed: boolean }[]>();
   for (const m of messages) {
     if (m.role === "assistant") {
       try {
-        const packed = JSON.parse(m.content) as { tool_calls?: { function?: { name?: string } }[] };
+        const packed = JSON.parse(m.content) as { tool_calls?: { id?: string; function?: { name?: string } }[] };
         const calls = Array.isArray(packed?.tool_calls) ? packed.tool_calls : [];
         for (const c of calls) {
           const name = c?.function?.name;
-          if (typeof name === "string") pending.push(name);
+          if (typeof name !== "string") continue;
+          const id = typeof c.id === "string" && c.id ? c.id : undefined;
+          const entry = { name, id, consumed: false };
+          entries.push(entry);
+          if (id) {
+            const list = byCallId.get(id) ?? [];
+            list.push(entry);
+            byCallId.set(id, list);
+          }
         }
       } catch {
         // Plain assistant prose, not an envelope.
       }
     } else if (m.role === "tool") {
-      const name = pending.shift();
-      if (!name) continue;
-      out.push({ name, ok: toolResultOk(m.content) });
+      let callId: string | undefined;
+      try {
+        const parsed = JSON.parse(m.content) as { tool_call_id?: unknown };
+        if (typeof parsed.tool_call_id === "string" && parsed.tool_call_id) {
+          callId = parsed.tool_call_id;
+        }
+      } catch {
+        // Legacy plain tool content — fall back to positional matching.
+      }
+      let matched: { name: string; consumed: boolean } | undefined;
+      if (callId) {
+        const list = byCallId.get(callId);
+        matched = list?.find((e) => !e.consumed);
+        // Never fall back to FIFO for an explicit tool_call_id (unknown or already consumed).
+        if (!matched) continue;
+      } else {
+        matched = entries.find((e) => !e.consumed);
+        if (!matched) continue;
+      }
+      matched.consumed = true;
+      out.push({ name: matched.name, ok: toolResultOk(m.content) });
     }
   }
   return out;
@@ -119,7 +161,7 @@ export function turnStatus(outcome: string, changed: boolean, attempted: boolean
  * keeping. Pure: takes durable rows, returns text — no writes, no provider.
  */
 export function distillNote(messages: ChatMessage[], outcome: string): DistilledNote | null {
-  const calls = collectToolCalls(messages);
+  const calls = collectToolCalls(messages).map((c) => ({ ...c, name: normalizeToolName(c.name) }));
   const intent = operatorIntent(messages);
   const effectful = calls.filter((c) => EFFECTFUL_TOOLS.has(c.name));
   const changed = effectful.some((c) => c.ok);

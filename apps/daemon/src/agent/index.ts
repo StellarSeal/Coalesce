@@ -82,7 +82,7 @@ export async function buildAgentContext(db: Db, serverUuid: string) {
   const client = new PterodactylClient(profile.panelUrl, panelToken);
   const provider = createProvider(llm);
   const ws = ensureWorkspace(db, serverUuid);
-  const ctx: ToolCtx = { client, db, uuid: serverUuid, ws };
+  const ctx: ToolCtx = { client, db, uuid: serverUuid, serverId: profile.serverId, ws };
   return { provider, ctx };
 }
 

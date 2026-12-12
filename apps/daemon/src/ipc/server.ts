@@ -7,22 +7,21 @@ import type { Db } from "../db";
 import { logger, onLog } from "../log";
 import { onAgentEvent, replaySince, eventEpoch, emitAgentEvent } from "../agent/events";
 import { listServers, getServer, upsertServer, deleteServer, getWorkspace } from "../db/queries";
-import { listSessions, createSession, deleteSessions, getSession, listMessages, addMessage, touchSession } from "../db/queries";
+import { listSessions, createSession, deleteSessions, getSession, listMessages } from "../db/queries";
 import { setSessionTitle, setSessionPinned, getContextSettings, setContextSettings } from "../db/queries";
-import { getAgentLink, setAgentLink } from "../db/queries";
-import { sessionArgs, resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
-import { warmupCli, warmupState } from "../agent/warmup";
+import { getAgentLink } from "../db/queries";
+import { resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
 import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
-import { buildSessionSystemPrompt, updateContextTokens, maybeAutoTitle } from "../session/index";
+import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
-import { turnBoundary } from "../agent/boundary";
-import { handleMcpApproval, issueTurnToken, revokeTurnToken } from "../agent/mcp-approval";
+import { handleMcpApproval } from "../agent/mcp-approval";
 import { storeSecret, getSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
-import { runSessionTurn, compactSession, withSessionLock, withSessionLocks, withServerDeletion, isServerDeleting, SessionBusyError } from "../session";
-import { stopSessionTurn, beginSessionTurn, endSessionTurn, wasStopped } from "../session/abort";
+import { runSessionTurn, compactSession, withSessionLocks, withServerDeletion, isServerDeleting, SessionBusyError } from "../session";
+import { runCliSessionTurn } from "../session/cli-turn";
+import { stopSessionTurn } from "../session/abort";
 import {
   listPendingApprovals,
   recordApproval,
@@ -397,131 +396,24 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const cli = linked?.cli ?? globalCli;
           const model = linked ? linked.model : globalModel; // null = backend default, not current global model
           if (cli) {
-            // CLI agent mode: the installed agent (own keys, own tool loop, coalesce
-            // MCP for Pterodactyl) executes the turn; we mirror prompt + reply.
-            // Target must exist before any process work; policy prefix is guidance.
             if (!getServer(deps.db, session.serverUuid)) {
               return json({ error: `no server profile for uuid ${session.serverUuid}` }, 404);
             }
-            // Same per-session lock as native turns: a concurrent send/compact
-            // must conflict (409) instead of interleaving persisted messages.
             try {
-              const reply = await withSessionLock(session.id, async () => {
-                if (!getSession(deps.db, session.id) || !getServer(deps.db, session.serverUuid)) return json({ error: "session or server no longer exists" }, 404);
-                if (isServerDeleting(session.serverUuid)) return json({ error: "server deletion in progress" }, 409);
-                // Warm-up gate: a CLI whose last probe failed gets one inline
-                // re-probe; a fresh failure rejects fast (503) instead of
-                // running a doomed turn against a dead backend.
-                const st = warmupState(`cli:${cli}`);
-                if (st && !st.ok) {
-                  const fresh = await warmupCli(deps.db, cli, model || undefined);
-                  if (!fresh.ok) return json({ error: `agent backend not responding (${cli}): ${fresh.detail}` }, 503);
+              const turn = await runCliSessionTurn(
+                { db: deps.db, cliBackend, ipcPort: config.ipcPort },
+                {
+                  sessionId: session.id,
+                  serverUuid: session.serverUuid,
+                  cli,
+                  model: model ?? null,
+                  content: body.content,
+                  planMode: body.planMode === true,
+                  signal: req.signal,
                 }
-                const ws = ensureWorkspace(deps.db, session.serverUuid);
-                const cwd = ensureChatDirectory(ws, session.id);
-                let link = getAgentLink(deps.db, session.id);
-                if (!link) {
-                  setAgentLink(deps.db, session.id, cli, null, model);
-                  link = getAgentLink(deps.db, session.id)!;
-                }
-                let ref = link.ref;
-                if (ref) {
-                  if (!(await cliBackend.backendSessionExists(cli, ref, cwd))) {
-                    // Backend dropped its session (failed first turn, manual
-                    // purge, expiry). The Coalesce transcript is canonical:
-                    // restart the backend conversation instead of bricking
-                    // the chat with a 409.
-                    logger.warn("linked backend session missing; restarting backend conversation", { id: session.id, cli });
-                    setAgentLink(deps.db, session.id, cli, null, model);
-                    ref = null;
-                  }
-                } else {
-                  ref = await cliBackend.resolveRef(cli, session.id, cwd);
-                  if (ref) setAgentLink(deps.db, session.id, cli, ref, model ?? "");
-                }
-                // Inject context once per backend conversation, including recovered pending bindings.
-                // The disclosure rides along on every turn, not just the first:
-                // a resumed backend conversation must keep stating its boundary.
-                const profile = getServer(deps.db, session.serverUuid)!;
-                const boundary = turnBoundary(cli, { panelUrl: profile.panelUrl, credentialsRef: profile.credentialsRef, serverUuid: session.serverUuid, runId: session.id, planMode: body.planMode === true });
-                if (boundary.refused) {
-                  logger.warn("cli turn refused: gate unavailable", { id: session.id, cli, reason: boundary.refused });
-                  return json({ error: boundary.refused }, 503);
-                }
-                const disclosure = boundary.disclosure;
-                const prompt = ref
-                  ? `${disclosure ? disclosure + "\n\n" : ""}${body.content}`
-                  : `${buildCliContextPrefix(session.serverUuid, readSetup(ws))}${disclosure ? "\n\n" + disclosure : ""}\n\n[Task]\n${body.content}`;
-                addMessage(deps.db, session.id, "user", body.content);
-                // Live mirror for CLI turns: goose stream-json events are normalized
-                // onto the same agent event bus the native loop uses, so the
-                // transcript streams text + tool activity instead of one final blob.
-                emitAgentEvent({ type: "agent:task_start", taskId: session.id, serverUuid: session.serverUuid, prompt: body.content });
-                let reply = "";
-                const stopSignal = beginSessionTurn(session.id);
-                const turnToken = boundary.gated
-                  ? issueTurnToken({ serverUuid: session.serverUuid, runId: session.id, planMode: body.planMode === true })
-                  : "";
-                const turnEnv = turnToken
-                  ? { ...boundary.env, COALESCE_IPC_URL: `http://127.0.0.1:${config.ipcPort}`, COALESCE_TURN_TOKEN: turnToken }
-                  : boundary.env;
-                try {
-                  reply = await cliBackend.runCliAgent(
-                    cli,
-                    prompt,
-                    model || undefined,
-                    undefined,
-                    (ev) => {
-                      if (ev.kind === "tool") {
-                        emitAgentEvent({ type: "agent:tool", taskId: session.id, tool: ev.name, argsPreview: ev.argsPreview, toolCallId: ev.callId });
-                      } else if (ev.kind === "tool_result") {
-                        emitAgentEvent({ type: "agent:tool_result", taskId: session.id, tool: ev.name, ok: ev.ok, toolCallId: ev.callId });
-                      } else if (ev.kind === "thought") {
-                        emitAgentEvent({ type: "agent:thought", taskId: session.id, text: ev.text });
-                      } else {
-                        emitAgentEvent({ type: "agent:text_delta", taskId: session.id, text: ev.text });
-                      }
-                    },
-                    // Restriction flags precede the continuity flags.
-                    [...boundary.argv, ...sessionArgs(cli, session.id, ref)],
-                    cwd,
-                    turnEnv,
-                    stopSignal
-                  );
-                } catch (e) {
-                  if (wasStopped(session.id)) {
-                    reply = "(stopped by operator)";
-                  } else {
-                  // Durable failure record: after a reload a vanished reply is
-                  // indistinguishable from a hang. Persist a marked error reply
-                  // (thrown message only - CLI stderr stays drained) and leave
-                  // an audit line in the daemon log.
-                  const msg = e instanceof Error ? e.message : String(e);
-                  logger.error("cli agent turn failed", { id: session.id, cli, error: msg });
-                  reply = `Error: agent CLI (${cli}) failed - ${msg}. No reply was produced; resend to retry.`;
-                  }
-                } finally {
-                  endSessionTurn(session.id);
-                  if (turnToken) revokeTurnToken(turnToken);
-                  emitAgentEvent({ type: "agent:done", taskId: session.id, summary: reply.slice(0, 500) });
-                  if (!ref) {
-                    try {
-                      const resolved = await cliBackend.resolveRef(cli, session.id, cwd);
-                      if (resolved) setAgentLink(deps.db, session.id, cli, resolved, model);
-                    } catch (e) {
-                      // A completed reply must survive lookup failure; the pending binding is recoverable.
-                      logger.warn("backend binding recovery failed", { id: session.id, error: String(e) });
-                    }
-                  }
-                }
-                addMessage(deps.db, session.id, "assistant", reply);
-                updateContextTokens(deps.db, session.id, ws, session.serverUuid);
-                if (reply) maybeAutoTitle(deps.db, session.id);
-                touchSession(deps.db, session.id);
-                return reply;
-              });
-              if (reply instanceof Response) return reply;
-              return json({ data: { reply, compacted: false } });
+              );
+              if (!turn.ok) return json({ error: turn.error }, turn.status);
+              return json({ data: { reply: turn.reply, compacted: turn.compacted } });
             } catch (e) {
               return json({ error: e instanceof Error ? e.message : String(e) }, e instanceof SessionBusyError ? 409 : 502);
             }

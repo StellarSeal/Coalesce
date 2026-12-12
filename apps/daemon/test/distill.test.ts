@@ -42,7 +42,7 @@ const row = (role: "user" | "assistant" | "tool", content: string): ChatMessage 
   createdAt: "2026-10-29T00:00:00Z",
 });
 
-const toolResult = (ok: boolean) => JSON.stringify({ tool_call_id: "c0", content: "x", ok });
+const toolResult = (ok: boolean, id = "c0") => JSON.stringify({ tool_call_id: id, content: "x", ok });
 
 describe("redact", () => {
   test("masks bearer tokens, key=value secrets, and panel keys", () => {
@@ -71,8 +71,8 @@ describe("collectToolCalls", () => {
     const messages = [
       row("user", "fix the crash loop"),
       row("assistant", JSON.stringify(envelope([{ name: "read_logs" }, { name: "write_file" }]))),
-      row("tool", toolResult(true)),
-      row("tool", toolResult(false)),
+      row("tool", toolResult(true, "c0")),
+      row("tool", toolResult(false, "c1")),
     ];
     expect(collectToolCalls(messages)).toEqual([
       { name: "read_logs", ok: true },
@@ -96,8 +96,8 @@ describe("distillNote", () => {
     const messages = [
       row("user", "The server keeps crashing after the LuckPerms reload"),
       row("assistant", JSON.stringify(envelope([{ name: "read_logs" }, { name: "write_file" }]))),
-      row("tool", toolResult(true)),
-      row("tool", toolResult(true)),
+      row("tool", toolResult(true, "c0")),
+      row("tool", toolResult(true, "c1")),
     ];
     const note = distillNote(messages, "succeeded");
     expect(note).not.toBeNull();
@@ -187,8 +187,8 @@ describe("distillSession persistence", () => {
     const session = createSession(db, "uuid-1", "Crash loop");
     addMessage(db, session.id, "user", "The server keeps crash looping on startup");
     addMessage(db, session.id, "assistant", JSON.stringify(envelope([{ name: "read_logs" }, { name: "write_file" }])));
-    addMessage(db, session.id, "tool", toolResult(true));
-    addMessage(db, session.id, "tool", toolResult(true));
+    addMessage(db, session.id, "tool", toolResult(true, "c0"));
+    addMessage(db, session.id, "tool", toolResult(true, "c1"));
 
     const note = distillSession({ db, sessionId: session.id, outcome: "succeeded" });
     expect(note).not.toBeNull();
