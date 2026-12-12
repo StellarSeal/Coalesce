@@ -13,6 +13,19 @@ import { getAgentLink } from "../db/queries";
 import { resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
 import { listAccessPoints, getAccessPoint, addAccessPoint, deleteAccessPoint, getSftpConfig, upsertSftpConfig, deleteSftpConfig, listKnownHosts, deleteKnownHost, isCredentialRefInUse, isWorkspacePathInUse, getSetting, setSetting } from "../db/queries";
 import { sftpCredentialRef } from "../sftp/client";
+import {
+  getKnowledgeDocument,
+  listKnowledgeClaims,
+  listKnowledgeDocuments,
+  searchKnowledge,
+  upsertKnowledgeDocument,
+} from "../knowledge/bank";
+import {
+  appendOpsLog,
+  deleteKnowledgeDocument,
+  reviewKnowledgeClaim,
+  transitionKnowledgeStatus,
+} from "../knowledge/lifecycle";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
@@ -32,7 +45,14 @@ import {
 } from "../agent/approval";
 import { getCapability } from "../capabilities/registry";
 import { listAuditEvents } from "../capabilities/audit";
-import type { AgentModelsResponse } from "@coalesce/shared";
+import type {
+  AgentModelsResponse,
+  KnowledgeClaimStatus,
+  KnowledgeClassification,
+  KnowledgeFormat,
+  KnowledgeScope,
+  KnowledgeStatus,
+} from "@coalesce/shared";
 import { ensureChatDirectory, ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone, removeChatDirectory, removeWorkspaceDirectory } from "../workspace";
 
 /** Constant-time UTF-8 token comparison. Rejects empty or unequal-length tokens. */
@@ -682,6 +702,163 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             return json({ error: "host and port required" }, 400);
           }
           return deleteKnownHost(deps.db, body.host, body.port)
+            ? new Response(null, { status: 204 })
+            : new Response(null, { status: 404 });
+        },
+      },
+      "/servers/:uuid/knowledge": {
+        GET: (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const url = new URL(req.url);
+          const scope = url.searchParams.get("scope") as KnowledgeScope | null;
+          const status = url.searchParams.get("status") as KnowledgeStatus | null;
+          const includeSensitive = url.searchParams.get("includeSensitive") === "1";
+          return json({
+            data: listKnowledgeDocuments(deps.db, req.params.uuid, {
+              scope: scope || undefined,
+              status: status || undefined,
+              includeSensitive,
+            }),
+          });
+        },
+        POST: async (req) => {
+          const profile = getServer(deps.db, req.params.uuid);
+          if (!profile) return new Response(null, { status: 404 });
+          const body = (await req.json().catch(() => null)) as {
+            path?: unknown;
+            title?: unknown;
+            format?: unknown;
+            scope?: unknown;
+            classification?: unknown;
+            status?: unknown;
+            content?: unknown;
+            sourceRef?: unknown;
+            sourcePath?: unknown;
+            createdBy?: unknown;
+          } | null;
+          if (!body || typeof body.path !== "string" || typeof body.content !== "string") {
+            return json({ error: "path and content required" }, 400);
+          }
+          const format = (typeof body.format === "string" ? body.format : "markdown") as KnowledgeFormat;
+          if (!["markdown", "json", "csv"].includes(format)) {
+            return json({ error: "invalid format" }, 400);
+          }
+          try {
+            const doc = upsertKnowledgeDocument(deps.db, {
+              serverUuid: profile.uuid,
+              serverId: profile.serverId || profile.uuid,
+              path: body.path,
+              title: typeof body.title === "string" ? body.title : body.path,
+              format,
+              scope: (typeof body.scope === "string" ? body.scope : "notes") as KnowledgeScope,
+              classification: (typeof body.classification === "string"
+                ? body.classification
+                : "operator_internal") as KnowledgeClassification,
+              status: (typeof body.status === "string" ? body.status : "candidate") as KnowledgeStatus,
+              content: body.content,
+              sourceRef: typeof body.sourceRef === "string" ? body.sourceRef : null,
+              sourcePath: typeof body.sourcePath === "string" ? body.sourcePath : null,
+              createdBy: typeof body.createdBy === "string" ? body.createdBy : "operator",
+            });
+            return json({ data: doc }, 201);
+          } catch (e) {
+            return json({ error: String((e as Error).message || e) }, 400);
+          }
+        },
+      },
+      "/servers/:uuid/knowledge/search": {
+        GET: (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const url = new URL(req.url);
+          const q = url.searchParams.get("q") || "";
+          const scope = url.searchParams.get("scope") as KnowledgeScope | null;
+          const maxResults = url.searchParams.get("maxResults") ? Number(url.searchParams.get("maxResults")) : undefined;
+          const maxChars = url.searchParams.get("maxChars") ? Number(url.searchParams.get("maxChars")) : undefined;
+          return json({
+            data: searchKnowledge(deps.db, req.params.uuid, q, {
+              scope: scope || undefined,
+              includeCandidates: url.searchParams.get("includeCandidates") === "1",
+              includeSensitive: url.searchParams.get("includeSensitive") === "1",
+              includeArchived: url.searchParams.get("includeArchived") === "1",
+              maxResults: Number.isFinite(maxResults) ? maxResults : undefined,
+              maxChars: Number.isFinite(maxChars) ? maxChars : undefined,
+            }),
+          });
+        },
+      },
+      "/servers/:uuid/knowledge/claims": {
+        GET: (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const url = new URL(req.url);
+          const docId = url.searchParams.get("docId") || undefined;
+          return json({ data: listKnowledgeClaims(deps.db, req.params.uuid, docId) });
+        },
+      },
+      "/servers/:uuid/knowledge/claims/:claimId/review": {
+        POST: async (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const claimId = Number(req.params.claimId);
+          if (!Number.isInteger(claimId) || claimId <= 0) return json({ error: "invalid claimId" }, 400);
+          const body = (await req.json().catch(() => null)) as { status?: unknown } | null;
+          const status = body?.status as KnowledgeClaimStatus | undefined;
+          if (!status || !["verified", "rejected", "candidate"].includes(status)) {
+            return json({ error: "status must be verified, rejected, or candidate" }, 400);
+          }
+          const updated = reviewKnowledgeClaim(deps.db, req.params.uuid, claimId, status);
+          return updated ? json({ data: updated }) : new Response(null, { status: 404 });
+        },
+      },
+      "/servers/:uuid/knowledge/ops-log": {
+        POST: async (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const ws = getWorkspace(deps.db, req.params.uuid);
+          if (!ws) return json({ error: "workspace not configured" }, 404);
+          const body = (await req.json().catch(() => null)) as {
+            action?: unknown;
+            summary?: unknown;
+            actor?: unknown;
+          } | null;
+          if (!body || typeof body.action !== "string" || typeof body.summary !== "string") {
+            return json({ error: "action and summary required" }, 400);
+          }
+          const line = appendOpsLog(ws.path, {
+            action: body.action,
+            summary: body.summary,
+            actor: typeof body.actor === "string" ? body.actor : "operator",
+          });
+          return json({ data: { line } }, 201);
+        },
+      },
+      "/servers/:uuid/knowledge/:docId/status": {
+        POST: async (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const body = (await req.json().catch(() => null)) as { status?: unknown; actor?: unknown } | null;
+          const status = body?.status as KnowledgeStatus | undefined;
+          if (!status || !["candidate", "reviewed", "published", "archived"].includes(status)) {
+            return json({ error: "invalid status" }, 400);
+          }
+          const ws = getWorkspace(deps.db, req.params.uuid);
+          try {
+            const doc = transitionKnowledgeStatus(deps.db, req.params.uuid, req.params.docId, status, {
+              workspacePath: ws?.path,
+              actor: typeof body?.actor === "string" ? body.actor : "operator",
+            });
+            return json({ data: doc });
+          } catch (e) {
+            const msg = String((e as Error).message || e);
+            return json({ error: msg }, msg.includes("not found") ? 404 : 409);
+          }
+        },
+      },
+      "/servers/:uuid/knowledge/:docId": {
+        GET: (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const doc = getKnowledgeDocument(deps.db, req.params.uuid, req.params.docId);
+          return doc ? json({ data: doc }) : new Response(null, { status: 404 });
+        },
+        DELETE: (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          return deleteKnowledgeDocument(deps.db, req.params.uuid, req.params.docId)
             ? new Response(null, { status: 204 })
             : new Response(null, { status: 404 });
         },
