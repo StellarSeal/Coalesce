@@ -306,6 +306,18 @@ export function listMessages(db: Db, sessionId: string, agentVisibleOnly = false
   return (db.query(sql).all(sessionId) as MessageRow[]).map(toMessage);
 }
 
+export function listRunMessages(
+  db: Db,
+  sessionId: string,
+  runId: string,
+  agentVisibleOnly = true
+): ChatMessage[] {
+  const sql = agentVisibleOnly
+    ? "SELECT * FROM chat_messages WHERE session_id = ? AND run_id = ? AND agent_visible = 1 ORDER BY id"
+    : "SELECT * FROM chat_messages WHERE session_id = ? AND run_id = ? ORDER BY id";
+  return (db.query(sql).all(sessionId, runId) as MessageRow[]).map(toMessage);
+}
+
 /** Compact support: hide messages up to (excluding) a message id from the agent. */
 export function markMessagesInvisible(db: Db, sessionId: string, upToExclusive: number): void {
   db.query(

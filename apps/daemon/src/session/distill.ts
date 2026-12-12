@@ -16,7 +16,7 @@
 
 import type { Db } from "../db";
 import type { ChatMessage, ExecutionStatus } from "@coalesce/shared";
-import { listMessages, getSession } from "../db/queries";
+import { listMessages, listRunMessages, getSession } from "../db/queries";
 import { TOOLS } from "../agent/tools";
 import { redact } from "../security/redact";
 
@@ -157,6 +157,8 @@ export function distillNote(messages: ChatMessage[], outcome: string): Distilled
 export interface DistillDeps {
   db: Db;
   sessionId: string;
+  /** Scope distillation to messages produced by this specific run when provided. */
+  runId?: string;
   /** How the turn ended, recorded in the note (succeeded | interrupted | ...). */
   outcome: string;
 }
@@ -168,11 +170,11 @@ export interface DistillDeps {
  * Callers invoke this once per run: `chat_runs` is the durable record that a
  * turn ended, so a replayed run does not double-write.
  */
-export function distillSession({ db, sessionId, outcome }: DistillDeps): DistilledNote | null {
+export function distillSession({ db, sessionId, runId, outcome }: DistillDeps): DistilledNote | null {
   const session = getSession(db, sessionId);
   if (!session) return null;
-  // Visible rows only: compacted history was already summarized away.
-  const messages = listMessages(db, sessionId, true);
+  // Prefer run-scoped visible rows so multi-turn sessions don't re-distill earlier turns.
+  const messages = runId ? listRunMessages(db, sessionId, runId, true) : listMessages(db, sessionId, true);
   const note = distillNote(messages, outcome);
   if (!note) return null;
 

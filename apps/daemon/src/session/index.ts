@@ -359,6 +359,7 @@ export async function runSessionTurn(
       const stopped = wasStopped(sessionId);
       const outcome = stopped ? "(stopped by operator)" : hitLimit ? "(stopped: tool iteration limit reached — try a narrower request)" : finalContent;
       if (stopped || hitLimit) {
+        runState = "interrupted";
         addMessage(db, sessionId, "assistant", packAssistant(outcome, []), true, runId);
       }
       updateContextTokens(db, sessionId, ctx.ws, ctx.uuid, provider.usage?.());
@@ -394,7 +395,7 @@ export async function runSessionTurn(
       // Distil the finished turn into durable knowledge for later sessions.
       // Reads only persisted rows, so a stopped or failed turn distils too.
       try {
-        distillSession({ db, sessionId, outcome: runState });
+        distillSession({ db, sessionId, runId, outcome: runState });
       } catch {
         // Distillation is a convenience, never a reason to fail a turn.
       }
