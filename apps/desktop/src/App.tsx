@@ -1,4 +1,4 @@
-import { memo, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { lazy, memo, Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import type { ServerProfile, ChatSession, ChatMessage, AgentCliInfo, AgentCurrent } from "@coalesce/shared";
 import {
   listServers,
@@ -48,27 +48,49 @@ import {
 import { runStartup, type StartupStage } from "./lib/startup";
 import { resolveActiveSession, needsGlobalModel, formatBoundAgentLabel } from "./lib/agentSelection";
 import { createRequestGuard } from "./lib/requestGuard";
-import { SettingsModal, applyPrefs, loadPrefs } from "./components/SettingsModal";
+import { applyPrefs, loadPrefs } from "./lib/prefs";
 import { Toast } from "./components/ui";
 import { Sidebar } from "./components/Sidebar";
 import { Transcript } from "./components/Transcript";
 import { Composer } from "./components/Composer";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
-import { SetupModal } from "./components/SetupModal";
-import { DocsViewerModal } from "./components/DocsViewerModal";
 import { BootSplash } from "./components/BootSplash";
 import { SessionTabs, type TileState } from "./components/SessionTabs";
 import { OnboardingWizard } from "./components/OnboardingWizard";
 import { AppShell } from "./components/AppShell";
 import { ApprovalInboxBanner } from "./components/ApprovalInboxBanner";
-import { OverviewView } from "./views/OverviewView";
-import { ConsoleView } from "./views/ConsoleView";
-import { ActivityView } from "./views/ActivityView";
-import { KnowledgeView } from "./views/KnowledgeView";
-import { FilesSftpView } from "./views/FilesSftpView";
-import { TasksView } from "./views/TasksView";
-import { ConnectionsView } from "./views/ConnectionsView";
 import type { AppViewId } from "./lib/navigation";
+
+const SettingsModal = lazy(() =>
+  import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
+);
+const SetupModal = lazy(() =>
+  import("./components/SetupModal").then((m) => ({ default: m.SetupModal }))
+);
+const DocsViewerModal = lazy(() =>
+  import("./components/DocsViewerModal").then((m) => ({ default: m.DocsViewerModal }))
+);
+const OverviewView = lazy(() =>
+  import("./views/OverviewView").then((m) => ({ default: m.OverviewView }))
+);
+const ConsoleView = lazy(() =>
+  import("./views/ConsoleView").then((m) => ({ default: m.ConsoleView }))
+);
+const ActivityView = lazy(() =>
+  import("./views/ActivityView").then((m) => ({ default: m.ActivityView }))
+);
+const KnowledgeView = lazy(() =>
+  import("./views/KnowledgeView").then((m) => ({ default: m.KnowledgeView }))
+);
+const FilesSftpView = lazy(() =>
+  import("./views/FilesSftpView").then((m) => ({ default: m.FilesSftpView }))
+);
+const TasksView = lazy(() =>
+  import("./views/TasksView").then((m) => ({ default: m.TasksView }))
+);
+const ConnectionsView = lazy(() =>
+  import("./views/ConnectionsView").then((m) => ({ default: m.ConnectionsView }))
+);
 
 /** Read-only side pane used when two sessions are tiled side-by-side. */
 const TilePane = memo(function TilePane({
@@ -1027,54 +1049,58 @@ export default function App() {
           </div>
         </div>
 
-        {activeView === "overview" ? (
-          <OverviewView
-            server={activeServer}
-            daemonOnline={daemonOnline}
-            setupDone={Boolean(workspaceInfo?.setup_done)}
-            onNavigate={setActiveView}
-          />
-        ) : activeView === "console" ? (
-          <ConsoleView daemonOnline={daemonOnline} />
-        ) : activeView === "activity" ? (
-          <ActivityView server={activeServer} />
-        ) : activeView === "knowledge" ? (
-          <KnowledgeView server={activeServer} />
-        ) : activeView === "files" ? (
-          <FilesSftpView
-            key={activeServer?.uuid ?? "none"}
-            server={activeServer}
-            onOpenDocs={() => setShowDocsModal(true)}
-            onOpenSetup={() => setShowSetupModal(true)}
-          />
-        ) : activeView === "tasks" ? (
-          <TasksView server={activeServer} />
-        ) : activeView === "connections" ? (
-          <ConnectionsView onAddPanel={() => setShowWizard(true)} />
-        ) : null}
+        <Suspense fallback={null}>
+          {activeView === "overview" ? (
+            <OverviewView
+              server={activeServer}
+              daemonOnline={daemonOnline}
+              setupDone={Boolean(workspaceInfo?.setup_done)}
+              onNavigate={setActiveView}
+            />
+          ) : activeView === "console" ? (
+            <ConsoleView daemonOnline={daemonOnline} />
+          ) : activeView === "activity" ? (
+            <ActivityView server={activeServer} />
+          ) : activeView === "knowledge" ? (
+            <KnowledgeView server={activeServer} />
+          ) : activeView === "files" ? (
+            <FilesSftpView
+              key={activeServer?.uuid ?? "none"}
+              server={activeServer}
+              onOpenDocs={handleOpenDocs}
+              onOpenSetup={handleOpenSetup}
+            />
+          ) : activeView === "tasks" ? (
+            <TasksView server={activeServer} />
+          ) : activeView === "connections" ? (
+            <ConnectionsView onAddPanel={() => setShowWizard(true)} />
+          ) : null}
+        </Suspense>
       </AppShell>
 
-      {showSetupModal && activeServer && (
-        <SetupModal
-          server={activeServer}
-          initialSetup={workspaceInfo?.setup}
-          onSave={handleSaveSetup}
-          onCancel={() => setShowSetupModal(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showSetupModal && activeServer && (
+          <SetupModal
+            server={activeServer}
+            initialSetup={workspaceInfo?.setup}
+            onSave={handleSaveSetup}
+            onCancel={() => setShowSetupModal(false)}
+          />
+        )}
 
-      {showDocsModal && activeServer && (
-        <DocsViewerModal
-          server={activeServer}
-          docs={workspaceInfo?.docs || []}
-          onClose={() => setShowDocsModal(false)}
-          onDocUpdated={() => refreshWorkspace(activeServer.uuid)}
-        />
-      )}
+        {showDocsModal && activeServer && (
+          <DocsViewerModal
+            server={activeServer}
+            docs={workspaceInfo?.docs || []}
+            onClose={() => setShowDocsModal(false)}
+            onDocUpdated={() => refreshWorkspace(activeServer.uuid)}
+          />
+        )}
 
-      {showSettings && (
-        <SettingsModal onClose={() => setShowSettings(false)} onContextSaved={(c) => setContextLimit(c.limit)} />
-      )}
+        {showSettings && (
+          <SettingsModal onClose={() => setShowSettings(false)} onContextSaved={(c) => setContextLimit(c.limit)} />
+        )}
+      </Suspense>
 
       {toast && <Toast message={toast} onClose={clearToast} />}
 

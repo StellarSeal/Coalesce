@@ -1,40 +1,9 @@
 import { useEffect, useState } from "react";
 import { getContextSettings, saveContextSettings, type ContextSettings } from "../lib/ipc";
+import { applyPrefs, DEFAULT_PREFS, loadPrefs, PREFS_KEY, type ClientPrefs } from "../lib/prefs";
 import { Modal } from "./ui";
 
-export interface ClientPrefs {
-  fontFamily: string;
-  fontSize: number;
-  accent: string;
-  bg: string;
-}
-
-export const DEFAULT_PREFS: ClientPrefs = {
-  fontFamily: "JetBrains Mono",
-  fontSize: 13,
-  accent: "#A17AFF",
-  bg: "#0a0a0a",
-};
-
-const KEY = "coalesce.prefs";
-
-export function loadPrefs(): ClientPrefs {
-  try {
-    return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
-  } catch {
-    return DEFAULT_PREFS;
-  }
-}
-
-/** Apply prefs as CSS custom properties — the stylesheet already reads these vars. */
-export function applyPrefs(p: ClientPrefs) {
-  const s = document.documentElement.style;
-  s.setProperty("--font-mono", `"${p.fontFamily.replace(/"/g, "")}", ui-monospace, Consolas, monospace`);
-  s.setProperty("--accent", p.accent);
-  s.setProperty("--accent-muted", `${p.accent}26`);
-  s.setProperty("--bg-app", p.bg);
-  document.body.style.fontSize = `${p.fontSize}px`;
-}
+export { applyPrefs, DEFAULT_PREFS, loadPrefs, type ClientPrefs };
 
 const FONTS = ["JetBrains Mono", "Cascadia Code", "Consolas", "Fira Code", "Segoe UI", "Inter", "system-ui"];
 
@@ -61,7 +30,7 @@ export function SettingsModal({
   };
 
   const save = async () => {
-    localStorage.setItem(KEY, JSON.stringify(prefs));
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
     if (ctx) {
       try {
         onContextSaved(await saveContextSettings(ctx));
