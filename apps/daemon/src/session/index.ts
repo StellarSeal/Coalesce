@@ -90,7 +90,35 @@ function unpackAssistant(content: string): { text: string | null; toolCalls: unk
   }
 }
 
-function historyToProviderMessages(db: Db, sessionId: string): LoopMessage[] {
+const SUMMARY_PREFIX = "# Conversation Summary\n\n";
+const ACK_PREFIX = "Your context was compacted.";
+
+/** Move the latest compaction summary + ack pair to the front while preserving order. */
+function moveSummaryPairFirst<T extends { role: string; content?: unknown }>(items: T[]): T[] {
+  let summaryIdx = -1;
+  for (let i = items.length - 2; i >= 0; i--) {
+    const a = items[i];
+    const b = items[i + 1];
+    if (
+      a.role === "user" &&
+      typeof a.content === "string" &&
+      a.content.startsWith(SUMMARY_PREFIX) &&
+      b.role === "assistant" &&
+      typeof b.content === "string" &&
+      b.content.startsWith(ACK_PREFIX)
+    ) {
+      summaryIdx = i;
+      break;
+    }
+  }
+  if (summaryIdx <= 0) return items;
+  const copy = items.slice();
+  const pair = copy.splice(summaryIdx, 2);
+  copy.unshift(...pair);
+  return copy;
+}
+
+export function historyToProviderMessages(db: Db, sessionId: string): LoopMessage[] {
   const rows = db.query('SELECT run_id FROM chat_messages WHERE session_id = ? AND agent_visible = 1 ORDER BY id').all(sessionId) as { run_id: string | null }[];
   const messages = listMessages(db, sessionId, true).map((m) => {
     if (m.role === "assistant") {
@@ -139,7 +167,10 @@ function historyToProviderMessages(db: Db, sessionId: string): LoopMessage[] {
       ordered.push(messages[result]);
     }
   });
-  return ordered;
+  // Auto-compaction appends the summary + ack AFTER the retained latest turn so
+  // durable IDs stay append-only. Replay that pair first so chronology is:
+  // older summary -> ack -> retained turn -> new prompt.
+  return moveSummaryPairFirst(ordered);
 }
 
 // --- system prompt: setup + docs lookup + memories ("always look-up before performing a task") ---
@@ -239,16 +270,41 @@ export async function compactSession(deps: SessionDeps, manual: boolean): Promis
   });
 }
 
+const COMPACTION_MAX_CHARS = 60_000;
+const COMPACTION_HEAD_CHARS = 10_000;
+const COMPACTION_OMISSION_MARKER = "\n\n[... older middle messages omitted ...]\n\n";
+
+/**
+ * Bound compaction input while retaining both the opening goal and the most
+ * recent messages (avoiding silent loss of recent work past 60k chars).
+ */
+export function formatCompactionInput(formatted: string, maxChars = COMPACTION_MAX_CHARS): string {
+  if (formatted.length <= maxChars) return formatted;
+  const available = Math.max(0, maxChars - COMPACTION_OMISSION_MARKER.length);
+  const head = Math.min(maxChars === COMPACTION_MAX_CHARS ? COMPACTION_HEAD_CHARS : Math.floor(available / 6), available);
+  const tail = available - head;
+  return `${formatted.slice(0, head)}${COMPACTION_OMISSION_MARKER}${tail > 0 ? formatted.slice(-tail) : ""}`;
+}
+
 async function compactSessionCore(deps: SessionDeps, manual: boolean): Promise<string> {
   const { db, provider, sessionId } = deps;
   reconcileInterruptedToolCalls(db, sessionId);
   const visible = listMessages(db, sessionId, true);
   if (visible.length < 2) return "nothing to compact";
-  const formatted = visible.map((m) => `${m.role}: ${m.content}`).join("\n\n");
+
+  // Compute cutoff BEFORE summarizing so we only spend budget on messages being hidden.
+  // Keeping from the most recent user message onward preserves tool-call/result pairs intact.
+  const lastUser = [...visible].reverse().find((m) => m.role === "user");
+  const cutoff = manual || !lastUser ? visible[visible.length - 1].id + 1 : lastUser.id;
+  const toSummarize = moveSummaryPairFirst(visible.filter((m) => m.id < cutoff));
+  if (toSummarize.length === 0) return "nothing to compact";
+
+  const formatted = toSummarize.map((m) => `${m.role}: ${m.content}`).join("\n\n");
+  const bounded = formatCompactionInput(formatted);
   const summaryMsg = await provider.chat([
     {
       role: "system",
-      content: `Conversation history to summarize:\n\n${formatted.slice(0, 60000)}`,
+      content: `Conversation history to summarize:\n\n${bounded}`,
     },
     {
       role: "user",
@@ -259,9 +315,6 @@ async function compactSessionCore(deps: SessionDeps, manual: boolean): Promise<s
   const summaryText = String((summaryMsg as { content?: unknown }).content ?? "").trim();
   if (!summaryText) throw new Error("compaction produced empty summary");
 
-  // Hide everything before the most recent user message (current prompt survives — goose behavior).
-  const lastUser = [...visible].reverse().find((m) => m.role === "user");
-  const cutoff = manual || !lastUser ? visible[visible.length - 1].id + 1 : lastUser.id;
   markMessagesInvisible(db, sessionId, cutoff);
 
   addMessage(db, sessionId, "user", `# Conversation Summary\n\n${summaryText}`);
@@ -306,8 +359,8 @@ export async function runSessionTurn(
       // Same number the UI shows (stored, provider usage preferred) — or the estimate if higher.
       const ctxNow = Math.max(getSession(db, sessionId)?.contextTokens ?? 0, estimateContext(db, sessionId, ctx.ws, ctx.uuid));
       if (cs.autoCompact && ctxNow >= cs.threshold * cs.limit) {
-        await compactSessionCore(deps, false);
-        compacted = true;
+        const result = await compactSessionCore(deps, false);
+        compacted = result !== "nothing to compact";
       }
       addMessage(db, sessionId, "user", userMessage, true, runId);
       emitAgentEvent({ type: "agent:task_start", taskId: sessionId, serverUuid: ctx.uuid, prompt: userMessage, runId });
