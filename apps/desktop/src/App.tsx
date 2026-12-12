@@ -746,6 +746,7 @@ export default function App() {
           }}
         >
           <Sidebar
+            contextual
             servers={servers}
             activeServer={activeServer}
             onSelectServer={setActiveServer}

@@ -384,11 +384,6 @@
   }
 }
 
-.setup-hub-card {
-  max-height: 90dvh;
-  overflow-y: auto;
-}
-
 @media (max-width: 799px) {
   .shell-root {
     grid-template-columns: minmax(0, 1fr);
@@ -420,12 +415,67 @@
     padding: var(--s-4);
   }
   .sidebar {
-    width: 220px;
-    min-width: 180px;
+    width: 168px;
+    min-width: 140px;
   }
 }
 
 .setup-hub-card {
   max-height: 90dvh;
   overflow-y: auto;
+}
+
+/* Contextual Agent Conversations sidebar */
+.contextual-sidebar {
+  width: 244px;
+  min-width: 200px;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-subtle);
+}
+
+.contextual-sidebar--collapsed {
+  width: 44px;
+  min-width: 44px;
+}
+
+.contextual-sidebar--collapsed .sidebar-header {
+  justify-content: center;
+  padding: 12px 4px;
+}
+
+.sidebar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+}
+
+.sidebar-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+.sidebar-row-action {
+  flex-shrink: 0;
+  min-width: 26px;
+  min-height: 26px;
+  border-radius: var(--radius-xs);
+  color: var(--text-dim);
+  border: 1px solid transparent;
+  font-size: 12px;
+}
+
+.sidebar-row-action:hover {
+  color: var(--text-main);
+  border-color: var(--border-subtle);
+  background: var(--bg-hover);
 }

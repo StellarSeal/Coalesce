@@ -227,14 +227,15 @@ describe("Composer, Sidebar, and CSS tokens", () => {
         manageBtn.click();
       });
 
-      const row = Array.from(container.querySelectorAll(".sidebar-item")).find((el) =>
+      const rowBtn = Array.from(container.querySelectorAll("button.sidebar-row-main")).find((el) =>
         el.textContent?.includes("First chat")
-      ) as HTMLElement;
-      expect(row).toBeDefined();
+      ) as HTMLButtonElement;
+      expect(rowBtn).toBeDefined();
       await act(async () => {
-        row.click();
+        rowBtn.click();
       });
       const checkbox = container.querySelector("input[type='checkbox']") as HTMLInputElement;
+      expect(checkbox.getAttribute("aria-label")).toBe("Select First chat");
       expect(checkbox.checked).toBe(true);
     } finally {
       await act(async () => root.unmount());
