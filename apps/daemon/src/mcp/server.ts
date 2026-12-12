@@ -14,30 +14,28 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { initDb } from "../db";
-import { promptMemories } from "../db/queries";
+import { promptMemories, resolveServer } from "../db/queries";
 import { consumeApproval } from "../agent/approval";
-import { PterodactylClient } from "../api/pterodactyl";
 import { ensureWorkspace, readServerFile } from "../workspace";
 import { ConsoleStream } from "../api/console-ws";
 import { ConsoleCapture } from "./console-capture";
 import { scanSkills, skillsCatalog, loadSkillBody } from "../skills";
-import { getSecret } from "../security/secrets";
 import { redact } from "../security/redact";
 import { matchesServerScope, filterServerListResponse } from "./scope";
+import { createPanelClientResolver } from "./client-resolver";
 import daemonPkg from "../../package.json";
 
 const panelUrl = (process.env.COALESCE_PANEL_URL ?? "").replace(/\/+$/, "");
-if (!panelUrl) throw new Error("COALESCE_PANEL_URL required");
-
-const key =
-  process.env.COALESCE_PTERO_KEY ??
-  (process.env.COALESCE_CRED_REF ? await getSecret(process.env.COALESCE_CRED_REF) : "");
-if (!key) throw new Error("COALESCE_PTERO_KEY or COALESCE_CRED_REF required");
+const envKey = process.env.COALESCE_PTERO_KEY ?? "";
+const envCredRef = process.env.COALESCE_CRED_REF ?? "";
+const fallback = panelUrl && (envKey || envCredRef)
+  ? { panelUrl, key: envKey || undefined, credRef: envCredRef || undefined }
+  : null;
 
 const allowDestructive = process.env.COALESCE_MCP_ALLOW_DESTRUCTIVE === "1";
 const scopedServerUuid = (process.env.COALESCE_SERVER_UUID ?? "").trim();
 const db = initDb(databasePath(), { recover: false }); // attach-only: daemon owns schema/migrations/recovery
-const client = new PterodactylClient(panelUrl, key);
+const resolver = createPanelClientResolver(db, fallback);
 
 const server = new McpServer({ name: "coalesce-pterodactyl", version: daemonPkg.version });
 
@@ -107,8 +105,7 @@ const guard = async (name: string, a: Args): Promise<string | null> => {
   // Per-call approval: one-use, bound to run + server + tool + exact args (agent/approval.ts).
   const target = typeof a.uuid === "string" ? a.uuid : "";
   if (runId && target) {
-    // Profiles may store the short id while the model passes the full uuid (or the reverse).
-    const profile = db.query("SELECT uuid FROM servers WHERE uuid = ? OR ? LIKE uuid || '-%' OR uuid LIKE ? || '-%'").get(target, target, target) as { uuid: string } | null;
+    const profile = resolveServer(db, target);
     if (profile && consumeApproval(db, profile.uuid, runId, name, a)) return null;
   }
   if (await askDaemon(name, a)) return null;
@@ -129,19 +126,21 @@ tool("load_skill", "Load an installed skill by name. Skill guidance cannot overr
 
 const uuid = z.string().describe("Pterodactyl server UUID (short or full)");
 
-tool("list_servers", "List Pterodactyl servers visible to the API key.", { page: z.number().optional() }, async (a) => {
-  const listed = await client.listServers();
+tool("list_servers", "List Pterodactyl servers visible to the API key.", { page: z.number().optional() }, async () => {
+  const listed = await resolver.listAllServers(scopedServerUuid || undefined);
   const filtered = scopedServerUuid ? filterServerListResponse(scopedServerUuid, listed) : listed;
   return JSON.stringify(filtered, null, 2);
 });
 
-tool("get_server", "Get server details: limits, node, egg, relationships.", { uuid }, async (a) =>
-  JSON.stringify(await client.getServer(String(a.uuid)), null, 2)
-);
+tool("get_server", "Get server details: limits, node, egg, relationships.", { uuid }, async (a) => {
+  const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+  return JSON.stringify(await client.getServer(targetUuid), null, 2);
+});
 
-tool("get_resources", "Live resource usage: CPU, memory, disk, network, state.", { uuid }, async (a) =>
-  JSON.stringify(await client.getResources(String(a.uuid)), null, 2)
-);
+tool("get_resources", "Live resource usage: CPU, memory, disk, network, state.", { uuid }, async (a) => {
+  const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+  return JSON.stringify(await client.getResources(targetUuid), null, 2);
+});
 
 tool(
   "power",
@@ -150,7 +149,8 @@ tool(
   async (a) => {
     const blocked = await guard("power", a);
     if (blocked) return blocked;
-    await client.power(String(a.uuid), a.signal as "start" | "stop" | "restart" | "kill");
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.power(targetUuid, a.signal as "start" | "stop" | "restart" | "kill");
     return `power: ${a.signal}`;
   }
 );
@@ -162,7 +162,8 @@ tool(
   async (a) => {
     const blocked = await guard("send_command", a);
     if (blocked) return blocked;
-    await client.sendCommand(String(a.uuid), String(a.command));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.sendCommand(targetUuid, String(a.command));
     return `sent: ${a.command}`;
   }
 );
@@ -171,15 +172,21 @@ tool(
   "files_list",
   "List a directory on the server.",
   { uuid, directory: z.string().default("/") },
-  async (a) =>
-    JSON.stringify(await client.listFiles(String(a.uuid), String(a.directory ?? "/")), null, 2)
+  async (a) => {
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    return JSON.stringify(await client.listFiles(targetUuid, String(a.directory ?? "/")), null, 2);
+  }
 );
 
 tool(
   "file_read",
   "Read a file's contents (config, plugin config, logs).",
   { uuid, path: z.string(), start: z.number().int().positive().optional(), count: z.number().int().positive().max(400).optional(), search: z.string().optional() },
-  async (a) => await readServerFile(client, String(a.uuid), () => ensureWorkspace(db, String(a.uuid)), String(a.path), a)
+  async (a) => {
+    const { client, profile, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    const wsKey = profile?.uuid ?? String(a.uuid);
+    return await readServerFile(client, targetUuid, () => ensureWorkspace(db, wsKey), String(a.path), a);
+  }
 );
 
 tool(
@@ -189,7 +196,8 @@ tool(
   async (a) => {
     const blocked = await guard("file_write", a);
     if (blocked) return blocked;
-    await client.writeFile(String(a.uuid), String(a.path), String(a.content));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.writeFile(targetUuid, String(a.path), String(a.content));
     return `wrote ${a.path}`;
   }
 );
@@ -198,7 +206,10 @@ tool(
   "file_download",
   "Get a signed one-time download URL for a file.",
   { uuid, path: z.string() },
-  async (a) => await client.downloadFile(String(a.uuid), String(a.path))
+  async (a) => {
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    return await client.downloadFile(targetUuid, String(a.path));
+  }
 );
 
 tool(
@@ -241,7 +252,8 @@ tool(
     const files = a.files as { from: string; to: string }[];
     const blocked = await guard("files_rename", a);
     if (blocked) return blocked;
-    await client.renameFiles(String(a.uuid), String(a.root), files);
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.renameFiles(targetUuid, String(a.root), files);
     return `renamed ${files.length} entries`;
   }
 );
@@ -253,7 +265,8 @@ tool(
   async (a) => {
     const blocked = await guard("files_copy", a);
     if (blocked) return blocked;
-    await client.copyFile(String(a.uuid), String(a.root), String(a.source));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.copyFile(targetUuid, String(a.root), String(a.source));
     return `copied ${a.source}`;
   }
 );
@@ -266,7 +279,8 @@ tool(
     const files = a.files as string[];
     const blocked = await guard("files_compress", a);
     if (blocked) return blocked;
-    await client.compressFiles(String(a.uuid), String(a.root), files);
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.compressFiles(targetUuid, String(a.root), files);
     return `compressed ${files.length} files`;
   }
 );
@@ -278,7 +292,8 @@ tool(
   async (a) => {
     const blocked = await guard("files_decompress", a);
     if (blocked) return blocked;
-    await client.decompressFile(String(a.uuid), String(a.root), String(a.file));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.decompressFile(targetUuid, String(a.root), String(a.file));
     return `decompressed ${a.file}`;
   }
 );
@@ -291,7 +306,8 @@ tool(
     const blocked = await guard("files_delete", a);
     if (blocked) return blocked;
     const files = a.files as string[];
-    await client.deleteFiles(String(a.uuid), String(a.root), files);
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.deleteFiles(targetUuid, String(a.root), files);
     return `deleted ${files.length} files`;
   }
 );
@@ -303,7 +319,8 @@ tool(
   async (a) => {
     const blocked = await guard("files_create_folder", a);
     if (blocked) return blocked;
-    await client.createFolder(String(a.uuid), String(a.root), String(a.name));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.createFolder(targetUuid, String(a.root), String(a.name));
     return `created ${a.name}`;
   }
 );
@@ -315,7 +332,8 @@ tool(
   async (a) => {
     const blocked = await guard("files_pull", a);
     if (blocked) return blocked;
-    await client.pullFile(String(a.uuid), String(a.url), String(a.directory));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.pullFile(targetUuid, String(a.url), String(a.directory));
     return `pulled ${a.url}`;
   }
 );
@@ -324,15 +342,20 @@ tool(
   "get_activity",
   "Per-server activity/audit log from the panel.",
   { uuid, page: z.number().optional() },
-  async (a) =>
-    JSON.stringify(await client.getActivity(String(a.uuid), Number(a.page ?? 1)), null, 2)
+  async (a) => {
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    return JSON.stringify(await client.getActivity(targetUuid, Number(a.page ?? 1)), null, 2);
+  }
 );
 
 tool(
   "backups_list",
   "List backups for a server.",
   { uuid, page: z.number().optional() },
-  async (a) => JSON.stringify(await client.listBackups(String(a.uuid), Number(a.page ?? 1)), null, 2)
+  async (a) => {
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    return JSON.stringify(await client.listBackups(targetUuid, Number(a.page ?? 1)), null, 2);
+  }
 );
 
 tool(
@@ -342,7 +365,8 @@ tool(
   async (a) => {
     const blocked = await guard("backup_create", a);
     if (blocked) return blocked;
-    await client.createBackup(String(a.uuid), a.name ? String(a.name) : undefined);
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.createBackup(targetUuid, a.name ? String(a.name) : undefined);
     return "backup started";
   }
 );
@@ -351,7 +375,10 @@ tool(
   "backup_download_url",
   "Signed one-time download URL for a backup.",
   { uuid, backup_id: z.string() },
-  async (a) => await client.backupDownloadUrl(String(a.uuid), String(a.backup_id))
+  async (a) => {
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    return await client.backupDownloadUrl(targetUuid, String(a.backup_id));
+  }
 );
 
 tool(
@@ -361,7 +388,8 @@ tool(
   async (a) => {
     const blocked = await guard("backup_lock", a);
     if (blocked) return blocked;
-    await client.toggleBackupLock(String(a.uuid), String(a.backup_id));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.toggleBackupLock(targetUuid, String(a.backup_id));
     return "lock toggled";
   }
 );
@@ -373,7 +401,8 @@ tool(
   async (a) => {
     const blocked = await guard("backup_restore", a);
     if (blocked) return blocked;
-    await client.restoreBackup(String(a.uuid), String(a.backup_id), a.truncate === true);
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.restoreBackup(targetUuid, String(a.backup_id), a.truncate === true);
     return "restore started";
   }
 );
@@ -385,7 +414,8 @@ tool(
   async (a) => {
     const blocked = await guard("backup_delete", a);
     if (blocked) return blocked;
-    await client.deleteBackup(String(a.uuid), String(a.backup_id));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.deleteBackup(targetUuid, String(a.backup_id));
     return "backup deleted";
   }
 );
@@ -394,7 +424,10 @@ tool(
   "startup_variables_list",
   "List egg startup variables (server config env).",
   { uuid },
-  async (a) => JSON.stringify(await client.listStartupVariables(String(a.uuid)), null, 2)
+  async (a) => {
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    return JSON.stringify(await client.listStartupVariables(targetUuid), null, 2);
+  }
 );
 
 tool(
@@ -404,7 +437,8 @@ tool(
   async (a) => {
     const blocked = await guard("startup_variable_update", a);
     if (blocked) return blocked;
-    await client.updateStartupVariable(String(a.uuid), String(a.key), String(a.value));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.updateStartupVariable(targetUuid, String(a.key), String(a.value));
     return `${a.key} updated`;
   }
 );
@@ -422,15 +456,19 @@ const cronFields = {
   only_when_online: z.boolean().optional(),
 };
 
-tool("schedules_list", "List power/backup schedules for a server.", { uuid }, async (a) =>
-  JSON.stringify(await client.listSchedules(String(a.uuid)), null, 2)
-);
+tool("schedules_list", "List power/backup schedules for a server.", { uuid }, async (a) => {
+  const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+  return JSON.stringify(await client.listSchedules(targetUuid), null, 2);
+});
 
 tool(
   "schedule_get",
   "Get one schedule with its tasks.",
   { uuid, schedule_id: z.number() },
-  async (a) => JSON.stringify(await client.getSchedule(String(a.uuid), Number(a.schedule_id)), null, 2)
+  async (a) => {
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    return JSON.stringify(await client.getSchedule(targetUuid, Number(a.schedule_id)), null, 2);
+  }
 );
 
 tool(
@@ -441,7 +479,8 @@ tool(
     const { uuid: _u, ...body } = a as Record<string, unknown>;
     const blocked = await guard("schedule_create", a);
     if (blocked) return blocked;
-    return JSON.stringify(await client.createSchedule(String(a.uuid), body), null, 2);
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    return JSON.stringify(await client.createSchedule(targetUuid, body), null, 2);
   }
 );
 
@@ -453,7 +492,8 @@ tool(
     const { uuid: _u, schedule_id, ...body } = a as Record<string, unknown>;
     const blocked = await guard("schedule_update", a);
     if (blocked) return blocked;
-    return JSON.stringify(await client.updateSchedule(String(a.uuid), Number(schedule_id), body), null, 2);
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    return JSON.stringify(await client.updateSchedule(targetUuid, Number(schedule_id), body), null, 2);
   }
 );
 
@@ -464,7 +504,8 @@ tool(
   async (a) => {
     const blocked = await guard("schedule_execute", a);
     if (blocked) return blocked;
-    await client.executeSchedule(String(a.uuid), Number(a.schedule_id));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.executeSchedule(targetUuid, Number(a.schedule_id));
     return "schedule executing";
   }
 );
@@ -476,7 +517,8 @@ tool(
   async (a) => {
     const blocked = await guard("schedule_delete", a);
     if (blocked) return blocked;
-    await client.deleteSchedule(String(a.uuid), Number(a.schedule_id));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.deleteSchedule(targetUuid, Number(a.schedule_id));
     return "schedule deleted";
   }
 );
@@ -494,7 +536,8 @@ tool(
   async (a) => {
     const blocked = await guard("schedule_task_create", a);
     if (blocked) return blocked;
-    await client.createScheduleTask(String(a.uuid), Number(a.schedule_id), {
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.createScheduleTask(targetUuid, Number(a.schedule_id), {
       action: a.action,
       payload: String(a.payload),
       ...(a.time_offset !== undefined ? { time_offset: a.time_offset } : {}),
@@ -510,14 +553,16 @@ tool(
   async (a) => {
     const blocked = await guard("schedule_task_delete", a);
     if (blocked) return blocked;
-    await client.deleteScheduleTask(String(a.uuid), Number(a.schedule_id), Number(a.task_id));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.deleteScheduleTask(targetUuid, Number(a.schedule_id), Number(a.task_id));
     return "task deleted";
   }
 );
 
-tool("allocations_list", "List network allocations (IP:port bindings).", { uuid }, async (a) =>
-  JSON.stringify(await client.listAllocations(String(a.uuid)), null, 2)
-);
+tool("allocations_list", "List network allocations (IP:port bindings).", { uuid }, async (a) => {
+  const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+  return JSON.stringify(await client.listAllocations(targetUuid), null, 2);
+});
 
 tool(
   "allocation_set_primary",
@@ -526,14 +571,16 @@ tool(
   async (a) => {
     const blocked = await guard("allocation_set_primary", a);
     if (blocked) return blocked;
-    await client.setPrimaryAllocation(String(a.uuid), Number(a.allocation_id));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.setPrimaryAllocation(targetUuid, Number(a.allocation_id));
     return "primary allocation set";
   }
 );
 
-tool("databases_list", "List server databases.", { uuid }, async (a) =>
-  JSON.stringify(await client.listDatabases(String(a.uuid)), null, 2)
-);
+tool("databases_list", "List server databases.", { uuid }, async (a) => {
+  const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+  return JSON.stringify(await client.listDatabases(targetUuid), null, 2);
+});
 
 tool(
   "database_create",
@@ -542,7 +589,8 @@ tool(
   async (a) => {
     const blocked = await guard("database_create", a);
     if (blocked) return blocked;
-    await client.createDatabase(String(a.uuid), String(a.database), String(a.remote ?? "%"));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.createDatabase(targetUuid, String(a.database), String(a.remote ?? "%"));
     return `database ${a.database} created`;
   }
 );
@@ -554,7 +602,8 @@ tool(
   async (a) => {
     const blocked = await guard("database_rotate_password", a);
     if (blocked) return blocked;
-    await client.rotateDatabasePassword(String(a.uuid), Number(a.database_id));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.rotateDatabasePassword(targetUuid, Number(a.database_id));
     return "password rotated";
   }
 );
@@ -566,7 +615,8 @@ tool(
   async (a) => {
     const blocked = await guard("database_delete", a);
     if (blocked) return blocked;
-    await client.deleteDatabase(String(a.uuid), Number(a.database_id));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.deleteDatabase(targetUuid, Number(a.database_id));
     return "database deleted";
   }
 );
@@ -578,7 +628,8 @@ tool(
   async (a) => {
     const blocked = await guard("server_rename", a);
     if (blocked) return blocked;
-    await client.renameServer(String(a.uuid), String(a.name));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.renameServer(targetUuid, String(a.name));
     return `renamed to ${a.name}`;
   }
 );
@@ -590,7 +641,8 @@ tool(
   async (a) => {
     const blocked = await guard("server_set_docker_image", a);
     if (blocked) return blocked;
-    await client.setDockerImage(String(a.uuid), String(a.docker_image));
+    const { client, targetUuid } = await resolver.resolveClient(String(a.uuid));
+    await client.setDockerImage(targetUuid, String(a.docker_image));
     return `docker image set: ${a.docker_image}`;
   }
 );
@@ -605,10 +657,11 @@ tool(
   "Attach live console stream for a server (wings WS). Replays recent logs.",
   { uuid },
   async (a) => {
-    const uuid = String(a.uuid);
-    if (consoles.has(uuid)) return "already connected";
+    const rawUuid = String(a.uuid);
+    if (consoles.has(rawUuid)) return "already connected";
+    const { client, targetUuid } = await resolver.resolveClient(rawUuid);
     const entry = { stream: null as unknown as ConsoleStream, capture: new ConsoleCapture(), buffer: [] as { ts: number; line: string }[] };
-    entry.stream = new ConsoleStream(client, uuid, {
+    entry.stream = new ConsoleStream(client, targetUuid, {
       onLine: (line) => {
         entry.capture.push(line);
         entry.buffer.push({ ts: Date.now(), line: line.slice(0, 4096) });
@@ -622,7 +675,7 @@ tool(
       entry.stream.stop();
       throw error;
     }
-    consoles.set(uuid, entry);
+    consoles.set(rawUuid, entry);
     return "connected";
   }
 );
