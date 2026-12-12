@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="960" height="260" viewBox="0 0 960 260"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Coalesce — Knowledge and Swarm Pipeline</title>
+  <desc id="desc">
+    Server snapshots feed seven read-only discovery shards.
+    Redacted candidate drafts undergo evidence auditing and deduplication.
+    Operator approval records the decision in the operations log before
+    publication to the searchable knowledge bank.
+  </desc>
+
+  <defs>
+    <style>
+      .heading {
+        font-family: Inter, "Segoe UI", Arial, sans-serif;
+        font-size: 16px;
+        font-weight: 600;
+        fill: #F4F3FA;
+      }
+      .detail {
+        font-family: "JetBrains Mono", Consolas, "Liberation Mono", monospace;
+        font-size: 12px;
+        fill: #B8B5C7;
+      }
+      .step {
+        font-family: "JetBrains Mono", Consolas, "Liberation Mono", monospace;
+        font-size: 12px;
+        font-weight: 600;
+        text-anchor: middle;
+      }
+      .label {
+        font-family: "JetBrains Mono", Consolas, "Liberation Mono", monospace;
+        font-size: 11px;
+        fill: #B8B5C7;
+        text-anchor: middle;
+      }
+      .node {
+        fill: #15151D;
+        stroke: #39394A;
+        stroke-width: 1;
+      }
+      .wire {
+        fill: none;
+        stroke: #666579;
+        stroke-width: 1.5;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+    </style>
+
+    <marker id="arrow" viewBox="0 0 8 8"
+            refX="7" refY="4" markerWidth="7" markerHeight="7"
+            orient="auto">
+      <path d="M1 1 7 4 1 7" fill="none" stroke="#858399"
+            stroke-width="1.4" stroke-linecap="round"
+            stroke-linejoin="round"/>
+    </marker>
+
+    <marker id="green-arrow" viewBox="0 0 8 8"
+            refX="7" refY="4" markerWidth="7" markerHeight="7"
+            orient="auto">
+      <path d="M1 1 7 4 1 7" fill="none" stroke="#64E5B4"
+            stroke-width="1.4" stroke-linecap="round"
+            stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="960" height="260" rx="16" fill="#0B0B10"/>
+  <rect x=".5" y=".5" width="959" height="259" rx="15.5"
+        fill="none" stroke="#272733"/>
+
+  <!-- Acquisition and discovery -->
+  <path d="M264 64H360" class="wire" marker-end="url(#arrow)"/>
+  <text x="314" y="51" class="label">inspect</text>
+
+  <path d="M596 64H692" class="wire" marker-end="url(#arrow)"/>
+  <text x="646" y="51" class="label">draft</text>
+
+  <!-- Transition to review -->
+  <path d="M812 104V152" class="wire" marker-end="url(#arrow)"/>
+  <text x="854" y="133" class="label">audit</text>
+
+  <!-- Evidence and publication -->
+  <path d="M696 196H600" class="wire" marker-end="url(#arrow)"/>
+  <text x="646" y="183" class="label">review</text>
+
+  <path d="M364 196H268" class="wire"
+        style="stroke:#64E5B4"
+        marker-end="url(#green-arrow)"/>
+  <text x="314" y="183" class="label" style="fill:#64E5B4">publish</text>
+
+  <!-- 01 · Snapshot -->
+  <g transform="translate(32 24)">
+    <rect width="232" height="80" rx="12" class="node"/>
+    <rect x="16" y="24" width="32" height="32" rx="8"
+          fill="#14283D" stroke="#29435B"/>
+    <text x="32" y="44" class="step" fill="#80CBFF">01</text>
+    <text x="62" y="34" class="heading">Server Snapshot</text>
+    <text x="62" y="55" class="detail">SFTP / API</text>
+  </g>
+
+  <!-- 02 · Discovery -->
+  <g transform="translate(364 24)">
+    <rect width="232" height="80" rx="12"
+          fill="#1E192E" stroke="#A17AFF" stroke-width="1.5"/>
+    <rect x="16" y="24" width="32" height="32" rx="8"
+          fill="#30254B" stroke="#5735AB"/>
+    <text x="32" y="44" class="step" fill="#C4A7FF">02</text>
+    <text x="62" y="34" class="heading">Discovery Swarm</text>
+    <text x="62" y="55" class="detail">7 read-only shards</text>
+  </g>
+
+  <!-- 03 · Candidates -->
+  <g transform="translate(696 24)">
+    <rect width="232" height="80" rx="12" class="node"/>
+    <rect x="16" y="24" width="32" height="32" rx="8"
+          fill="#30254B" stroke="#49366B"/>
+    <text x="32" y="44" class="step" fill="#C4A7FF">03</text>
+    <text x="62" y="34" class="heading">Candidate Drafts</text>
+    <text x="62" y="55" class="detail">Redacted + Salt</text>
+  </g>
+
+  <!-- 04 · Evidence -->
+  <g transform="translate(696 156)">
+    <rect width="232" height="80" rx="12" class="node"/>
+    <rect x="16" y="24" width="32" height="32" rx="8"
+          fill="#14283D" stroke="#29435B"/>
+    <text x="32" y="44" class="step" fill="#80CBFF">04</text>
+    <text x="62" y="34" class="heading">Evidence Audit</text>
+    <text x="62" y="55" class="detail">Claims + Dedupe</text>
+  </g>
+
+  <!-- 05 · Human review -->
+  <g transform="translate(364 156)">
+    <rect width="232" height="80" rx="12"
+          fill="#211D18" stroke="#8A6838" stroke-width="1.2"/>
+    <rect x="16" y="24" width="32" height="32" rx="8"
+          fill="#302616" stroke="#70532B"/>
+    <text x="32" y="44" class="step" fill="#F7C66A">05</text>
+    <text x="62" y="34" class="heading">Operator Review</text>
+    <text x="62" y="55" class="detail">Approve + ops-log</text>
+  </g>
+
+  <!-- 06 · Published knowledge -->
+  <g transform="translate(32 156)">
+    <rect width="232" height="80" rx="12"
+          fill="#12221F" stroke="#397D67" stroke-width="1.2"/>
+    <rect x="16" y="24" width="32" height="32" rx="8"
+          fill="#112B25" stroke="#326854"/>
+    <text x="32" y="44" class="step" fill="#64E5B4">06</text>
+    <text x="62" y="34" class="heading">Knowledge Bank</text>
+    <text x="62" y="55" class="detail">FTS5 + MCP</text>
+  </g>
+</svg>

@@ -1,184 +1,174 @@
 <div align="center">
-  <img src="public/images/logo.png" alt="Coalesce Logo" width="460" />
+  <br />
+  <img src="public/images/logo.png" alt="Coalesce Logo" width="340" />
   <h1>Coalesce</h1>
-  <p><strong>Autonomous AI Minecraft Server Engineering &amp; Operations Agent</strong></p>
+  <p><strong>Local operations console and harness bridge for Pterodactyl Minecraft servers</strong></p>
 
-  [![Version](https://img.shields.io/badge/Version-2026.11--alpha.02-8a63d2?style=flat-square)](https://github.com/StellarSeal/Coalesce/releases)
-  [![Releases](https://img.shields.io/badge/Downloads-Releases-2ea44f?style=flat-square)](https://github.com/StellarSeal/Coalesce/releases)
-  [![Platform](https://img.shields.io/badge/Platform-Windows_%7C_macOS_(experimental)-0078d4?style=flat-square)](#platform-support)
-  [![Desktop](https://img.shields.io/badge/Desktop-Tauri_v2_%7C_React-24c8db?style=flat-square)](apps/desktop)
-  [![Daemon](https://img.shields.io/badge/Daemon-Bun_%7C_TypeScript-fbf0df?style=flat-square)](apps/daemon)
-  [![Database](https://img.shields.io/badge/Memory-SQLite_WAL-003b57?style=flat-square)](apps/daemon/src/db)
+  <p>
+    <a href="https://github.com/StellarSeal/Coalesce/releases"><img src="https://img.shields.io/badge/Version-2026.11--alpha.02-A17AFF?style=for-the-badge" alt="Version 2026.11-alpha.02" /></a>
+    <a href="https://www.microsoft.com/windows"><img src="https://img.shields.io/badge/Platform-Windows_x64_%7C_macOS_(exp)-0284c7?style=for-the-badge" alt="Platform Windows x64 | macOS experimental" /></a>
+    <a href="apps/desktop"><img src="https://img.shields.io/badge/Desktop-Tauri_v2_%7C_React_19-6366f1?style=for-the-badge" alt="Desktop Tauri v2 | React 19" /></a>
+    <a href="apps/daemon"><img src="https://img.shields.io/badge/Daemon-Bun_%7C_SQLite_v7-16a34a?style=for-the-badge" alt="Daemon Bun | SQLite v7" /></a>
+    <img src="https://img.shields.io/badge/Status-Alpha-0ea5e9?style=for-the-badge" alt="Status: Alpha" />
+  </p>
 
-  <p><a href="https://github.com/StellarSeal/Coalesce/releases"><strong>Download Latest Windows Installer (Releases)</strong></a></p>
+  <p>
+    <a href="#architecture--highlights">Highlights</a> &nbsp;&bull;&nbsp;
+    <a href="#architecture">Architecture</a> &nbsp;&bull;&nbsp;
+    <a href="#knowledge-pipeline">Knowledge</a> &nbsp;&bull;&nbsp;
+    <a href="#harnesses--mcp">Harnesses &amp; MCP</a> &nbsp;&bull;&nbsp;
+    <a href="#building">Build</a> &nbsp;&bull;&nbsp;
+    <a href="#security--configuration">Security</a> &nbsp;&bull;&nbsp;
+    <a href="#contributing">Contributing</a>
+  </p>
 </div>
 
+> [!IMPORTANT]
+> **Coalesce is in active alpha (`2026.11-alpha.02`, Windows package `26.11.2`).** The desktop console, daemon, multi-panel MCP server, native SFTP stack, FTS5 knowledge bank, job orchestrator, lease-based scheduler, and discovery swarm run end to end. Review destructive actions carefully before approving them on production servers.
+
 ---
 
-**Coalesce** is an autonomous desktop agent for Windows engineered to maintain, investigate, and repair remote Pterodactyl-managed Minecraft servers. It pairs an autonomous agentic loop with server-specific persistent memory, reading live server logs and stack traces, diagnosing performance anomalies and crash loops, synthesizing local configuration or plugin patches, and deploying validated remediation payloads directly to remote server nodes.
+**Coalesce** lets server administrators operate remote Pterodactyl-managed Minecraft servers through the coding harnesses already installed on their machine. A single local daemon unifies ACP and CLI harnesses, exposes 58 capability-gated MCP tools across multiple panels, transfers binary payloads over native SFTP, and maintains a reviewed, searchable knowledge bank per server.
 
 > [!NOTE]
-> **Active Alpha Development:** Coalesce is currently in `v2026.11-alpha.02` (Windows package `26.11.2`). The core loop is operational end to end: an installable Windows desktop app with bundled daemon and MCP sidecars, auto-updates, authenticated loopback IPC, streaming agent chat with Plan Mode and exact-call approval gates on destructive actions, local large/binary file caching, skill discovery, persistent SQLite memory, and client-bounded Pterodactyl control — with automated tests for the daemon and desktop engines, run in CI. Interfaces and schemas may still shift between releases.
-
-<a id="platform-support"></a>
-
-> [!WARNING]
-> **macOS is experimental.** An Apple Silicon (`aarch64`) `.dmg` is built in CI and attached to releases, but it is ad-hoc signed and **not notarized**, so Gatekeeper blocks it until you allow it under *System Settings → Privacy & Security*. Known gaps: CLI agent child processes can outlive the app on quit, stale-daemon port reclaim is not implemented, and goose MCP registration targets the Windows config path. Windows x64 is the supported platform.
+> **Platform support:** Windows x64 is the primary supported platform (NSIS `.exe` + WiX `.msi` installers with Job Object process ownership and DPAPI credential storage). Apple Silicon (`aarch64`) macOS `.dmg` builds are experimental and ad-hoc signed.
 
 ---
 
-## Highlights & Features
+## Architecture &amp; Highlights
 
-- **Native Windows Desktop Experience:** Ultra-lightweight Tauri v2 frontend pairing React and TypeScript with native Windows tray support, live console drawer, inline tool/approval cards, and low memory footprint.
-- **Autonomous Investigation & Patching Loop:** Evaluates real-time server log streams, diagnoses TPS degradation, exceptions, and configuration issues, and follows a structured `Understand → Plan → Implement → Review → Record` pipeline with Plan Mode read-only gating.
-- **Client-Bounded Pterodactyl Control:** Direct client API (`ptlc_`) integration covering power actions, console command dispatch, and remote filesystem operations strictly within the user's assigned server permissions. An optional application key (`ptla_`) enriches metadata for client-visible servers only and never widens access or bypasses client permissions. User and file-permission mutations are excluded by design.
-- **Large File & Binary Workspace Caching:** Large text files (>1,000 lines or >100 KB) are cached locally in the per-server workspace `files/` directory and inspected in bounded slices. Binary distributions (`.jar`, archives, native libraries, executables up to 256 MiB) are downloaded as exact bytes with size and SHA256 verification, never decoded as text or executed.
-- **Color-Aware Config Matching:** Strips Minecraft color and formatting codes (`&`/`§`, hex, MiniMessage tags) in temporary comparison views while preserving raw formatting in files, and infers abbreviated or contextually related item/setting names before proposing targeted edits.
-- **Backend Agent Mirroring & Skills:** 1:1 conversations with installed CLI agents (Goose and OpenCode are verified; Claude, Codex, Antigravity, and Crush are detected but disabled until their launch flags are verified) via headless runs. Each Coalesce chat maps to one isolated `chats/<sessionId>` workspace; deleting the chat purges its mirrored backend session (the local chat folder is kept). Project and user skills from `.agents/skills` and `.claude/skills` are discovered automatically and exposed to both the native loop and CLI agents via MCP (`skills_list`, `load_skill`).
-- **Hardened Security & Credential Isolation:** Secrets are wrapped in `jose` HS256 signed JWTs and persisted as Windows DPAPI (`CurrentUser`) encrypted files (`%APPDATA%\coalesce\creds\*.bin`), or in the login Keychain on macOS. Panel API keys never reach SQLite or logs; note that tool output the agent reads (for example plugin configs) is kept in the local chat history. Desktop↔daemon IPC uses a per-run bearer token that never touches disk. Destructive tools run only after exact, per-call operator approval, and a CLI agent that cannot be restricted to Coalesce tools is refused rather than run unrestricted.
-- **Self-Cleaning, Supervised Daemon Lifecycle:** The bundled sidecar is tied to the app's lifetime three ways — a Windows job object (kill-on-close), a parent watchdog (daemon polls the desktop PID and self-terminates), and IPC port reclaim (stale sidecars are terminated before spawn) — so an orphaned daemon can never hold the loopback port against the next run. If the daemon crashes, the desktop restarts it with backoff. Every build writes a rotating log (daemon output included) to `%LOCALAPPDATA%\vn.lucky.coalesce.desktop\logs` on Windows or `~/Library/Logs/vn.lucky.coalesce.desktop` on macOS.
-- **Status-Driven Startup:** The window opens immediately while the daemon starts off the UI thread. The splash reports the real stage (starting daemon, loading workspace, ready), offers Retry on failure, and opens first-run onboarding only after a successful empty panel query. Transitions animate opacity and transform only and honor reduced motion.
-- **Branded Installers:** One-command production bundles (`bun run installer`) emit a custom NSIS `.exe` and WiX `.msi` with Coalesce-branded welcome wizards, plus SHA256 checksums. Prebuilt Windows installers (`Coalesce_26.11.2_x64-setup.exe`, `Coalesce_26.11.2_x64_en-US.msi`, and `Coalesce_26.11.2_SHA256SUMS.txt`) are published on the [**GitHub Releases**](https://github.com/StellarSeal/Coalesce/releases) page.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>&#9889; Harness-First Control (ACP &amp; CLI)</h3>
+      <p>Directs installed external harnesses through one normalized adapter registry. Supports reusable stdio ACP with permission bridging for Goose, OpenCode, and Antigravity, plus verified streaming CLI adapters for Claude Code and Codex — with automatic fallback, per-session bindings, and host-tool isolation.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>&#128268; Unified Multi-Panel MCP</h3>
+      <p>Exposes <strong>58 tools</strong> over stdio (<code>coalesce-mcp</code>) backed by a single typed capability registry. Resolves servers across multiple Pterodactyl panels using OS-vaulted credential references, so external harnesses can read server state, query knowledge, or propose drafts without ever seeing raw API keys.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>&#128218; Curated Knowledge Bank</h3>
+      <p>Stores per-server Markdown, JSON, and CSV documentation in SQLite FTS5 (schema v7) with BM25 ranking. Extracts <code>[observed]</code>, <code>[owner]</code>, and <code>[inferred]</code> claims, pseudonymizes identifiers with a local salt, enforces <code>candidate &rarr; reviewed &rarr; published</code> promotion, and logs writes to <code>ops-log.md</code>.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>&#128376; Scoped Discovery Swarms</h3>
+      <p>Runs bounded, read-only discovery across seven shards (<code>overview</code>, <code>plugins</code>, <code>configs</code>, <code>economy</code>, <code>items</code>, <code>raids</code>, <code>roadmap</code>) under a parent orchestrator job. Drafts are redacted, audited for blockers and duplicates, and held strictly as candidates until an operator approves publication.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>&#128193; Native SFTP &amp; Safe Transfers</h3>
+      <p>Built on <code>ssh2</code> with TOFU host-key pinning, read-only mode enabled by default, separate credential scoping, bounded streaming reads and log tailing, SHA-256 verified binary downloads, rollback-safe staged uploads (<code>posix_rename</code> / <code>backup_swap</code>), and deterministic scoped snapshot mirroring.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>&#128274; Credential Isolation &amp; Approvals</h3>
+      <p>Wraps panel and SFTP secrets in HS256 JWTs stored via Windows DPAPI (<code>CurrentUser</code>) or macOS Keychain. Destructive remote calls require exact, one-use per-call operator approval backed by a durable SQLite audit log (<code>operation_approvals</code> and <code>audit_events</code>). Loopback IPC uses per-run bearer authentication.</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## Current Features
+## Architecture
 
-| Area | Feature | Current Commit |
+Coalesce runs locally. A single daemon coordinates the 8-view Obsidian desktop console, external agent harnesses, durable storage, credentials, and remote Minecraft infrastructure.
+
+<p align="center">
+  <img src="public/images/architecture.svg" alt="Coalesce System Architecture" width="960" />
+</p>
+
+| Workspace Package | Role | Stack |
 | :--- | :--- | :--- |
-| **Desktop** | Tauri v2 Windows shell, tray integration, and local IPC bridge | [`6e3166b`](https://github.com/StellarSeal/Coalesce/commit/6e3166b) |
-| **Desktop** | Codex-style operator workspace and live server console drawer | [`cd0d0eb`](https://github.com/StellarSeal/Coalesce/commit/cd0d0eb) |
-| **Desktop** | Modernized onboarding wizard, panel setup flow, and client-key labeling | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
-| **Desktop** | Modals, tool history, docs viewer, bulk delete, and per-server settings | [`6b449b2`](https://github.com/StellarSeal/Coalesce/commit/6b449b2) |
-| **Desktop** | Inline tool timeline cards and approval cards with deep secret redaction | [`8dc95c4`](https://github.com/StellarSeal/Coalesce/commit/8dc95c4) |
-| **Desktop** | Persistent operator message display and per-session busy state | [`3c14503`](https://github.com/StellarSeal/Coalesce/commit/3c14503) |
-| **Desktop** | Agent/model pickers, 128k context filter, and one-click CLI rescan | [`c9b5f20`](https://github.com/StellarSeal/Coalesce/commit/c9b5f20) |
-| **Installer** | Branded NSIS `.exe` and WiX `.msi` installer pipeline with SHA256 sums | [`4b6383e`](https://github.com/StellarSeal/Coalesce/commit/4b6383e) |
-| **Installer** | Post-build local app updater with daemon stop/replacement handling | [`50db1aa`](https://github.com/StellarSeal/Coalesce/commit/50db1aa) |
-| **Agent** | Native tool-calling loop with verification nudge and operator stop control | [`d34040b`](https://github.com/StellarSeal/Coalesce/commit/d34040b) |
-| **Agent** | Plan Mode read-only enforcement and `plan_write` rollback plans | [`d34040b`](https://github.com/StellarSeal/Coalesce/commit/d34040b) |
-| **Agent** | Live reply and CLI event streaming with mid-run WebSocket reconnect resume | [`2681ce9`](https://github.com/StellarSeal/Coalesce/commit/2681ce9) |
-| **Agent** | 1:1 mirrored backend CLI sessions in isolated per-chat directories | [`d8b872d`](https://github.com/StellarSeal/Coalesce/commit/d8b872d) |
-| **Agent** | Verified CLI gating (`goose` extension isolation, `opencode` permission deny) | [`0b825dd`](https://github.com/StellarSeal/Coalesce/commit/0b825dd) |
-| **Agent** | Provider/CLI connection warmup with temporary probe session cleanup | [`d3bfd9b`](https://github.com/StellarSeal/Coalesce/commit/d3bfd9b) |
-| **Skills** | Local skill discovery (`.agents/skills`, `.claude/skills`) and MCP skill tools | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
-| **Directives** | Global rules for permissions, large/binary files, and color-code matching | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
-| **Pterodactyl** | Client-key server discovery with optional application-key metadata enrichment | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
-| **Pterodactyl** | Root/stock server list fallback, pagination walk, and 204 write handling | [`6a1139a`](https://github.com/StellarSeal/Coalesce/commit/6a1139a) |
-| **Pterodactyl** | Wings console WebSocket streaming with panel `Origin` header | [`75d52b0`](https://github.com/StellarSeal/Coalesce/commit/75d52b0) |
-| **MCP** | Bundled `coalesce-mcp` stdio server covering client-scope panel operations | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
-| **Workspace** | Per-server docs, remote tree walk, sliced local reads, and binary cache | [`19d286a`](https://github.com/StellarSeal/Coalesce/commit/19d286a) |
-| **Security** | DPAPI `CurrentUser` encrypted credential files with JWT-signed wrapping | [`b48cf20`](https://github.com/StellarSeal/Coalesce/commit/b48cf20) |
-| **Security** | Loopback-bound daemon IPC with bearer auth and origin allowlisting | [`c3e145c`](https://github.com/StellarSeal/Coalesce/commit/c3e145c) |
-| **Security** | Per-call exact-argument approval gate across native tools and CLI MCP calls | [`0b825dd`](https://github.com/StellarSeal/Coalesce/commit/0b825dd) |
-| **Storage** | SQLite WAL store, turn distillation, foreign-key cleanup, and crash recovery | [`7ea7969`](https://github.com/StellarSeal/Coalesce/commit/7ea7969) |
-| **Lifecycle** | Windows Job Object ownership, parent-PID watchdog, port reclaim, and clean exit | [`d7edb94`](https://github.com/StellarSeal/Coalesce/commit/d7edb94) |
+| **`apps/desktop`** | 8-view console (`Overview`, `Agent`, `Tasks`, `Knowledge`, `Files / SFTP`, `Console`, `Activity`, `Connections`), approval inbox, bundled offline fonts | Tauri v2, React 19, TypeScript, Vite 7 |
+| **`apps/daemon`** | Local IPC/WS server, harness adapters, ACP bridge, multi-panel MCP server, native SFTP, FTS5 knowledge bank, job orchestrator, lease scheduler, discovery swarm | Bun, TypeScript, `bun:sqlite`, `ssh2`, `jose` |
+| **`shared`** | Canonical server identity, capability, harness, SFTP, knowledge, job, scheduler, and swarm type contracts | TypeScript |
 
 ---
 
-## Architecture At A Glance
+## Knowledge Pipeline
 
-![Coalesce System Architecture](public/images/architecture.gif)
+Seven read-only discovery shards collect evidence from server snapshots. Redacted drafts are audited for credential leaks, missing claims, and duplicate hashes before an operator reviews and publishes them to the searchable knowledge bank.
 
-Interactive visualization: [`public/images/architecture.html`](public/images/architecture.html) · Companion notes: [`public/images/architecture.md`](public/images/architecture.md)
+<p align="center">
+  <img src="public/images/knowledge-flow.svg" alt="Coalesce Knowledge and Swarm Pipeline" width="960" />
+</p>
 
-| Workspace Package | Role | Technology Stack |
-| :--- | :--- | :--- |
-| **`apps/desktop`** | Windows desktop interface, server status dashboard, task triggers, and operator chat | Tauri v2, React 19, TypeScript, Vite 7 |
-| **`apps/daemon`** | Autonomous reasoning loop, Pterodactyl client, MCP server, SQLite memory store, and DPAPI/JWT security | Bun, TypeScript, `bun:sqlite`, `jose` |
-| **`shared`** | Canonical data models, server profiles, memory records, execution logs, and task contracts | TypeScript |
+Existing `.stellabot`-style knowledge directories can be imported non-destructively (Markdown, JSON, and CSV only; skipping `work/`, `__pycache__/`, `.sftp/`, logs, scripts, and credential files).
 
 ---
 
-## Agent Task Pipeline & Remediation Workflow
+## Harnesses &amp; MCP
 
-The stage table below maps each execution stage to its implementation, tracing the operator → UI → daemon → agent CLI → Pterodactyl round trip, including credential unwrapping (JWT → DPAPI), headless CLI dispatch, and SQLite persistence.
+| Harness | Transport | Status | Isolation &amp; Capabilities |
+| :--- | :--- | :--- | :--- |
+| **Goose** | ACP (CLI fallback) | Verified | Stdio ACP, permission bridge, MCP-only extension isolation |
+| **OpenCode** | ACP (CLI fallback) | Verified | Stdio ACP, permission bridge, host shell/edit denied per run |
+| **Antigravity** | ACP | Verified | Stdio ACP, sandboxed plan mode, model listing (`agy models`) |
+| **Claude Code** | CLI stream | Verified | Headless stream-json, disallowed host tools, strict MCP config |
+| **Codex** | CLI stream | Verified | Read-only JSONL exec sandbox, thread resume |
 
-| Execution Stage | Pipeline Action | Implementation Detail |
-| :---: | :--- | :--- |
-| **1. Trigger** | Operator initiates task via Windows UI | Desktop sends a chat turn across local IPC to the daemon |
-| **2. Context Retrieval** | Context hydrate, skill scan & file cache | Daemon loads `server_memories`, workspace docs, and installed skills; large text and binary files are cached locally into `files/` |
-| **3. Reasoning & Plan** | Root-cause evaluation & plan generation | Agent inspects sliced configs (stripping color codes for comparison only) and proposes numbered steps with a rollback note |
-| **4. Approval & Deployment** | Exact-call operator gate & verification | Destructive calls require exact per-call approval; after writes or commands, a follow-up read verifies the result |
-| **5. Memory Ingestion** | Context retention & execution log | Turn outcomes and distilled session notes are committed to `execution_logs` and `server_memories` |
+Register `coalesce-mcp` into any supported harness without writing plaintext API keys:
 
----
-
-## Core Modules & Data Flow
-
-### 1. Persistent Server Memory Schema (`apps/daemon/src/db`)
-Coalesce maintains contextual continuity across server reboots and agent runs via SQLite:
-- `servers`: Stores remote panel URL, Node ID, Server UUID, and credential target reference (`credentials_ref`).
-- `server_memories`: Maps server UUID to persistent context chunks, historical bug-fix patches, recurring log anomaly signatures, and distilled session notes (`bugfix`, `anomaly`, `context`, `session`).
-- `execution_logs`: Full audit log of tasks performed, summaries, execution statuses (`success`, `failed`, `rolled_back`, `investigated`, `interrupted`), and timestamps.
-
-### 2. Remote Management Client & Workspace (`apps/daemon/src/api`, `apps/daemon/src/workspace`)
-Direct interface with Pterodactyl client endpoints and per-server local cache:
-- Client-scoped server discovery (`ptlc_`) with optional application-key (`ptla_`) metadata enrichment for visible servers only
-- Power actions (`start`, `stop`, `restart`, `kill`) and console command dispatch
-- File management (directory listing, sliced text reads, exact-byte binary downloads with SHA256 hashes, and approval-gated file writes)
-
-### 3. Local Security Layer (`apps/daemon/src/security`)
-- Panel API keys are wrapped in HS256-signed JWTs (`jose`) and stored as DPAPI (`CurrentUser`) encrypted blobs under `%APPDATA%\coalesce\creds\`, never persisted in plaintext configurations.
-- Inter-process communication and MCP approval tokens are authenticated over loopback with per-turn/per-call verification.
-
-### 4. Backend Agent Bridge & Skills (`apps/daemon/src/agent`, `apps/daemon/src/skills`)
-- Agent replies use adaptive Markdown: concise paragraphs, selective emphasis, headings, lists, metric tables, and code blocks where useful instead of a fixed report template.
-- Windows maintenance reinstalls refresh all bundled components, checking daemon/MCP locks before replacing files. Installed agents prefer the adjacent MCP sidecar over stale development overrides.
-- Console connections wait for Wings authentication before requesting logs. Failed connections report actionable errors; reconnects refresh authentication without replaying console commands.
-- Startup warm-up is passive (provider model list and panel checks). Installed agent CLIs are no longer sent a model request at launch; a CLI is probed on demand when its last probe failed, and the daemon logs boot and warm-up timings.
-- Claude Code and Codex fall back to public model IDs from Anthropic documentation and the OpenAI SDK catalog when no verified native listing exists. Public IDs do not confirm account access; Crush model discovery remains unchanged.
-- Antigravity discovers model IDs through `agy models`; execution remains disabled until its launch restrictions are verified.
-- Detects installed agent CLIs. Goose and OpenCode run headless (prompt on stdin, streamed output); Claude, Codex, Antigravity, and Crush are shown as unsupported until verified. ACP is used only to delete a Goose session.
-- CLI turns are restricted per turn: Goose runs with only the Coalesce MCP extension, OpenCode runs with host shell and edit denied, and destructive Coalesce MCP calls ask the operator for exact approval.
-- CLI turns surface parsed, redacted diagnostics on non-zero exit or timeout instead of generic exit codes, resolving direct Windows binaries to avoid cmd.exe shim leaks.
-- Discovers local skills from project and user `.agents/skills` and `.claude/skills` directories (project precedence) and exposes them on demand via `skills_list` and `load_skill`.
-- Conversations mirror 1:1: one Coalesce chat = one backend session, bound in SQLite (`agent_cli`, `agent_ref`, and `agent_model` on `chat_sessions`) and executed inside the server workspace's `chats/<sessionId>` directory.
-- Deleting a chat (or server) purges the mirrored backend session; the Coalesce context prefix rides only the first turn of a conversation.
+```bash
+cd apps/daemon
+bun run src/mcp/register.ts all      # claude | codex | opencode | goose | crush | all
+```
 
 ---
 
-## Building from Source
+## Building
 
 ### Prerequisites
-- **Node.js** 20+ and **npm**
-- **[Bun](https://bun.sh)** (runtime for daemon and background tools)
-- **[Rust & Cargo](https://rustup.rs/)** (required for compiling the Tauri v2 desktop application)
-- **Windows 10 / 11** (x64), or **macOS** on Apple Silicon (experimental)
 
-### Setup & Development
+- **Node.js** 20+ and **Bun** (daemon runtime and compiler)
+- **Rust &amp; Cargo** (Tauri v2 desktop binary)
+- **Visual Studio C++ Build Tools** on Windows x64
+
+### Development &amp; Verification
+
 ```bash
-# Clone the repository
-git clone https://github.com/LUCKYVN-NETWORK/Coalesce.git
-cd Coalesce
-
-# Install root workspace dependencies
+# Install workspace dependencies
 npm install
 
-# Run the agent daemon in development mode (requires Bun)
+# Run daemon and desktop in development
 npm run daemon
-
-# Run the desktop UI in development mode
 npm run desktop
+
+# Typecheck and run offline test suites
+cd apps/daemon && bun test ./test    # 251 pass, 1 skip (macOS Keychain on Windows)
+cd apps/desktop && bun test ./test   # 59 pass
+cd apps/desktop/src-tauri && cargo test   # 8 pass
 ```
 
 ### Production Installers
+
 ```bash
-# Windows x64: branded NSIS .exe + WiX .msi into ./installer (gitignored)
-# macOS arm64 (experimental): ad-hoc signed .dmg into ./installer
 cd apps/desktop
 bun run installer
 ```
-Compiles the daemon/MCP sidecars into an isolated scratch dir, builds the platform's bundles (with the custom Coalesce welcome wizards on Windows), and publishes them with a `SHA256SUMS` file. Requires the Tauri prerequisites above (on Windows, the Visual Studio C++ build tools); NSIS/WiX toolchains are fetched automatically on first run.
+
+Compiles `coalesce-daemon` and `coalesce-mcp` sidecars into an isolated scratch directory, builds the Vite frontend (with bundled offline `Inter Variable` and `JetBrains Mono` Vietnamese/Latin subsets), packages Windows NSIS `.exe` + WiX `.msi` bundles (or ad-hoc signed `.dmg` on macOS arm64), and writes `SHA256SUMS.txt` into `./installer/`.
 
 ---
 
-## AI Assistance
+## Security &amp; Configuration
 
-Portions of Coalesce are developed with the aid of AI coding assistants. All AI-assisted changes are reviewed, tested, and approved by the project team before release.
+| Control | Behavior |
+| :--- | :--- |
+| **Credential Storage** | Secrets wrapped in HS256 JWTs and encrypted via Windows DPAPI (`CurrentUser`) or macOS Keychain; never written to SQLite or external MCP configs. |
+| **IPC Authentication** | Loopback-bound daemon HTTP/WS server with per-run bearer token (in-memory only) and origin allowlisting. |
+| **Approval Gates** | All 29 destructive MCP tools and mutating native actions require exact, one-use, argument-bound operator approval. |
+| **SFTP Safety** | Defaults to `readOnly: true`, uses a separate credential namespace, pins SSH host keys via TOFU, and verifies binary transfers by SHA-256 readback. |
+| **Task Scheduling** | SQLite-backed orchestrator (v6) and lease-based scheduler (v7) serialize mutating jobs per server and respect `desktop_only` vs `always` modes. |
+| **Log Redaction** | Automatic secret redaction (`ptlc_`, `ptla_`, `sk-`, `ghp_`, Bearer tokens, quoted/escaped JSON secrets) before storing approvals, audit events, or knowledge drafts. |
 
 ---
 
-## Credits
+## Contributing
 
-- Developed by the **LUCKYVN-NETWORK** team for automated Minecraft server operations and maintenance.
+Read [AGENTS.md](AGENTS.md) for repository boundaries, VoltAgent commit standards, explicit staging rules, and verification requirements.
+
+Developed by the **LUCKYVN-NETWORK** team.
