@@ -52,8 +52,8 @@ export const AGENT_CLIS: AgentCliDef[] = [
     stdinArgs: ["run"],
   },
   {
-    // ponytail: launch flags unverified against an installed build - operational mode disabled
-    verified: false,
+    // verified against claude 2.1.345: -p --output-format stream-json --disallowedTools --strict-mcp-config --mcp-config
+    verified: true,
     id: "claude",
     name: "Claude Code",
     cmd: "claude",
@@ -61,6 +61,8 @@ export const AGENT_CLIS: AgentCliDef[] = [
     modelArgs: (m) => ["--model", m],
     modelPos: "pre",
     listModelsCmds: [],
+    stdinArgs: ["-p", "--output-format", "text"],
+    streamJson: true,
   },
   {
     verified: false,

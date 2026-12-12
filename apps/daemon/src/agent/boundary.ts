@@ -156,6 +156,49 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
       disclosure: GOOSE_GATED + plan,
     };
   }
+  if (cli === "claude") {
+    const found = input.mcpExe === undefined ? findMcpExe() : input.mcpExe;
+    if (!found) {
+      return refused("Coalesce MCP sidecar not found; claude cannot be restricted, so the turn was not run. Reinstall Coalesce.");
+    }
+    if (!input.panelUrl || !input.credentialsRef) {
+      return refused("Server profile has no panel URL or credential reference; claude cannot be restricted, so the turn was not run.");
+    }
+    const mcpEnv: Record<string, string> = {
+      COALESCE_PANEL_URL: input.panelUrl.replace(/\/+$/, ""),
+      COALESCE_CRED_REF: input.credentialsRef,
+      COALESCE_DB_PATH: input.dbPath ?? defaultDbPath(),
+    };
+    if (input.runId) mcpEnv.COALESCE_RUN_ID = input.runId;
+    if (input.serverUuid) mcpEnv.COALESCE_SERVER_UUID = input.serverUuid;
+    if (input.planMode) mcpEnv.COALESCE_PLAN_MODE = "1";
+    const mcpConfigJson = JSON.stringify({
+      mcpServers: {
+        coalesce: {
+          command: found,
+          args: [],
+          env: mcpEnv,
+        },
+      },
+    });
+    const argv = [
+      "--disallowedTools",
+      "Bash,Edit,Write,NotebookEdit",
+      "--strict-mcp-config",
+      "--mcp-config",
+      mcpConfigJson,
+      ...(input.planMode ? ["--permission-mode", "plan"] : []),
+    ];
+    return {
+      gated: true,
+      mechanism: "permission-deny",
+      argv,
+      env: {},
+      disclosure:
+        "Host shell and file-edit tools are disabled for this turn. Use the Coalesce MCP tools for all server work. Destructive Coalesce tools may be blocked pending operator approval." +
+        plan,
+    };
+  }
   if (cli === "antigravity") {
     const env: Record<string, string> = {};
     if (input.panelUrl && input.credentialsRef) {

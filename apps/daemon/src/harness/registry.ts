@@ -6,6 +6,7 @@ import type { AgentCliInfo, HarnessCapabilities, HarnessInfo, HarnessReadiness, 
 import { AGENT_CLIS, detectAgents, listAgentModels, runCliAgent, type AgentCliDef } from "../agent/detect";
 import { backendSessionExists, deleteBackendSession, resolveRef } from "../agent/cli-session";
 import { createAcpHarnessAdapter } from "./acp-adapters";
+import { createClaudeHarnessAdapter } from "./claude-adapter";
 import type { HarnessAdapter } from "./types";
 
 export function computeReadiness(info: {
@@ -134,6 +135,8 @@ const defaultRegistry = new HarnessRegistry();
 for (const def of AGENT_CLIS) {
   if (def.id === "goose" || def.id === "opencode" || def.id === "antigravity") {
     defaultRegistry.register(createAcpHarnessAdapter({ def, acpArgs: ["acp"] }));
+  } else if (def.id === "claude") {
+    defaultRegistry.register(createClaudeHarnessAdapter());
   } else {
     defaultRegistry.register(createCliAdapter(def));
   }

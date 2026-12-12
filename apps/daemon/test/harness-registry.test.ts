@@ -32,11 +32,12 @@ describe("harness adapter registry", () => {
     for (const def of AGENT_CLIS) {
       const adapter = getHarness(def.id);
       const isAcp = def.id === "goose" || def.id === "opencode" || def.id === "antigravity";
+      const hasIsolation = isAcp || def.id === "claude";
       expect(adapter).not.toBeNull();
       expect(adapter?.verified).toBe(def.verified);
       expect(adapter?.capabilities.acp).toBe(isAcp);
-      expect(adapter?.capabilities.mcpIsolation).toBe(isAcp);
-      expect(adapter?.capabilities.sessionResume).toBe(isAcp);
+      expect(adapter?.capabilities.mcpIsolation).toBe(hasIsolation);
+      expect(adapter?.capabilities.sessionResume).toBe(hasIsolation);
       expect(adapter?.capabilities.sessionDelete).toBe(isAcp);
       expect(adapter?.capabilities.modelListing).toBe(def.listModelsCmds.length > 0);
     }
@@ -44,7 +45,7 @@ describe("harness adapter registry", () => {
     expect(getHarness("goose")?.transport).toBe("acp");
     expect(getHarness("opencode")?.transport).toBe("acp");
     expect(getHarness("antigravity")?.transport).toBe("acp");
-    expect(getHarness("claude")?.transport).toBe("cli-oneshot");
+    expect(getHarness("claude")?.transport).toBe("cli-stream");
   });
 
   test("custom HarnessRegistry supports ACP adapter override without mutating singleton", async () => {
