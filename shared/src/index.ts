@@ -281,3 +281,41 @@ export interface KnowledgeSearchHit {
   score: number;
   updatedAt: string;
 }
+
+// --- Phase 5.4: native job orchestrator (schema v6) ---
+
+export type OrchestratorJobStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+
+export type OrchestratorStepStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled" | "skipped";
+
+export interface OrchestratorStep {
+  id: string;
+  jobId: string;
+  serverUuid: string;
+  stepIndex: number;
+  name: string;
+  harnessId: string | null;
+  prompt: string;
+  status: OrchestratorStepStatus;
+  attempts: number;
+  maxRetries: number;
+  outputRedacted: string | null;
+  errorRedacted: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface OrchestratorJob {
+  id: string;
+  serverUuid: string;
+  serverId: string;
+  title: string;
+  status: OrchestratorJobStatus;
+  mutating: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  steps?: OrchestratorStep[];
+}

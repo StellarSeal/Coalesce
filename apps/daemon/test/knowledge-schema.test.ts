@@ -153,7 +153,7 @@ describe("knowledge bank schema v5", () => {
       raw.close();
 
       const db = initDb(dbPath);
-      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
+      expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(6);
 
       const tables = new Set(
         (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name)

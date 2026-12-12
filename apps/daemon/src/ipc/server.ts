@@ -33,6 +33,7 @@ import {
   reviewKnowledgeClaim,
   transitionKnowledgeStatus,
 } from "../knowledge/lifecycle";
+import { cancelJob, createJob, getJob, listJobs, type CreateJobStepInput } from "../orchestrator/jobs";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
@@ -699,6 +700,53 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const ws = openWorkspace(row.path);
           const name = writeDoc(ws, body.name, body.content);
           return json({ data: { name } }, 201);
+        },
+      },
+      "/jobs": {
+        GET: (req) => {
+          const url = new URL(req.url);
+          const serverUuid = url.searchParams.get("serverUuid") || undefined;
+          const limit = url.searchParams.get("limit") ? Number(url.searchParams.get("limit")) : undefined;
+          return json({ data: listJobs(deps.db, serverUuid, Number.isFinite(limit) ? limit : 50) });
+        },
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as {
+            serverUuid?: unknown;
+            title?: unknown;
+            mutating?: unknown;
+            createdBy?: unknown;
+            steps?: unknown;
+          } | null;
+          if (!body || typeof body.serverUuid !== "string" || typeof body.title !== "string" || !Array.isArray(body.steps)) {
+            return json({ error: "serverUuid, title, and steps[] required" }, 400);
+          }
+          const profile = getServer(deps.db, body.serverUuid);
+          if (!profile) return new Response(null, { status: 404 });
+          try {
+            const job = createJob(deps.db, {
+              serverUuid: profile.uuid,
+              serverId: profile.serverId || profile.uuid,
+              title: body.title,
+              mutating: body.mutating === true,
+              createdBy: typeof body.createdBy === "string" ? body.createdBy : "operator",
+              steps: body.steps as CreateJobStepInput[],
+            });
+            return json({ data: job }, 201);
+          } catch (e) {
+            return json({ error: String((e as Error).message || e) }, 400);
+          }
+        },
+      },
+      "/jobs/:id/cancel": {
+        POST: (req) => {
+          const job = cancelJob(deps.db, req.params.id);
+          return job ? json({ data: job }) : new Response(null, { status: 404 });
+        },
+      },
+      "/jobs/:id": {
+        GET: (req) => {
+          const job = getJob(deps.db, req.params.id);
+          return job ? json({ data: job }) : new Response(null, { status: 404 });
         },
       },
       "/mcp/providers": {

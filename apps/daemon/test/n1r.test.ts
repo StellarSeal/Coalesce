@@ -55,7 +55,7 @@ describe("schema migration v1", () => {
       { kind: "context", content: "old context" },
     ]);
     expect(db.query("SELECT status FROM execution_logs").all()).toEqual([{ status: "rolled_back" }]);
-    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(6);
   });
 
   test("the upgraded tables accept the new values and still reject junk", () => {
@@ -88,12 +88,12 @@ describe("schema migration v1", () => {
     const db = initDb(path);
     open.push({ db, dir });
     expect((db.query("SELECT COUNT(*) AS n FROM server_memories").get() as { n: number }).n).toBe(2);
-    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(6);
   });
 
   test("a fresh database is created current", () => {
     const { db } = fresh();
-    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
+    expect((db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(6);
     expect(() =>
       db.query("INSERT INTO servers (name, panel_url, uuid, credentials_ref) VALUES ('s','p','u','r')").run()
     ).not.toThrow();
