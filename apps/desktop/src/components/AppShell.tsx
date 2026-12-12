@@ -3,6 +3,10 @@ import type { ServerProfile } from "@coalesce/shared";
 import { NAV_ITEMS, viewForAltDigit, type AppViewId } from "../lib/navigation";
 import { CoalesceMark, NavIcon, StatusDot } from "./Icons";
 
+const PRIMARY_ITEMS = NAV_ITEMS.filter((i) => i.group === "primary");
+const OPS_ITEMS = NAV_ITEMS.filter((i) => i.group === "operations");
+const FOOTER_ITEMS = NAV_ITEMS.filter((i) => i.group === "footer");
+
 export interface AppShellProps {
   activeView: AppViewId;
   onSelectView: (view: AppViewId) => void;
@@ -85,9 +89,6 @@ export function AppShell({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [paletteOpen, drawerOpen, shortcutsDisabled, onSelectView]);
 
-  const primaryItems = NAV_ITEMS.filter((i) => i.group === "primary");
-  const opsItems = NAV_ITEMS.filter((i) => i.group === "operations");
-  const footerItems = NAV_ITEMS.filter((i) => i.group === "footer");
 
   const filteredItems = useMemo(() => {
     const q = paletteQuery.trim().toLowerCase();
@@ -201,9 +202,9 @@ export function AppShell({
         aria-label="Primary navigation"
         className={`shell-rail${drawerOpen ? " shell-rail--open" : ""}`}
       >
-        <div className="shell-nav-group">{primaryItems.map(renderNavBtn)}</div>
-        <div className="shell-nav-group">{opsItems.map(renderNavBtn)}</div>
-        <div className="shell-nav-footer">{footerItems.map(renderNavBtn)}</div>
+        <div className="shell-nav-group">{PRIMARY_ITEMS.map(renderNavBtn)}</div>
+        <div className="shell-nav-group">{OPS_ITEMS.map(renderNavBtn)}</div>
+        <div className="shell-nav-footer">{FOOTER_ITEMS.map(renderNavBtn)}</div>
       </nav>
 
       <main id="main-content" className="shell-main" tabIndex={-1}>

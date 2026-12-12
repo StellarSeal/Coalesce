@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { ServerProfile, ChatSession } from "@coalesce/shared";
 import { ConfirmDialog, ContextMenu, PromptDialog } from "./ui";
 import { CoalesceMark } from "./Icons";
@@ -43,7 +43,7 @@ interface SidebarProps {
   onOpenSettings: () => void;
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   contextual = false,
   servers,
   activeServer,
@@ -460,4 +460,4 @@ export function Sidebar({
       )}
     </aside>
   );
-}
+});

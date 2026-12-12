@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
 interface ComposerProps {
   /** Session scope key so drafts and pending submissions stay isolated across switches. */
@@ -17,7 +17,7 @@ interface ComposerProps {
   maxContextTokens?: number;
 }
 
-export function Composer({
+export const Composer = memo(function Composer({
   sessionKey,
   provisionalKey,
   onSend,
@@ -40,11 +40,14 @@ export function Composer({
   useEffect(() => {
     const prev = prevRef.current;
     prevRef.current = { key, provisional: isProvisional };
-    if (prev.provisional && !isProvisional && prev.key !== key && drafts[prev.key] && !drafts[key]) {
-      promotedToRef.current[prev.key] = key;
-      setDrafts((cur) => ({ ...cur, [key]: cur[prev.key], [prev.key]: "" }));
+    if (prev.provisional && !isProvisional && prev.key !== key) {
+      setDrafts((cur) => {
+        if (!cur[prev.key] || cur[key]) return cur;
+        promotedToRef.current[prev.key] = key;
+        return { ...cur, [key]: cur[prev.key], [prev.key]: "" };
+      });
     }
-  }, [key, isProvisional, drafts]);
+  }, [key, isProvisional]);
 
   const text = drafts[key] ?? "";
   const submitting = Boolean(submittingKeys[key]);
@@ -149,4 +152,4 @@ export function Composer({
       </div>
     </div>
   );
-}
+});

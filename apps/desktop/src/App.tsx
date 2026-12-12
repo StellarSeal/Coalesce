@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { memo, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import type { ServerProfile, ChatSession, ChatMessage, AgentCliInfo, AgentCurrent } from "@coalesce/shared";
 import {
   listServers,
@@ -71,7 +71,7 @@ import { ConnectionsView } from "./views/ConnectionsView";
 import type { AppViewId } from "./lib/navigation";
 
 /** Read-only side pane used when two sessions are tiled side-by-side. */
-function TilePane({
+const TilePane = memo(function TilePane({
   session,
   messages,
   onFocus,
@@ -89,7 +89,7 @@ function TilePane({
       <Transcript messages={messages} loading={false} />
     </div>
   );
-}
+});
 
 /** Splash never flashes: shown at least this long even if startup is instant. */
 const MIN_SPLASH_MS = 350;
@@ -143,8 +143,11 @@ export default function App() {
   const [contextLimit, setContextLimit] = useState(128000);
   const [toast, setToast] = useState<string | null>(null);
   const clearToast = useCallback(() => setToast(null), []);
-  const fail = (what: string, err: unknown) =>
-    setToast(`${what}: ${err instanceof Error ? err.message : String(err)}`);
+  const fail = useCallback(
+    (what: string, err: unknown) =>
+      setToast(`${what}: ${err instanceof Error ? err.message : String(err)}`),
+    []
+  );
 
   useEffect(() => {
     applyPrefs(loadPrefs());
@@ -513,13 +516,27 @@ export default function App() {
     thoughts: activeThoughts,
     pendingUserText: activePendingUserText,
     pendingApproval,
-  } = selectSessionLive(liveState, activeSession?.id, activeBusy);
+  } = useMemo(
+    () => selectSessionLive(liveState, activeSession?.id, activeBusy),
+    [liveState, activeSession?.id, activeBusy]
+  );
   // Always read the freshest session record from `sessions` (usage + agent binding).
-  const currentSession = resolveActiveSession(sessions, activeSession);
+  const currentSession = useMemo(
+    () => resolveActiveSession(sessions, activeSession),
+    [sessions, activeSession]
+  );
   const activeContextTokens = currentSession?.contextTokens ?? 0;
 
   // Tiling: the mirrored session shown beside the active one
-  const tiledSession = tile ? sessions.find((s) => s.id === tile.sessionId) ?? null : null;
+  const tiledSession = useMemo(
+    () => (tile ? sessions.find((s) => s.id === tile.sessionId) ?? null : null),
+    [tile, sessions]
+  );
+  const installedAgentClis = useMemo(() => agentClis.filter((a) => a.installed), [agentClis]);
+  const boundAgentLabel = useMemo(
+    () => formatBoundAgentLabel(currentSession, agentClis),
+    [currentSession, agentClis]
+  );
 
   // Tiled pane mirror: load on tile change; refresh alongside the active transcript.
   useEffect(() => {
@@ -550,8 +567,20 @@ export default function App() {
     setTile({ sessionId: activeSession.id, side: tile.side });
   }, [tile, activeSession, tiledSession]);
 
+  // Stable refs for callbacks passed to memoized children.
+  const activeServerRef = useRef<ServerProfile | null>(activeServer);
+  const activeSessionRef = useRef<ChatSession | null>(activeSession);
+  const currentSessionRef = useRef<ChatSession | null>(currentSession);
+  const agentSelRef = useRef<AgentCurrent>(agentSel);
+  const activeBusyRef = useRef<boolean>(activeBusy);
+  activeServerRef.current = activeServer;
+  activeSessionRef.current = activeSession;
+  currentSessionRef.current = currentSession;
+  agentSelRef.current = agentSel;
+  activeBusyRef.current = activeBusy;
+
   // Connect a Pterodactyl panel: JWT-wrap keys, verify, auto-import every server.
-  const handleAddPanel = async (panelUrl: string, clientKey: string, appKey: string) => {
+  const handleAddPanel = useCallback(async (panelUrl: string, clientKey: string, appKey: string) => {
     try {
       const url = panelUrl.trim().replace(/\/+$/, "");
       if (!/^https?:\/\//.test(url)) throw new Error("Panel URL must be http(s)");
@@ -576,11 +605,12 @@ export default function App() {
     } catch (err) {
       fail("Panel connect failed", err);
     }
-  };
+  }, [refreshServers, fail]);
 
-  const handleCreateSession = async () => {
-    if (!activeServer) return;
-    const serverUuid = activeServer.uuid;
+  const handleCreateSession = useCallback(async () => {
+    const server = activeServerRef.current;
+    if (!server) return;
+    const serverUuid = server.uuid;
     try {
       const sess = await createSession(serverUuid, "New chat");
       if (activeServerUuidRef.current !== serverUuid) return;
@@ -590,27 +620,45 @@ export default function App() {
     } catch (err) {
       fail("Failed to create session", err);
     }
-  };
+  }, [fail]);
 
-  const handleDeleteSessions = async (ids: string[]) => {
-    if (!activeServer || ids.length === 0) return;
+  const handleDeleteSessions = useCallback(async (ids: string[]) => {
+    const server = activeServerRef.current;
+    if (!server || ids.length === 0) return;
     try {
       await deleteSessions(ids);
-      await refreshSessions(activeServer.uuid);
+      await refreshSessions(server.uuid);
     } catch (err) {
       fail("Failed to delete sessions", err);
     }
-  };
+  }, [refreshSessions, fail]);
 
-  const handleUpdateSession = async (id: string, patch: { title?: string; pinned?: boolean }) => {
+  const handleUpdateSession = useCallback(async (id: string, patch: { title?: string; pinned?: boolean }) => {
     try {
       const updated = await updateSession(id, patch);
       setActiveSession((cur) => (cur?.id === id ? updated : cur));
-      if (activeServer) await refreshSessions(activeServer.uuid); // re-sort pinned first
+      const server = activeServerRef.current;
+      if (server) await refreshSessions(server.uuid); // re-sort pinned first
     } catch (err) {
       fail("Failed to update conversation", err);
     }
-  };
+  }, [refreshSessions, fail]);
+
+  const handleRenameSession = useCallback(
+    (id: string, title: string) => void handleUpdateSession(id, { title }),
+    [handleUpdateSession]
+  );
+
+  const handlePinSession = useCallback(
+    (id: string, pinned: boolean) => void handleUpdateSession(id, { pinned }),
+    [handleUpdateSession]
+  );
+
+  const handleOpenDocs = useCallback(() => setShowDocsModal(true), []);
+  const handleOpenSetup = useCallback(() => setShowSetupModal(true), []);
+  const handleOpenSettings = useCallback(() => setShowSettings(true), []);
+  const handleTile = useCallback((sessionId: string, side: TileState["side"]) => setTile({ sessionId, side }), []);
+  const handleUntile = useCallback(() => setTile(null), []);
 
   const handleSaveSetup = async (setup: { description?: string; context?: string; conventions?: string; instructions?: string }) => {
     if (!activeServer) return;
@@ -625,16 +673,17 @@ export default function App() {
     }
   };
 
-  const handleSendMessage = async (content: string, planMode = false): Promise<boolean> => {
-    if (needsGlobalModel(currentSession, agentSel)) {
+  const handleSendMessage = useCallback(async (content: string, planMode = false): Promise<boolean> => {
+    if (needsGlobalModel(currentSessionRef.current, agentSelRef.current)) {
       fail("Select a model before sending", new Error("Choose an explicit model or use Check agents to inspect configured models."));
       return false;
     }
     // A message with a selected server initiates its own session — never blocked.
-    let session = activeSession;
+    let session = activeSessionRef.current;
     if (!session) {
-      if (!activeServer) return false;
-      const serverUuid = activeServer.uuid;
+      const server = activeServerRef.current;
+      if (!server) return false;
+      const serverUuid = server.uuid;
       try {
         session = await createSession(serverUuid, "New chat");
         if (activeServerUuidRef.current === serverUuid) {
@@ -697,11 +746,18 @@ export default function App() {
       setBusySession(sessionId, false);
       setLiveState((prev) => clearSessionTurnState(prev, sessionId));
     }
-  };
+  }, [fail, setBusySession, refreshMessages, refreshSessions, refreshWorkspace]);
 
-  const handleStop = async () => {
-    const sessionId = activeSession?.id;
-    if (!sessionId || !activeBusy) return;
+  const handleQuickPrompt = useCallback(
+    (text: string) => {
+      void handleSendMessage(text, false);
+    },
+    [handleSendMessage]
+  );
+
+  const handleStop = useCallback(async () => {
+    const sessionId = activeSessionRef.current?.id;
+    if (!sessionId || !activeBusyRef.current) return;
     stoppedSessions.current.add(sessionId);
     try {
       await abortSession(sessionId);
@@ -709,28 +765,29 @@ export default function App() {
       stoppedSessions.current.delete(sessionId);
       fail("Stop failed", err);
     }
-  };
+  }, [fail]);
 
-  const handleGrantApproval = async (approvalId: string) => {
+  const handleGrantApproval = useCallback(async (approvalId: string) => {
     try {
       await grantApproval(approvalId);
     } catch (err) {
       fail("Approval failed", err);
     }
-  };
+  }, [fail]);
 
-  const handleDenyApproval = async (approvalId: string) => {
+  const handleDenyApproval = useCallback(async (approvalId: string) => {
     try {
       await denyApproval(approvalId);
     } catch (err) {
       fail("Denial failed", err);
     }
-  };
+  }, [fail]);
 
-  const handleCompact = async () => {
-    if (!activeSession) return;
-    const sessionId = activeSession.id;
-    const serverUuid = activeSession.serverUuid;
+  const handleCompact = useCallback(async () => {
+    const session = activeSessionRef.current;
+    if (!session) return;
+    const sessionId = session.id;
+    const serverUuid = session.serverUuid;
     setBusySession(sessionId, true);
     try {
       await compactSession(sessionId);
@@ -741,9 +798,12 @@ export default function App() {
     } finally {
       setBusySession(sessionId, false);
     }
-  };
+  }, [setBusySession, refreshMessages, refreshSessions, fail]);
 
-  const allPendingApprovals = Object.values(liveState.approvals).flat();
+  const allPendingApprovals = useMemo(
+    () => Object.values(liveState.approvals).flat(),
+    [liveState.approvals]
+  );
   const hasModalOpen = Boolean(
     showSetupModal || showDocsModal || showSettings || showWizard || showAgentCheck || booting
   );
@@ -759,7 +819,7 @@ export default function App() {
         daemonOnline={daemonOnline}
         runningCount={busy.size}
         pendingApprovalCount={allPendingApprovals.length}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={handleOpenSettings}
         shortcutsDisabled={hasModalOpen}
         inert={booting && !bootExiting}
       >
@@ -784,11 +844,11 @@ export default function App() {
             onSelectSession={setActiveSession}
             onCreateSession={handleCreateSession}
             onDeleteSessions={handleDeleteSessions}
-            onRenameSession={(id, title) => handleUpdateSession(id, { title })}
-            onPinSession={(id, pinned) => handleUpdateSession(id, { pinned })}
-            onOpenDocs={() => setShowDocsModal(true)}
-            onOpenSetup={() => setShowSetupModal(true)}
-            onOpenSettings={() => setShowSettings(true)}
+            onRenameSession={handleRenameSession}
+            onPinSession={handlePinSession}
+            onOpenDocs={handleOpenDocs}
+            onOpenSetup={handleOpenSetup}
+            onOpenSettings={handleOpenSettings}
           />
 
           <div className="main-stage" style={{ flex: 1, minWidth: 0 }}>
@@ -810,7 +870,7 @@ export default function App() {
                       style={{ color: "var(--text-dim)", fontSize: "12px" }}
                       title="Operational target bound to this session — Pterodactyl server UUID"
                     >
-                      / {sessions.find((x) => x.id === activeSession.id)?.title ?? activeSession.title} · target {activeSession.serverUuid}
+                      / {currentSession?.title ?? activeSession.title} · target {activeSession.serverUuid}
                     </span>
                   )}
                 </div>
@@ -827,8 +887,8 @@ export default function App() {
                 activeSession={activeSession}
                 tile={tile}
                 onSelect={setActiveSession}
-                onTile={(sessionId, side) => setTile({ sessionId, side })}
-                onUntile={() => setTile(null)}
+                onTile={handleTile}
+                onUntile={handleUntile}
               />
 
         {tile && tiledSession ? (
@@ -890,9 +950,7 @@ export default function App() {
             pendingApproval={pendingApproval}
             onGrantApproval={handleGrantApproval}
             onDenyApproval={handleDenyApproval}
-            onQuickPrompt={(text) => {
-              void handleSendMessage(text, false);
-            }}
+            onQuickPrompt={handleQuickPrompt}
           />
         )}
 
@@ -917,26 +975,21 @@ export default function App() {
             title="Default harness for new conversations"
           >
             <option value="">Coalesce (Native)</option>
-            {agentClis
-              .filter((a) => a.installed)
-              .map((a) => (
-                <option key={a.id} value={a.id} disabled={!a.verified}>
-                  {a.verified ? a.name : `${a.name} (unsupported)`}
-                </option>
-              ))}
+            {installedAgentClis.map((a) => (
+              <option key={a.id} value={a.id} disabled={!a.verified}>
+                {a.verified ? a.name : `${a.name} (unsupported)`}
+              </option>
+            ))}
           </select>
-          {(() => {
-            const boundLabel = formatBoundAgentLabel(currentSession, agentClis);
-            return boundLabel ? (
-              <span
-                className="agent-bar-label"
-                title="This conversation is bound to this harness"
-                style={{ color: "var(--accent)" }}
-              >
-                Bound: {boundLabel}
-              </span>
-            ) : null;
-          })()}
+          {boundAgentLabel ? (
+            <span
+              className="agent-bar-label"
+              title="This conversation is bound to this harness"
+              style={{ color: "var(--accent)" }}
+            >
+              Bound: {boundAgentLabel}
+            </span>
+          ) : null}
           <button
             type="button"
             className="setup-btn-ghost"

@@ -1,11 +1,12 @@
 // Sticky operational approval inbox banner inside the Agent workspace.
 // Always attributes the pending approval to its true owning server and session.
 
+import { memo } from "react";
 import type { ChatSession, ServerProfile } from "@coalesce/shared";
 import type { AgentEventPayload } from "../lib/ipc";
 import { StatusDot } from "./Icons";
 
-export function ApprovalInboxBanner({
+export const ApprovalInboxBanner = memo(function ApprovalInboxBanner({
   approvals,
   servers = [],
   sessions = [],
@@ -63,4 +64,4 @@ export function ApprovalInboxBanner({
       </div>
     </div>
   );
-}
+});

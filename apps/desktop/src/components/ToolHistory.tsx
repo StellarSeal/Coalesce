@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { redactArgs, truncate, type ToolCallView } from "../lib/timeline";
 import { Modal } from "./ui";
 
@@ -6,7 +6,7 @@ import { Modal } from "./ui";
 const preview = (args: string) => redactArgs(args, 80).replace(/\s+/g, " ");
 
 /** Collapsible tool-call history. Rows stay short; the ⤢ icon opens the full call. */
-export function ToolHistory({
+export const ToolHistory = memo(function ToolHistory({
   calls,
   label,
   defaultOpen = false,
@@ -69,4 +69,4 @@ export function ToolHistory({
       )}
     </div>
   );
-}
+});

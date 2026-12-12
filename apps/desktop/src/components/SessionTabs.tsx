@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { ChatSession } from "@coalesce/shared";
 
 export type TileSide = "left" | "right";
@@ -20,7 +20,7 @@ interface SessionTabsProps {
  * Session tab strip. Drag a tab onto the left/right half of the active tab to
  * tile the two side-by-side; word-wrap re-flows via CSS (min-width: 0 panes).
  */
-export function SessionTabs({
+export const SessionTabs = memo(function SessionTabs({
   sessions,
   activeSession,
   tile,
@@ -102,4 +102,4 @@ export function SessionTabs({
       })}
     </div>
   );
-}
+});
