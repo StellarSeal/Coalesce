@@ -155,6 +155,23 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
     );
     CREATE INDEX IF NOT EXISTS idx_audit_server ON audit_events(server_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_audit_run ON audit_events(run_id, created_at);
+    CREATE TABLE IF NOT EXISTS sftp_configs (
+      server_uuid TEXT PRIMARY KEY REFERENCES servers(uuid),
+      host TEXT NOT NULL,
+      port INTEGER NOT NULL DEFAULT 2022,
+      username TEXT NOT NULL,
+      credentials_ref TEXT NOT NULL,
+      read_only INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS sftp_known_hosts (
+      host TEXT NOT NULL,
+      port INTEGER NOT NULL,
+      algorithm TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      pinned_at TEXT NOT NULL,
+      PRIMARY KEY (host, port)
+    );
   `);
   // Additive column (per-run nonsecret settings snapshot) — guarded for existing DBs.
   const runCols = db.query("PRAGMA table_info(chat_runs)").all() as { name?: string }[];
@@ -209,6 +226,7 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
     DELETE FROM tool_approvals WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM operation_approvals WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM audit_events WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM sftp_configs WHERE server_uuid NOT IN (SELECT uuid FROM servers);
   `);
   db.exec("PRAGMA foreign_keys = ON;");
   // Crash recovery: a fresh open never inherits "running" rows — unfinished
@@ -281,6 +299,8 @@ function attachValidated(db: Database, path: string): Database {
     "tool_approvals",
     "operation_approvals",
     "audit_events",
+    "sftp_configs",
+    "sftp_known_hosts",
   ];
   const tables = new Set(
     (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name)
@@ -308,7 +328,7 @@ function attachValidated(db: Database, path: string): Database {
   return db;
 }
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 function tableSql(db: Database, name: string): string {
   const row = db
@@ -414,6 +434,27 @@ function migrate(db: Database): void {
         );
         CREATE INDEX IF NOT EXISTS idx_audit_server ON audit_events(server_id, created_at);
         CREATE INDEX IF NOT EXISTS idx_audit_run ON audit_events(run_id, created_at);
+      `);
+    }
+    if (user_version < 4) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sftp_configs (
+          server_uuid TEXT PRIMARY KEY REFERENCES servers(uuid),
+          host TEXT NOT NULL,
+          port INTEGER NOT NULL DEFAULT 2022,
+          username TEXT NOT NULL,
+          credentials_ref TEXT NOT NULL,
+          read_only INTEGER NOT NULL DEFAULT 1,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sftp_known_hosts (
+          host TEXT NOT NULL,
+          port INTEGER NOT NULL,
+          algorithm TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          pinned_at TEXT NOT NULL,
+          PRIMARY KEY (host, port)
+        );
       `);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

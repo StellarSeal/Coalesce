@@ -1,7 +1,7 @@
 // Server profile CRUD. Row ↔ camelCase mapping lives here; rest of daemon sees ServerProfile.
 
 import type { Db } from "./index";
-import type { ServerEnvironment, ServerProfile } from "@coalesce/shared";
+import type { ServerEnvironment, ServerProfile, SftpConfig, SftpKnownHost } from "@coalesce/shared";
 
 interface ServerRow {
   id: number;
@@ -173,6 +173,7 @@ export function deleteServer(db: Db, uuid: string): boolean {
     db.query("DELETE FROM tool_approvals WHERE server_uuid = ?").run(uuid);
     db.query("DELETE FROM operation_approvals WHERE server_uuid = ?").run(uuid);
     db.query("DELETE FROM audit_events WHERE server_uuid = ?").run(uuid);
+    db.query("DELETE FROM sftp_configs WHERE server_uuid = ?").run(uuid);
     return db.query("DELETE FROM servers WHERE uuid = ?").run(uuid).changes > 0;
   })();
 }
@@ -538,10 +539,12 @@ export function getAccessPoint(db: Db, id: number): PteroAccessPoint | null {
   return row ? toAccessPoint(row) : null;
 }
 
-/** True if any server profile or access point still references this credential target. */
+/** True if any server profile, SFTP config, or access point still references this credential target. */
 export function isCredentialRefInUse(db: Db, ref: string): boolean {
   const srv = db.query("SELECT 1 FROM servers WHERE credentials_ref = ? LIMIT 1").get(ref);
   if (srv) return true;
+  const sftp = db.query("SELECT 1 FROM sftp_configs WHERE credentials_ref = ? LIMIT 1").get(ref);
+  if (sftp) return true;
   const ap = db
     .query("SELECT 1 FROM ptero_access_points WHERE client_key_ref = ? OR app_key_ref = ? LIMIT 1")
     .get(ref, ref);
@@ -597,4 +600,120 @@ export function promptMemories(db: Db, uuid: string, sessionLimit = 5, otherLimi
       )
       .all(uuid, n) as PromptMemory[];
   return [...read("=", sessionLimit), ...read("!=", otherLimit)].sort((a, b) => b.id - a.id);
+}
+
+// --- Phase 3.1: SFTP configs & TOFU known hosts ---
+
+interface SftpConfigRow {
+  server_uuid: string;
+  host: string;
+  port: number;
+  username: string;
+  credentials_ref: string;
+  read_only: number;
+  updated_at: string;
+}
+
+const toSftpConfig = (r: SftpConfigRow): SftpConfig => ({
+  serverUuid: r.server_uuid,
+  host: r.host,
+  port: r.port,
+  username: r.username,
+  credentialsRef: r.credentials_ref,
+  readOnly: r.read_only !== 0,
+  updatedAt: r.updated_at,
+});
+
+export function getSftpConfig(db: Db, serverUuid: string): SftpConfig | null {
+  const row = db.query("SELECT * FROM sftp_configs WHERE server_uuid = ?").get(serverUuid) as SftpConfigRow | null;
+  return row ? toSftpConfig(row) : null;
+}
+
+export interface UpsertSftpConfigInput {
+  serverUuid: string;
+  host: string;
+  port: number;
+  username: string;
+  credentialsRef: string;
+  /** Defaults to true (read-only) for safety. */
+  readOnly?: boolean;
+}
+
+export function upsertSftpConfig(db: Db, input: UpsertSftpConfigInput): SftpConfig {
+  const now = new Date().toISOString();
+  const readOnly = input.readOnly === false ? 0 : 1;
+  db.query(
+    `INSERT INTO sftp_configs (server_uuid, host, port, username, credentials_ref, read_only, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(server_uuid) DO UPDATE SET
+       host = excluded.host,
+       port = excluded.port,
+       username = excluded.username,
+       credentials_ref = excluded.credentials_ref,
+       read_only = excluded.read_only,
+       updated_at = excluded.updated_at`
+  ).run(input.serverUuid, input.host.trim(), Math.trunc(input.port), input.username.trim(), input.credentialsRef, readOnly, now);
+  return getSftpConfig(db, input.serverUuid)!;
+}
+
+export function deleteSftpConfig(db: Db, serverUuid: string): boolean {
+  return db.query("DELETE FROM sftp_configs WHERE server_uuid = ?").run(serverUuid).changes > 0;
+}
+
+interface SftpKnownHostRow {
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+  pinned_at: string;
+}
+
+const toKnownHost = (r: SftpKnownHostRow): SftpKnownHost => ({
+  host: r.host,
+  port: r.port,
+  algorithm: r.algorithm,
+  fingerprint: r.fingerprint,
+  pinnedAt: r.pinned_at,
+});
+
+export function getKnownHost(db: Db, host: string, port: number): SftpKnownHost | null {
+  const row = db
+    .query("SELECT * FROM sftp_known_hosts WHERE host = ? AND port = ?")
+    .get(host.toLowerCase(), Math.trunc(port)) as SftpKnownHostRow | null;
+  return row ? toKnownHost(row) : null;
+}
+
+export function pinKnownHost(
+  db: Db,
+  host: string,
+  port: number,
+  algorithm: string,
+  fingerprint: string
+): SftpKnownHost {
+  const h = host.toLowerCase();
+  const p = Math.trunc(port);
+  const now = new Date().toISOString();
+  db.query(
+    `INSERT INTO sftp_known_hosts (host, port, algorithm, fingerprint, pinned_at)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(host, port) DO UPDATE SET
+       algorithm = excluded.algorithm,
+       fingerprint = excluded.fingerprint,
+       pinned_at = excluded.pinned_at`
+  ).run(h, p, algorithm, fingerprint, now);
+  return getKnownHost(db, h, p)!;
+}
+
+export function deleteKnownHost(db: Db, host: string, port: number): boolean {
+  return (
+    db
+      .query("DELETE FROM sftp_known_hosts WHERE host = ? AND port = ?")
+      .run(host.toLowerCase(), Math.trunc(port)).changes > 0
+  );
+}
+
+export function listKnownHosts(db: Db): SftpKnownHost[] {
+  return (
+    db.query("SELECT * FROM sftp_known_hosts ORDER BY host, port").all() as SftpKnownHostRow[]
+  ).map(toKnownHost);
 }

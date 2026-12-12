@@ -189,3 +189,23 @@ export interface HarnessInfo {
   capabilities: HarnessCapabilities;
   diagnostics?: string;
 }
+
+// --- Phase 3.1: native SFTP configuration & TOFU host pinning ---
+
+export interface SftpConfig {
+  serverUuid: string;
+  host: string;
+  port: number;
+  username: string;
+  credentialsRef: string;
+  readOnly: boolean;
+  updatedAt: string;
+}
+
+export interface SftpKnownHost {
+  host: string;
+  port: number;
+  algorithm: string;
+  fingerprint: string;
+  pinnedAt: string;
+}

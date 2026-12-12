@@ -11,7 +11,7 @@ import { listSessions, createSession, deleteSessions, getSession, listMessages }
 import { setSessionTitle, setSessionPinned, getContextSettings, setContextSettings } from "../db/queries";
 import { getAgentLink } from "../db/queries";
 import { resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
-import { listAccessPoints, getAccessPoint, addAccessPoint, deleteAccessPoint, isCredentialRefInUse, isWorkspacePathInUse, getSetting, setSetting } from "../db/queries";
+import { listAccessPoints, getAccessPoint, addAccessPoint, deleteAccessPoint, getSftpConfig, isCredentialRefInUse, isWorkspacePathInUse, getSetting, setSetting } from "../db/queries";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
@@ -685,6 +685,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
               return withSessionLocks(ids, async () => {
                 await purgeBackends(ids);
                 const profile = getServer(deps.db, req.params.uuid);
+                const sftpCfg = getSftpConfig(deps.db, req.params.uuid);
                 const wsRow = getWorkspace(deps.db, req.params.uuid);
                 const deleted = deleteServer(deps.db, req.params.uuid);
                 if (deleted) {
@@ -698,8 +699,11 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                       });
                     }
                   }
-                  if (profile) {
-                    await purgeUnusedCredentials([profile.credentialsRef], { serverUuid: req.params.uuid });
+                  if (profile || sftpCfg) {
+                    await purgeUnusedCredentials(
+                      [profile?.credentialsRef, sftpCfg?.credentialsRef],
+                      { serverUuid: req.params.uuid }
+                    );
                   }
                 }
                 return new Response(null, { status: deleted ? 204 : 404 });
