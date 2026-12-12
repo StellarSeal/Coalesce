@@ -48,5 +48,10 @@ describe("Obsidian Operations design system", () => {
     const head = tokens.slice(0, 800);
     expect(head).not.toContain("outline: none");
     expect(head).not.toContain("transition: all");
+
+    // Ensure local offline fonts are bundled in main.tsx
+    const mainTsx = readFileSync(join(import.meta.dir, "../src/main.tsx"), "utf8");
+    expect(mainTsx).toContain("@fontsource-variable/inter");
+    expect(mainTsx).toContain("@fontsource/jetbrains-mono/400.css");
   });
 });
