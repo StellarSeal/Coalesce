@@ -59,6 +59,9 @@ import { ApprovalInboxBanner } from "./components/ApprovalInboxBanner";
 import { OverviewView } from "./views/OverviewView";
 import { ConsoleView } from "./views/ConsoleView";
 import { ActivityView } from "./views/ActivityView";
+import { KnowledgeView } from "./views/KnowledgeView";
+import { FilesSftpView } from "./views/FilesSftpView";
+import { TasksView } from "./views/TasksView";
 import type { AppViewId } from "./lib/navigation";
 
 /** Read-only side pane used when two sessions are tiled side-by-side. */
@@ -948,6 +951,16 @@ export default function App() {
           />
         ) : activeView === "activity" ? (
           <ActivityView server={activeServer} />
+        ) : activeView === "knowledge" ? (
+          <KnowledgeView server={activeServer} />
+        ) : activeView === "files" ? (
+          <FilesSftpView
+            server={activeServer}
+            onOpenDocs={() => setShowDocsModal(true)}
+            onOpenSetup={() => setShowSetupModal(true)}
+          />
+        ) : activeView === "tasks" ? (
+          <TasksView server={activeServer} />
         ) : (
           <div className="shell-view-scroll">
             <div className="shell-view-header">
