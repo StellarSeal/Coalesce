@@ -19,6 +19,7 @@ import { handleMcpApproval } from "../agent/mcp-approval";
 import { storeSecret, getSecret, deleteSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
+import { probeHarnesses } from "../harness/registry";
 import { runSessionTurn, compactSession, withSessionLocks, withServerDeletion, isServerDeleting, SessionBusyError } from "../session";
 import { runCliSessionTurn } from "../session/cli-turn";
 import { stopSessionTurn } from "../session/abort";
@@ -181,6 +182,15 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       "/agents/detect": {
         GET: async () => json({ data: await detectAgents() }),
         POST: async () => json({ data: await refreshAgents() }), // Rescan Host: drop cache, re-probe
+      },
+      "/harnesses": {
+        GET: async () => json({ data: await probeHarnesses() }),
+      },
+      "/harnesses/rescan": {
+        POST: async () => {
+          await refreshAgents();
+          return json({ data: await probeHarnesses() });
+        },
       },
       "/agents/select": {
         POST: async (req) => {

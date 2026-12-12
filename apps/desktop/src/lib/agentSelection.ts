@@ -1,10 +1,5 @@
 import type { AgentCliInfo, AgentCurrent, ChatSession } from "@coalesce/shared";
 
-/** Auto-select only verified, installed CLIs so unsupported harnesses are never picked by default. */
-export function pickFirstVerifiedCli(clis: AgentCliInfo[]): AgentCliInfo | undefined {
-  return clis.find((c) => c.installed && c.verified);
-}
-
 /** Resolve the freshest session record from the list so bindings stay current after refresh. */
 export function resolveActiveSession(
   sessions: ChatSession[],

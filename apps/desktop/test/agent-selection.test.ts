@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentCliInfo, ChatSession } from "@coalesce/shared";
 import {
-  pickFirstVerifiedCli,
   resolveActiveSession,
   needsGlobalModel,
   formatBoundAgentLabel,
@@ -16,11 +15,6 @@ const CLIS: AgentCliInfo[] = [
 ];
 
 describe("agentSelection helpers", () => {
-  test("pickFirstVerifiedCli skips installed but unverified CLIs", () => {
-    expect(pickFirstVerifiedCli(CLIS)?.id).toBe("goose");
-    expect(pickFirstVerifiedCli([CLIS[0], CLIS[2]])).toBeUndefined();
-  });
-
   test("formatBoundAgentLabel displays effective session binding instead of global default", () => {
     expect(formatBoundAgentLabel({ agentCli: "goose", agentModel: "deepseek-chat" }, CLIS)).toBe(
       "Goose · deepseek-chat"

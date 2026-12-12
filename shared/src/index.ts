@@ -160,3 +160,32 @@ export interface CapabilitySpec {
   effectful: boolean;
   description: string;
 }
+
+// --- Phase 2.1: harness adapter registry & readiness ---
+
+export type HarnessTransport = "acp" | "cli-stream" | "cli-oneshot" | "native";
+
+export type HarnessReadiness = "ready" | "installed_unverified" | "missing" | "misconfigured";
+
+export interface HarnessCapabilities {
+  acp: boolean;
+  streaming: boolean;
+  sessionResume: boolean;
+  sessionDelete: boolean;
+  modelListing: boolean;
+  permissionBridge: boolean;
+  mcpIsolation: boolean;
+}
+
+export interface HarnessInfo {
+  id: string;
+  name: string;
+  transport: HarnessTransport;
+  installed: boolean;
+  verified: boolean;
+  readiness: HarnessReadiness;
+  version: string | null;
+  path: string | null;
+  capabilities: HarnessCapabilities;
+  diagnostics?: string;
+}
