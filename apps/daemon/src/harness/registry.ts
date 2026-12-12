@@ -7,6 +7,7 @@ import { AGENT_CLIS, detectAgents, listAgentModels, runCliAgent, type AgentCliDe
 import { backendSessionExists, deleteBackendSession, resolveRef } from "../agent/cli-session";
 import { createAcpHarnessAdapter } from "./acp-adapters";
 import { createClaudeHarnessAdapter } from "./claude-adapter";
+import { createCodexHarnessAdapter } from "./codex-adapter";
 import type { HarnessAdapter } from "./types";
 
 export function computeReadiness(info: {
@@ -137,6 +138,8 @@ for (const def of AGENT_CLIS) {
     defaultRegistry.register(createAcpHarnessAdapter({ def, acpArgs: ["acp"] }));
   } else if (def.id === "claude") {
     defaultRegistry.register(createClaudeHarnessAdapter());
+  } else if (def.id === "codex") {
+    defaultRegistry.register(createCodexHarnessAdapter());
   } else {
     defaultRegistry.register(createCliAdapter(def));
   }

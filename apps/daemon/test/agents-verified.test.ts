@@ -10,6 +10,7 @@ describe("agent CLI verification flag", () => {
     expect(infos.find((i) => i.id === "opencode")!.verified).toBe(true);
     expect(infos.find((i) => i.id === "antigravity")!.verified).toBe(true);
     expect(infos.find((i) => i.id === "claude")!.verified).toBe(true);
-    for (const id of ["codex", "crush"]) expect(infos.find((i) => i.id === id)!.verified).toBe(false);
+    expect(infos.find((i) => i.id === "codex")!.verified).toBe(true);
+    for (const id of ["crush"]) expect(infos.find((i) => i.id === id)!.verified).toBe(false);
   });
 });

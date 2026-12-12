@@ -65,7 +65,8 @@ export const AGENT_CLIS: AgentCliDef[] = [
     streamJson: true,
   },
   {
-    verified: false,
+    // verified against codex-cli 0.177.3: exec --json --sandbox read-only --skip-git-repo-check -
+    verified: true,
     id: "codex",
     name: "Codex",
     cmd: "codex",
@@ -73,6 +74,8 @@ export const AGENT_CLIS: AgentCliDef[] = [
     modelArgs: (m) => ["--model", m],
     modelPos: "inline",
     listModelsCmds: [],
+    stdinArgs: ["exec", "-"],
+    streamJson: true,
   },
   {
     // verified against agy 1.5.30: acp stdio server, models, --sandbox, --mode plan, -p

@@ -7,7 +7,7 @@ test("Claude and Codex fall back to validated public IDs without changing Crush"
     '<code>claude-sonnet-4-5</code> claude-opus-4-6 claude-sonnet-4-5',
   ));
   try {
-    expect(AGENT_CLIS.find((a) => a.id === "codex")?.verified).toBe(false);
+    expect(AGENT_CLIS.find((a) => a.id === "codex")?.verified).toBe(true);
     expect(await listAgentModels("claude")).toEqual(["claude-opus-4-6", "claude-sonnet-4-5"]);
     expect(String(fetcher.mock.calls[0][0])).toContain("docs.anthropic.com");
     fetcher.mockResolvedValue(new Response('Literal["gpt-5.2", "o3", "codex-mini-latest", "gpt-5.2", "not-a-model"]'));

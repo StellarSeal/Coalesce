@@ -156,6 +156,26 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
       disclosure: GOOSE_GATED + plan,
     };
   }
+  if (cli === "codex") {
+    const env: Record<string, string> = {};
+    if (input.panelUrl && input.credentialsRef) {
+      env.COALESCE_PANEL_URL = input.panelUrl.replace(/\/+$/, "");
+      env.COALESCE_CRED_REF = input.credentialsRef;
+      env.COALESCE_DB_PATH = input.dbPath ?? defaultDbPath();
+    }
+    if (input.runId) env.COALESCE_RUN_ID = input.runId;
+    if (input.serverUuid) env.COALESCE_SERVER_UUID = input.serverUuid;
+    if (input.planMode) env.COALESCE_PLAN_MODE = "1";
+    return {
+      gated: true,
+      mechanism: "permission-deny",
+      argv: ["--sandbox", "read-only", "--skip-git-repo-check"],
+      env,
+      disclosure:
+        "Codex runs with a read-only host sandbox. Use Coalesce MCP tools for all server work. Destructive Coalesce tools may be blocked pending operator approval." +
+        plan,
+    };
+  }
   if (cli === "claude") {
     const found = input.mcpExe === undefined ? findMcpExe() : input.mcpExe;
     if (!found) {

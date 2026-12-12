@@ -32,7 +32,7 @@ describe("harness adapter registry", () => {
     for (const def of AGENT_CLIS) {
       const adapter = getHarness(def.id);
       const isAcp = def.id === "goose" || def.id === "opencode" || def.id === "antigravity";
-      const hasIsolation = isAcp || def.id === "claude";
+      const hasIsolation = isAcp || def.id === "claude" || def.id === "codex";
       expect(adapter).not.toBeNull();
       expect(adapter?.verified).toBe(def.verified);
       expect(adapter?.capabilities.acp).toBe(isAcp);
