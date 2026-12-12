@@ -32,6 +32,14 @@ import {
   type WorkspaceInfo,
 } from "./lib/ipc";
 import { liveToolCalls } from "./lib/timeline";
+import {
+  EMPTY_SESSION_LIVE_STATE,
+  applyAgentEvent,
+  setPendingUser,
+  clearSessionTurnState,
+  selectSessionLive,
+  type SessionLiveState,
+} from "./lib/sessionState";
 import { runStartup, type StartupStage } from "./lib/startup";
 import { SettingsModal, applyPrefs, loadPrefs } from "./components/SettingsModal";
 import { Toast } from "./components/ui";
@@ -84,20 +92,11 @@ export default function App() {
 
   const [logs, setLogs] = useState<string[]>([]);
   const [agentEvents, setAgentEvents] = useState<AgentEventPayload[]>([]);
-  // Live streamed reply text for the running turn — ephemeral, kept out of
-  // agentEvents (drawer + activity line stay on durable events only).
-  const [liveText, setLiveText] = useState<{ sessionId: string; text: string } | null>(null);
-  // Pre-tool narration paragraphs for the running turn; replaced by the durable
-  // reply when the turn ends (never persisted — the reply is the record).
-  const [thoughts, setThoughts] = useState<{ sessionId: string; items: string[] } | null>(null);
-  // Text the operator sent for the running turn. Rendered independently of the
-  // durable transcript so a mid-turn refetch cannot make it disappear.
-  const [pendingUserText, setPendingUserText] = useState<{ sessionId: string; text: string } | null>(null);
+  // Per-session ephemeral live state (streamed text, thoughts, pending prompt, approvals).
+  const [liveState, setLiveState] = useState<SessionLiveState>(EMPTY_SESSION_LIVE_STATE);
   // Sessions the operator asked to stop: distinguishes an intentional stop
   // from a genuine turn failure when the request unwinds.
   const stoppedSessions = useRef(new Set<string>());
-  // Active interactive approval request for the running turn.
-  const [pendingApproval, setPendingApproval] = useState<AgentEventPayload | null>(null);
 
   // Workspace & Setup state
   const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceInfo | null>(null);
@@ -246,33 +245,21 @@ export default function App() {
     const unAgent = connectAgentEvents(
       (ev) => {
         if (ev.type === "agent:task_start" && ev.taskId) {
-          // New turn: drop any stale live state for that session.
-          setThoughts((prev) => (prev?.sessionId === ev.taskId ? null : prev));
-          setLiveText((prev) => (prev?.sessionId === ev.taskId ? null : prev));
+          setLiveState((prev) => applyAgentEvent(prev, ev));
         }
         if (ev.type === "agent:thought" && ev.taskId && typeof ev.text === "string") {
-          // The daemon flushes each finished pre-tool paragraph; its copy is the
-          // canonical complete segment, so it replaces the streamed partial.
-          const sid = ev.taskId;
-          const para = ev.text;
-          setThoughts((prev) => {
-            const items = prev?.sessionId === sid ? prev.items : [];
-            return { sessionId: sid, items: [...items, para] };
-          });
-          setLiveText((prev) => (prev?.sessionId === sid ? null : prev));
+          setLiveState((prev) => applyAgentEvent(prev, ev));
           return;
         }
         if (ev.type === "agent:done" && ev.taskId) {
           // Event-side completion: the HTTP send can hang on orphaned CLI
           // pipes; the status line must flip off the moment the turn is over.
           setBusySession(ev.taskId, false);
-          setThoughts((prev) => (prev?.sessionId === ev.taskId ? null : prev));
-          setLiveText((prev) => (prev?.sessionId === ev.taskId ? null : prev));
-          setPendingUserText((prev) => (prev?.sessionId === ev.taskId ? null : prev));
+          setLiveState((prev) => applyAgentEvent(prev, ev));
           return;
         }
         if (ev.type === "agent:text_delta" && ev.taskId && typeof ev.text === "string") {
-          setLiveText({ sessionId: ev.taskId, text: ev.text });
+          setLiveState((prev) => applyAgentEvent(prev, ev));
           return;
         }
         if (ev.type === "agent:usage" && ev.taskId && typeof ev.contextTokens === "number") {
@@ -285,10 +272,8 @@ export default function App() {
           if (typeof ev.limit === "number") setContextLimit(ev.limit);
           return;
         }
-        if (ev.type === "agent:approval_request") {
-          setPendingApproval(ev);
-        } else if (ev.type === "agent:approval_resolved") {
-          setPendingApproval((cur) => (cur?.approvalId === ev.approvalId ? null : cur));
+        if (ev.type === "agent:approval_request" || ev.type === "agent:approval_resolved") {
+          setLiveState((prev) => applyAgentEvent(prev, ev));
         }
         setAgentEvents((prev) => [...prev.slice(-300), ev]);
       },
@@ -448,24 +433,16 @@ export default function App() {
     ? agentEvents.filter((e) => e.taskId === activeSession.id)
     : [];
   const activity = sessionEvents.length > 0 ? sessionEvents[sessionEvents.length - 1] : null;
-  // Streamed text renders only for the active session's running turn.
-  const activeLiveText =
-    activeBusy && liveText && liveText.sessionId === activeSession?.id
-      ? liveText.text
-      : undefined;
-
-  // The operator's message for the running turn, independent of the
-  // durable transcript so a mid-turn refetch cannot make it disappear.
-  const activePendingUserText =
-    activeBusy && pendingUserText && pendingUserText.sessionId === activeSession?.id
-      ? pendingUserText.text
-      : null;
+  const {
+    liveText: activeLiveText,
+    thoughts: activeThoughts,
+    pendingUserText: activePendingUserText,
+    pendingApproval,
+  } = selectSessionLive(liveState, activeSession?.id, activeBusy);
 
   // Live tool history for the running turn: events since its last task_start.
   const turnStart = sessionEvents.map((e) => e.type).lastIndexOf("agent:task_start");
   const activeLiveCalls = activeBusy ? liveToolCalls(sessionEvents.slice(Math.max(0, turnStart))) : [];
-  // Pre-tool narration for the active session's running turn.
-  const activeThoughts = activeBusy && thoughts && thoughts.sessionId === activeSession?.id ? thoughts.items : [];
   const activeTurnStartTs =
     activeBusy && turnStart >= 0 ? sessionEvents[turnStart]?.ts ?? null : null;
   // Context tokens: `sessions` carries live agent:usage patches.
@@ -590,7 +567,7 @@ export default function App() {
     setBusySession(sessionId, true);
     // Keep the operator's text on screen even if a refetch replaces the
     // optimistic row with a shorter durable list mid-turn.
-    setPendingUserText({ sessionId, text: content });
+    setLiveState((prev) => setPendingUser(prev, sessionId, content));
 
     const tempUserMsg: ChatMessage = {
       id: Date.now(),
@@ -624,10 +601,7 @@ export default function App() {
       setMessages((prev) => [...prev, errMsg]);
     } finally {
       setBusySession(sessionId, false);
-      setLiveText(null);
-      setThoughts(null);
-      setPendingApproval(null);
-      setPendingUserText(null);
+      setLiveState((prev) => clearSessionTurnState(prev, sessionId));
     }
   };
 
