@@ -54,6 +54,9 @@ import { DocsViewerModal } from "./components/DocsViewerModal";
 import { BootSplash } from "./components/BootSplash";
 import { SessionTabs, type TileState } from "./components/SessionTabs";
 import { OnboardingWizard } from "./components/OnboardingWizard";
+import { AppShell } from "./components/AppShell";
+import { ApprovalInboxBanner } from "./components/ApprovalInboxBanner";
+import type { AppViewId } from "./lib/navigation";
 
 /** Read-only side pane used when two sessions are tiled side-by-side. */
 function TilePane({
@@ -118,6 +121,7 @@ export default function App() {
   const [showWizard, setShowWizard] = useState(false);
   const [showAgentCheck, setShowAgentCheck] = useState(false);
   const [tile, setTile] = useState<TileState | null>(null);
+  const [activeView, setActiveView] = useState<AppViewId>("agent");
   const [tiledMessages, setTiledMessages] = useState<ChatMessage[]>([]);
 
   // Act 2c: agent CLI + model pickers (bar under the chatbar)
@@ -706,71 +710,79 @@ export default function App() {
     }
   };
 
+  const allPendingApprovals = Object.values(liveState.approvals).flat();
+
   return (
-    <div
-      className={`app-container${booting && !bootExiting ? " app-booting" : ""}`}
-      inert={booting && !bootExiting}
-      aria-hidden={booting && !bootExiting}
-    >
-      <Sidebar
+    <>
+      <AppShell
+        activeView={activeView}
+        onSelectView={setActiveView}
         servers={servers}
         activeServer={activeServer}
         onSelectServer={setActiveServer}
-        onAddPanel={handleAddPanel}
-        sessions={sessions}
-        activeSession={activeSession}
-        onSelectSession={setActiveSession}
-        onCreateSession={handleCreateSession}
-        onDeleteSessions={handleDeleteSessions}
-        onRenameSession={(id, title) => handleUpdateSession(id, { title })}
-        onPinSession={(id, pinned) => handleUpdateSession(id, { pinned })}
-        onOpenDocs={() => setShowDocsModal(true)}
-        onOpenSetup={() => setShowSetupModal(true)}
+        daemonOnline={daemonOnline}
+        runningCount={busy.size}
+        pendingApprovalCount={allPendingApprovals.length}
         onOpenSettings={() => setShowSettings(true)}
-      />
+        inert={booting && !bootExiting}
+      >
+        {activeView === "agent" ? (
+          <div style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0 }}>
+            <Sidebar
+              servers={servers}
+              activeServer={activeServer}
+              onSelectServer={setActiveServer}
+              onAddPanel={handleAddPanel}
+              sessions={sessions}
+              activeSession={activeSession}
+              onSelectSession={setActiveSession}
+              onCreateSession={handleCreateSession}
+              onDeleteSessions={handleDeleteSessions}
+              onRenameSession={(id, title) => handleUpdateSession(id, { title })}
+              onPinSession={(id, pinned) => handleUpdateSession(id, { pinned })}
+              onOpenDocs={() => setShowDocsModal(true)}
+              onOpenSetup={() => setShowSetupModal(true)}
+              onOpenSettings={() => setShowSettings(true)}
+            />
 
-      <main className="main-stage">
-        <header className="stage-header">
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            <span className="stage-title">
-              {activeServer ? activeServer.name : "No server selected"}
-            </span>
-            {activeSession && (
-              <span
-                style={{ color: "var(--text-dim)", fontSize: "12px" }}
-                title="Operational target bound to this session — Pterodactyl server UUID"
-              >
-                / {sessions.find((x) => x.id === activeSession.id)?.title ?? activeSession.title} · target {activeSession.serverUuid}
-              </span>
-            )}
-          </div>
+            <div className="main-stage" style={{ flex: 1, minWidth: 0 }}>
+              <ApprovalInboxBanner
+                approvals={allPendingApprovals}
+                serverName={activeServer?.name ?? null}
+                onApprove={handleGrantApproval}
+                onDeny={handleDenyApproval}
+              />
 
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            {workspaceInfo?.setup_done && (
-              <span className="badge" style={{ color: "var(--text-muted)" }}>
-                Setup Configured
-              </span>
-            )}
-            <span
-              className="badge"
-              style={{
-                borderColor: daemonOnline ? "var(--success)" : "var(--danger)",
-                color: daemonOnline ? "var(--success)" : "var(--danger)",
-              }}
-            >
-              {daemonOnline ? "Daemon Online" : "Daemon Offline"}
-            </span>
-          </div>
-        </header>
+              <header className="stage-header">
+                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                  <span className="stage-title">
+                    {activeServer ? activeServer.name : "No server selected"}
+                  </span>
+                  {activeSession && (
+                    <span
+                      style={{ color: "var(--text-dim)", fontSize: "12px" }}
+                      title="Operational target bound to this session — Pterodactyl server UUID"
+                    >
+                      / {sessions.find((x) => x.id === activeSession.id)?.title ?? activeSession.title} · target {activeSession.serverUuid}
+                    </span>
+                  )}
+                </div>
 
-        <SessionTabs
-          sessions={sessions}
-          activeSession={activeSession}
-          tile={tile}
-          onSelect={setActiveSession}
-          onTile={(sessionId, side) => setTile({ sessionId, side })}
-          onUntile={() => setTile(null)}
-        />
+                <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                  {workspaceInfo?.setup_done && (
+                    <span className="status-pill status-pill--violet">Setup Configured</span>
+                  )}
+                </div>
+              </header>
+
+              <SessionTabs
+                sessions={sessions}
+                activeSession={activeSession}
+                tile={tile}
+                onSelect={setActiveSession}
+                onTile={(sessionId, side) => setTile({ sessionId, side })}
+                onUntile={() => setTile(null)}
+              />
 
         {tile && tiledSession ? (
           <div className="tile-row">
@@ -916,7 +928,24 @@ export default function App() {
             setAgentEvents([]);
           }}
         />
-      </main>
+            </div>
+          </div>
+        ) : (
+          <div className="shell-view-scroll">
+            <div className="shell-view-header">
+              <div>
+                <h1 className="shell-view-title">{activeView}</h1>
+                <p className="shell-view-subtitle">
+                  {activeServer ? activeServer.name : "Select a server to inspect operational data"}
+                </p>
+              </div>
+              <button type="button" className="btn-primary" onClick={() => setActiveView("agent")}>
+                Open Agent
+              </button>
+            </div>
+          </div>
+        )}
+      </AppShell>
 
       {showSetupModal && activeServer && (
         <SetupModal
@@ -954,6 +983,6 @@ export default function App() {
           onExited={() => setBooting(false)}
         />
       )}
-    </div>
+    </>
   );
 }
