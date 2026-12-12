@@ -1,6 +1,6 @@
 // Conversation mirroring: 1 Coalesce session = 1 backend agent CLI session.
 // ponytail: goose 1.52.0 + opencode 1.18.33 only; verify other CLIs before adding.
-import { resolveCmd, extractCliError, readRecentCliLog } from "./detect";
+import { resolveCmd, extractCliError, readRecentCliLog, killTree } from "./detect";
 
 export const backendName = (sessionId: string) => `coalesce-${sessionId}`;
 
@@ -71,7 +71,9 @@ export async function resolveRef(cli: string, sessionId: string, cwd?: string): 
 async function gooseAcpDelete(gooseId: string, cwd?: string): Promise<void> {
   const path = resolveCmd("goose");
   if (!path) throw new Error("goose not found");
-  const proc = Bun.spawn(process.platform === "win32" ? ["cmd", "/c", path, "acp"] : [path, "acp"], { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd });
+  // Spawn .exe directly on Windows so spaced paths aren't mangled by cmd /c; only wrap shims.
+  const argv = process.platform === "win32" && /\.(cmd|bat)$/i.test(path) ? ["cmd", "/c", path, "acp"] : [path, "acp"];
+  const proc = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd });
   const reader = proc.stdout.getReader();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -117,7 +119,7 @@ async function gooseAcpDelete(gooseId: string, cwd?: string): Promise<void> {
     ]);
   } finally {
     clearTimeout(timer);
-    proc.kill();
+    killTree(proc.pid);
     try {
       await reader.cancel();
     } finally {

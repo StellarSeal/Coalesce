@@ -110,23 +110,37 @@ export class PterodactylClient {
   }
 
   readFile(uuid: string, path: string): Promise<string> {
-    // LuckyVN fork returns the file body raw (text/plain); standard panels wrap it
-    // as {"content": ...}. Accept both — JSON only when it actually has content.
-    return this.reqText(
+    // LuckyVN fork returns the file body raw (text/plain); standard panels may wrap
+    // non-JSON files as {"content": "..."}. Only unwrap an unambiguous single-key
+    // JSON envelope on non-.json paths so real JSON configs are never mangled.
+    return this.reqTextWithMeta(
       `/servers/${uuid}/files/contents?file=${encodeURIComponent(path)}`
-    ).then((body) => {
-      try {
-        const j = JSON.parse(body) as { content?: unknown };
-        if (typeof j.content === "string") return j.content;
-      } catch {
-        // raw body — fall through
+    ).then(({ body, contentType }) => {
+      if (
+        contentType.toLowerCase().includes("application/json") &&
+        !path.toLowerCase().endsWith(".json")
+      ) {
+        try {
+          const j = JSON.parse(body) as unknown;
+          if (
+            j &&
+            typeof j === "object" &&
+            !Array.isArray(j) &&
+            Object.keys(j).length === 1 &&
+            typeof (j as { content?: unknown }).content === "string"
+          ) {
+            return (j as { content: string }).content;
+          }
+        } catch {
+          // raw body — fall through
+        }
       }
       return body;
     });
   }
 
   /** Raw-text variant of req for endpoints whose body is not JSON (LuckyVN file contents). */
-  private async reqText(path: string): Promise<string> {
+  private async reqTextWithMeta(path: string): Promise<{ body: string; contentType: string }> {
     const res = await fetch(`${this.panelUrl}/api/client${path}`, {
       signal: AbortSignal.timeout(30_000),
       headers: {
@@ -135,7 +149,7 @@ export class PterodactylClient {
       },
     });
     if (!res.ok) throw new Error(`Pterodactyl ${path}: ${res.status} ${await res.text()}`);
-    return res.text();
+    return { body: await res.text(), contentType: res.headers.get("content-type") ?? "" };
   }
 
   /** Verified: POST (not PUT), raw content as body. */
