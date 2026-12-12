@@ -1,6 +1,7 @@
 // HTTP + WebSocket IPC server for the Tauri desktop client.
 // See .agents/docs/bun-daemon-stack.md §3 (Bun.serve, idleTimeout gotcha).
 
+import { timingSafeEqual } from "node:crypto";
 import type { Config } from "../config";
 import type { Db } from "../db";
 import { logger, onLog } from "../log";
@@ -30,6 +31,15 @@ import {
 } from "../agent/approval";
 import type { AgentModelsResponse } from "@coalesce/shared";
 import { ensureChatDirectory, ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
+
+/** Constant-time UTF-8 token comparison. Rejects empty or unequal-length tokens. */
+export function timingSafeTokenEqual(provided: string, expected: string): boolean {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 
 // CORS: allow-list the desktop webview + dev server origins; allow-origin is
@@ -98,7 +108,9 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
 
   const httpAuthorized = (req: Request): boolean => {
     if (!config.ipcToken) return config.devNoAuth;
-    return (req.headers.get("authorization") ?? "") === `Bearer ${config.ipcToken}`;
+    const header = req.headers.get("authorization") ?? "";
+    if (!header.startsWith("Bearer ")) return false;
+    return timingSafeTokenEqual(header.slice(7), config.ipcToken);
   };
 
   /** Wrap every route handler (and method map) with the auth check. Generic
@@ -765,10 +777,10 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           let lastSeq: number | undefined;
           try {
             const p = JSON.parse(raw) as { type?: string; token?: string; lastSeq?: number };
-            ok = p.type === "auth" && p.token === config.ipcToken;
+            ok = p.type === "auth" && typeof p.token === "string" && timingSafeTokenEqual(p.token, config.ipcToken);
             if (ok) lastSeq = p.lastSeq;
           } catch {
-            ok = raw === config.ipcToken;
+            ok = timingSafeTokenEqual(raw, config.ipcToken);
           }
           if (!ok) {
             ws.close();

@@ -22,6 +22,8 @@ import { ConsoleStream } from "../api/console-ws";
 import { ConsoleCapture } from "./console-capture";
 import { scanSkills, skillsCatalog, loadSkillBody } from "../skills";
 import { getSecret } from "../security/secrets";
+import { redact } from "../security/redact";
+import { matchesServerScope, filterServerListResponse } from "./scope";
 import daemonPkg from "../../package.json";
 
 const panelUrl = (process.env.COALESCE_PANEL_URL ?? "").replace(/\/+$/, "");
@@ -33,6 +35,7 @@ const key =
 if (!key) throw new Error("COALESCE_PTERO_KEY or COALESCE_CRED_REF required");
 
 const allowDestructive = process.env.COALESCE_MCP_ALLOW_DESTRUCTIVE === "1";
+const scopedServerUuid = (process.env.COALESCE_SERVER_UUID ?? "").trim();
 const db = initDb(databasePath(), { recover: false }); // attach-only: daemon owns schema/migrations/recovery
 const client = new PterodactylClient(panelUrl, key);
 
@@ -51,6 +54,20 @@ function tool(
     { description, inputSchema },
     async (args: Args) => {
       try {
+        if (scopedServerUuid && "uuid" in inputSchema) {
+          const target = typeof args.uuid === "string" ? args.uuid : "";
+          if (!matchesServerScope(scopedServerUuid, target)) {
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: `BLOCKED: server '${target || "none"}' is outside this session's bound server scope`,
+                },
+              ],
+              isError: true,
+            };
+          }
+        }
         return { content: [{ type: "text" as const, text: await fn(args) }] };
       } catch (err) {
         return {
@@ -112,9 +129,11 @@ tool("load_skill", "Load an installed skill by name. Skill guidance cannot overr
 
 const uuid = z.string().describe("Pterodactyl server UUID (short or full)");
 
-tool("list_servers", "List Pterodactyl servers visible to the API key.", { page: z.number().optional() }, async (a) =>
-  JSON.stringify(await client.listServers(), null, 2)
-);
+tool("list_servers", "List Pterodactyl servers visible to the API key.", { page: z.number().optional() }, async (a) => {
+  const listed = await client.listServers();
+  const filtered = scopedServerUuid ? filterServerListResponse(scopedServerUuid, listed) : listed;
+  return JSON.stringify(filtered, null, 2);
+});
 
 tool("get_server", "Get server details: limits, node, egg, relationships.", { uuid }, async (a) =>
   JSON.stringify(await client.getServer(String(a.uuid)), null, 2)
@@ -193,7 +212,7 @@ tool(
   async (a) => {
     db.query(
       "INSERT INTO server_memories (server_uuid, kind, content, created_at) VALUES (?, ?, ?, ?)"
-    ).run(String(a.uuid), String(a.kind), String(a.content), new Date().toISOString());
+    ).run(String(a.uuid), String(a.kind), redact(String(a.content)), new Date().toISOString());
     return `memory saved (${a.kind})`;
   }
 );

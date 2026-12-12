@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { readFile, readdir } from "node:fs/promises";
 import { parse as parseYaml } from "yaml";
 import { join } from "node:path";
-import { redact } from "../session/distill";
+import { redact } from "../security/redact";
 
 export interface AgentCliDef {
   id: string;
@@ -447,6 +447,18 @@ function killOrphanChildren(pid: number): void {
   );
 }
 
+/** Scrub Coalesce credentials from child CLI env so external agents never
+ * inherit panel keys, credential refs, IPC tokens, or the JWT signing secret. */
+const SENSITIVE_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|CRED_REF|IPC_TOKEN|JWT_SECRET))$/i;
+export function scrubCoalesceEnv(sourceEnv: Record<string, string | undefined> = process.env): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(sourceEnv)) {
+    if (SENSITIVE_COALESCE.test(k) || v === undefined) continue;
+    env[k] = v;
+  }
+  return env;
+}
+
 export async function runCliAgent(
   id: string,
   prompt: string,
@@ -469,21 +481,7 @@ export async function runCliAgent(
       `${def.name} has no verified launch restrictions (flags/stdin transport unconfirmed against an installed build) - operational mode disabled`
     );
   }
-/** Scrub Coalesce credentials from the child env (P6): the CLI agent must
- * never see our LLM key, Ptero key, credential ref, or IPC token — its own
- * provider config (config files or its own env vars) is the user's business.
- * Everything else passes through untouched (PATH, HOME, its own API keys). */
-const SENSITIVE_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|CRED_REF|IPC_TOKEN))$/i;
-const scrubbedEnv = (): Record<string, string> => {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (SENSITIVE_COALESCE.test(k) || v === undefined) continue;
-    env[k] = v;
-  }
-  return env;
-};
-
-// Prompt travels via stdin - it NEVER enters the cmd.exe command string,
+  // Prompt travels via stdin - it NEVER enters the cmd.exe command string,
   // so embedded quotes/metacharacters cannot alter the launch line.
   const resolved = resolveCmd(def.cmd);
   if (!resolved) throw new Error(`${def.name} not found on PATH or in known install locations`);
@@ -508,7 +506,7 @@ const scrubbedEnv = (): Record<string, string> => {
     stdout: "pipe",
     stderr: "pipe",
     stdin: "pipe",
-    env: { ...scrubbedEnv(), ...extraEnv },
+    env: { ...scrubCoalesceEnv(), ...extraEnv },
     cwd,
   });
   let timedOut = false;

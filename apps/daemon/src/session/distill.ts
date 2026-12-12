@@ -18,6 +18,9 @@ import type { Db } from "../db";
 import type { ChatMessage, ExecutionStatus } from "@coalesce/shared";
 import { listMessages, getSession } from "../db/queries";
 import { TOOLS } from "../agent/tools";
+import { redact } from "../security/redact";
+
+export { redact };
 
 /** Tool names the registry marks destructive — they change the server. */
 const DESTRUCTIVE_TOOLS = new Set(
@@ -43,23 +46,6 @@ const MAX_NOTE_CHARS = 2000;
 interface ToolCallRecord {
   name: string;
   ok: boolean;
-}
-
-/** Redact obvious credentials before a note is persisted as future context. */
-export function redact(text: string): string {
-  return (
-    text
-      // Bearer tokens / long opaque keys in prose or commands.
-      .replace(/\b(bearer\s+)[A-Za-z0-9._~+/-]{16,}=*/gi, "$1[redacted]")
-      // key=value / key: value pairs whose key looks secret-ish.
-      .replace(
-        /\b([A-Za-z0-9_]*(?:token|secret|password|passwd|api[_-]?key|client[_-]?key|authorization)[A-Za-z0-9_]*)\s*[:=]\s*("?)([^\s"',;]{6,})\2/gi,
-        "$1=$2[redacted]$2"
-      )
-      // Pterodactyl-style keys (ptlc_/ptla_) and long hex blobs.
-      .replace(/\bptl[ac]_[A-Za-z0-9]{20,}\b/g, "[redacted]")
-      .replace(/\b[A-Fa-f0-9]{40,}\b/g, "[redacted]")
-  );
 }
 
 /** Parse the persisted tool-result envelope; tolerate older/shorter shapes. */
