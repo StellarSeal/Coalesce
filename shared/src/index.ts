@@ -319,3 +319,29 @@ export interface OrchestratorJob {
   finishedAt: string | null;
   steps?: OrchestratorStep[];
 }
+
+// --- Phase 5.5: SQLite task scheduler with leases (schema v7) ---
+
+export type ScheduledTaskMode = "desktop_only" | "always";
+
+export interface ScheduledTask {
+  id: string;
+  serverUuid: string;
+  name: string;
+  intervalSeconds: number;
+  mode: ScheduledTaskMode;
+  enabled: boolean;
+  mutating: boolean;
+  harnessId: string | null;
+  prompt: string;
+  leaseOwner: string | null;
+  leaseUntil: string | null;
+  nextRunAt: string;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  lastError: string | null;
+  retryCount: number;
+  maxRetries: number;
+  createdAt: string;
+  updatedAt: string;
+}

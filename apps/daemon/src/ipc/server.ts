@@ -34,6 +34,13 @@ import {
   transitionKnowledgeStatus,
 } from "../knowledge/lifecycle";
 import { cancelJob, createJob, getJob, listJobs, type CreateJobStepInput } from "../orchestrator/jobs";
+import {
+  createScheduledTask,
+  deleteScheduledTask,
+  getScheduledTask,
+  listScheduledTasks,
+  updateScheduledTask,
+} from "../orchestrator/scheduler";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
@@ -701,6 +708,74 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const name = writeDoc(ws, body.name, body.content);
           return json({ data: { name } }, 201);
         },
+      },
+      "/scheduler/tasks": {
+        GET: (req) => {
+          const url = new URL(req.url);
+          const serverUuid = url.searchParams.get("serverUuid") || undefined;
+          return json({ data: listScheduledTasks(deps.db, serverUuid) });
+        },
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as {
+            serverUuid?: unknown;
+            name?: unknown;
+            intervalSeconds?: unknown;
+            mode?: unknown;
+            enabled?: unknown;
+            mutating?: unknown;
+            harnessId?: unknown;
+            prompt?: unknown;
+            maxRetries?: unknown;
+          } | null;
+          if (
+            !body ||
+            typeof body.serverUuid !== "string" ||
+            typeof body.name !== "string" ||
+            typeof body.intervalSeconds !== "number" ||
+            typeof body.prompt !== "string"
+          ) {
+            return json({ error: "serverUuid, name, intervalSeconds, and prompt required" }, 400);
+          }
+          if (!getServer(deps.db, body.serverUuid)) return new Response(null, { status: 404 });
+          const task = createScheduledTask(deps.db, {
+            serverUuid: body.serverUuid,
+            name: body.name,
+            intervalSeconds: body.intervalSeconds,
+            mode: body.mode === "always" ? "always" : "desktop_only",
+            enabled: body.enabled !== false,
+            mutating: body.mutating === true,
+            harnessId: typeof body.harnessId === "string" ? body.harnessId : null,
+            prompt: body.prompt,
+            maxRetries: typeof body.maxRetries === "number" ? body.maxRetries : undefined,
+          });
+          return json({ data: task }, 201);
+        },
+      },
+      "/scheduler/tasks/:id": {
+        GET: (req) => {
+          const task = getScheduledTask(deps.db, req.params.id);
+          return task ? json({ data: task }) : new Response(null, { status: 404 });
+        },
+        PATCH: async (req) => {
+          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          if (!body) return json({ error: "json body required" }, 400);
+          const updated = updateScheduledTask(deps.db, req.params.id, {
+            name: typeof body.name === "string" ? body.name : undefined,
+            intervalSeconds: typeof body.intervalSeconds === "number" ? body.intervalSeconds : undefined,
+            mode: body.mode === "always" || body.mode === "desktop_only" ? body.mode : undefined,
+            enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+            mutating: typeof body.mutating === "boolean" ? body.mutating : undefined,
+            harnessId: typeof body.harnessId === "string" || body.harnessId === null ? (body.harnessId as string | null) : undefined,
+            prompt: typeof body.prompt === "string" ? body.prompt : undefined,
+            maxRetries: typeof body.maxRetries === "number" ? body.maxRetries : undefined,
+            nextRunAt: typeof body.nextRunAt === "string" ? body.nextRunAt : undefined,
+          });
+          return updated ? json({ data: updated }) : new Response(null, { status: 404 });
+        },
+        DELETE: (req) =>
+          deleteScheduledTask(deps.db, req.params.id)
+            ? new Response(null, { status: 204 })
+            : new Response(null, { status: 404 }),
       },
       "/jobs": {
         GET: (req) => {

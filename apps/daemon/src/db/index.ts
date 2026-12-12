@@ -268,6 +268,28 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
       UNIQUE (job_id, step_index)
     );
     CREATE INDEX IF NOT EXISTS idx_osteps_job ON orchestrator_steps(job_id, step_index);
+    CREATE TABLE IF NOT EXISTS scheduled_tasks (
+      id TEXT PRIMARY KEY,
+      server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+      name TEXT NOT NULL,
+      interval_seconds INTEGER NOT NULL,
+      mode TEXT NOT NULL CHECK (mode IN ('desktop_only','always')) DEFAULT 'desktop_only',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      mutating INTEGER NOT NULL DEFAULT 0,
+      harness_id TEXT,
+      prompt TEXT NOT NULL,
+      lease_owner TEXT,
+      lease_until TEXT,
+      next_run_at TEXT NOT NULL,
+      last_run_at TEXT,
+      last_status TEXT,
+      last_error TEXT,
+      retry_count INTEGER NOT NULL DEFAULT 0,
+      max_retries INTEGER NOT NULL DEFAULT 2,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sched_due ON scheduled_tasks(enabled, next_run_at);
   `);
   // Additive column (per-run nonsecret settings snapshot) — guarded for existing DBs.
   const runCols = db.query("PRAGMA table_info(chat_runs)").all() as { name?: string }[];
@@ -330,6 +352,7 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
     DELETE FROM knowledge_documents WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM orchestrator_steps WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM orchestrator_jobs WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM scheduled_tasks WHERE server_uuid NOT IN (SELECT uuid FROM servers);
   `);
   db.exec("PRAGMA foreign_keys = ON;");
   // Crash recovery: a fresh open never inherits "running" rows — unfinished
@@ -414,6 +437,7 @@ function attachValidated(db: Database, path: string): Database {
     "knowledge_relations",
     "orchestrator_jobs",
     "orchestrator_steps",
+    "scheduled_tasks",
   ];
   const tables = new Set(
     (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name)
@@ -441,7 +465,7 @@ function attachValidated(db: Database, path: string): Database {
   return db;
 }
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 function tableSql(db: Database, name: string): string {
   const row = db
@@ -672,6 +696,32 @@ function migrate(db: Database): void {
           UNIQUE (job_id, step_index)
         );
         CREATE INDEX IF NOT EXISTS idx_osteps_job ON orchestrator_steps(job_id, step_index);
+      `);
+    }
+    if (user_version < 7) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS scheduled_tasks (
+          id TEXT PRIMARY KEY,
+          server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+          name TEXT NOT NULL,
+          interval_seconds INTEGER NOT NULL,
+          mode TEXT NOT NULL CHECK (mode IN ('desktop_only','always')) DEFAULT 'desktop_only',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          mutating INTEGER NOT NULL DEFAULT 0,
+          harness_id TEXT,
+          prompt TEXT NOT NULL,
+          lease_owner TEXT,
+          lease_until TEXT,
+          next_run_at TEXT NOT NULL,
+          last_run_at TEXT,
+          last_status TEXT,
+          last_error TEXT,
+          retry_count INTEGER NOT NULL DEFAULT 0,
+          max_retries INTEGER NOT NULL DEFAULT 2,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_sched_due ON scheduled_tasks(enabled, next_run_at);
       `);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
