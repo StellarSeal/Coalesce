@@ -1,7 +1,7 @@
 // Server profile CRUD. Row ↔ camelCase mapping lives here; rest of daemon sees ServerProfile.
 
 import type { Db } from "./index";
-import type { ServerProfile } from "@coalesce/shared";
+import type { ServerEnvironment, ServerProfile } from "@coalesce/shared";
 
 interface ServerRow {
   id: number;
@@ -10,6 +10,11 @@ interface ServerRow {
   node_id: number | null;
   uuid: string;
   credentials_ref: string;
+  server_id?: string | null;
+  panel_id?: number | null;
+  panel_identifier?: string | null;
+  panel_uuid?: string | null;
+  environment?: string | null;
 }
 
 function toProfile(r: ServerRow): ServerProfile {
@@ -20,6 +25,11 @@ function toProfile(r: ServerRow): ServerProfile {
     nodeId: r.node_id,
     uuid: r.uuid,
     credentialsRef: r.credentials_ref,
+    serverId: r.server_id || r.uuid,
+    panelId: r.panel_id ?? null,
+    panelIdentifier: r.panel_identifier || r.uuid,
+    panelUuid: r.panel_uuid ?? null,
+    environment: (r.environment as ServerEnvironment) || "production",
   };
 }
 
@@ -32,24 +42,108 @@ export function getServer(db: Db, uuid: string): ServerProfile | null {
   return row ? toProfile(row) : null;
 }
 
+const FULL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHORT_ID_RE = /^[0-9a-f]{8}$/i;
+
+function normalizePanelUrl(url: string): string {
+  return url.trim().replace(/\/+$/, "").toLowerCase();
+}
+
+/**
+ * Resolve a server by canonical `serverId`, legacy `uuid`, `panelIdentifier`,
+ * or `panelUuid`, also considering unambiguous 8-hex short <-> 36-char UUID pairs.
+ * Returns null if not found OR if multiple rows match (fail closed on ambiguity).
+ */
+export function resolveServer(db: Db, idOrUuid: string): ServerProfile | null {
+  const key = idOrUuid.trim();
+  if (!key) return null;
+  const lower = key.toLowerCase();
+  const keyIsShort = SHORT_ID_RE.test(lower);
+  const keyIsFull = FULL_UUID_RE.test(lower);
+  const rows = db.query("SELECT * FROM servers").all() as ServerRow[];
+  const matches = rows.filter((r) => {
+    const ids = [r.server_id, r.uuid, r.panel_identifier, r.panel_uuid].filter(
+      (v): v is string => typeof v === "string" && v.length > 0
+    );
+    return ids.some((id) => {
+      if (id === key) return true;
+      const l = id.toLowerCase();
+      if ((keyIsShort || keyIsFull) && l === lower) return true;
+      if (keyIsShort && FULL_UUID_RE.test(l)) return l.startsWith(`${lower}-`);
+      if (keyIsFull && SHORT_ID_RE.test(l)) return lower.startsWith(`${l}-`);
+      return false;
+    });
+  });
+  return matches.length === 1 ? toProfile(matches[0]) : null;
+}
+
 export interface UpsertServerInput {
   name: string;
   panelUrl: string;
   nodeId?: number | null;
   uuid: string;
   credentialsRef: string;
+  serverId?: string;
+  panelId?: number | null;
+  panelIdentifier?: string;
+  panelUuid?: string | null;
+  environment?: ServerEnvironment;
 }
 
 export function upsertServer(db: Db, input: UpsertServerInput): ServerProfile {
-  db.query(
-    `INSERT INTO servers (name, panel_url, node_id, uuid, credentials_ref)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(uuid) DO UPDATE SET
-       name = excluded.name,
-       panel_url = excluded.panel_url,
-       node_id = excluded.node_id,
-       credentials_ref = excluded.credentials_ref`
-  ).run(input.name, input.panelUrl, input.nodeId ?? null, input.uuid, input.credentialsRef);
+  const existing = db.query("SELECT * FROM servers WHERE uuid = ?").get(input.uuid) as ServerRow | null;
+  if (existing && normalizePanelUrl(existing.panel_url) !== normalizePanelUrl(input.panelUrl)) {
+    throw new Error(
+      `server identifier '${input.uuid}' already belongs to panel '${existing.panel_url}'`
+    );
+  }
+  const serverId = existing?.server_id || input.serverId || input.uuid;
+  const panelId = input.panelId !== undefined ? input.panelId : (existing?.panel_id ?? null);
+  const panelIdentifier = input.panelIdentifier ?? (existing?.panel_identifier || input.uuid);
+  const panelUuid = input.panelUuid !== undefined ? input.panelUuid : (existing?.panel_uuid ?? null);
+  const environment = input.environment ?? ((existing?.environment as ServerEnvironment) || "production");
+  if (existing) {
+    db.query(
+      `UPDATE servers SET
+         name = ?,
+         panel_url = ?,
+         node_id = ?,
+         credentials_ref = ?,
+         server_id = ?,
+         panel_id = ?,
+         panel_identifier = ?,
+         panel_uuid = ?,
+         environment = ?
+       WHERE uuid = ?`
+    ).run(
+      input.name,
+      input.panelUrl,
+      input.nodeId ?? null,
+      input.credentialsRef,
+      serverId,
+      panelId,
+      panelIdentifier,
+      panelUuid,
+      environment,
+      input.uuid
+    );
+  } else {
+    db.query(
+      `INSERT INTO servers (name, panel_url, node_id, uuid, credentials_ref, server_id, panel_id, panel_identifier, panel_uuid, environment)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      input.name,
+      input.panelUrl,
+      input.nodeId ?? null,
+      input.uuid,
+      input.credentialsRef,
+      serverId,
+      panelId,
+      panelIdentifier,
+      panelUuid,
+      environment
+    );
+  }
   return getServer(db, input.uuid)!;
 }
 

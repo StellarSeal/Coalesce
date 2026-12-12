@@ -34,7 +34,12 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
       panel_url TEXT NOT NULL,
       node_id INTEGER,
       uuid TEXT NOT NULL UNIQUE,
-      credentials_ref TEXT NOT NULL
+      credentials_ref TEXT NOT NULL,
+      server_id TEXT,
+      panel_id INTEGER,
+      panel_identifier TEXT,
+      panel_uuid TEXT,
+      environment TEXT NOT NULL DEFAULT 'production'
     );
     CREATE TABLE IF NOT EXISTS server_memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -139,6 +144,23 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
   if (!sessCols.some((c) => c.name === "agent_model")) {
     db.query("ALTER TABLE chat_sessions ADD COLUMN agent_model TEXT").run();
   }
+  // Additive canonical server identity columns (v2) — guarded for existing v1 DBs.
+  const srvCols = db.query("PRAGMA table_info(servers)").all() as { name?: string }[];
+  if (!srvCols.some((c) => c.name === "server_id")) {
+    db.query("ALTER TABLE servers ADD COLUMN server_id TEXT").run();
+  }
+  if (!srvCols.some((c) => c.name === "panel_id")) {
+    db.query("ALTER TABLE servers ADD COLUMN panel_id INTEGER").run();
+  }
+  if (!srvCols.some((c) => c.name === "panel_identifier")) {
+    db.query("ALTER TABLE servers ADD COLUMN panel_identifier TEXT").run();
+  }
+  if (!srvCols.some((c) => c.name === "panel_uuid")) {
+    db.query("ALTER TABLE servers ADD COLUMN panel_uuid TEXT").run();
+  }
+  if (!srvCols.some((c) => c.name === "environment")) {
+    db.query("ALTER TABLE servers ADD COLUMN environment TEXT NOT NULL DEFAULT 'production'").run();
+  }
   migrate(db);
   // Orphan cleanup (idempotent): legacy rows from the FK-off era cannot survive
   // enforcement — remove them before the flag goes on.
@@ -187,12 +209,15 @@ function attachValidated(db: Database, path: string): Database {
   const runCols = db.query("PRAGMA table_info(chat_runs)").all() as { name?: string }[];
   const msgCols = db.query("PRAGMA table_info(chat_messages)").all() as { name?: string }[];
   const sessCols = db.query("PRAGMA table_info(chat_sessions)").all() as { name?: string }[];
+  const srvCols = db.query("PRAGMA table_info(servers)").all() as { name?: string }[];
   const missingCols: string[] = [];
   if (!sessCols.some((c) => c.name === "pinned")) missingCols.push("chat_sessions.pinned");
   if (!sessCols.some((c) => c.name === "agent_ref")) missingCols.push("chat_sessions.agent_ref");
   if (!sessCols.some((c) => c.name === "agent_model")) missingCols.push("chat_sessions.agent_model");
   if (!runCols.some((c) => c.name === "settings")) missingCols.push("chat_runs.settings");
   if (!msgCols.some((c) => c.name === "run_id")) missingCols.push("chat_messages.run_id");
+  if (!srvCols.some((c) => c.name === "server_id")) missingCols.push("servers.server_id");
+  if (!srvCols.some((c) => c.name === "panel_identifier")) missingCols.push("servers.panel_identifier");
   if (missing.length > 0 || missingCols.length > 0) {
     db.close();
     throw new Error(
@@ -203,7 +228,7 @@ function attachValidated(db: Database, path: string): Database {
   return db;
 }
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 
 function tableSql(db: Database, name: string): string {
   const row = db
@@ -243,23 +268,34 @@ function migrate(db: Database): void {
   db.exec("PRAGMA foreign_keys = OFF;");
   db.exec("BEGIN IMMEDIATE;");
   try {
-    if (!tableSql(db, "server_memories").includes("'session'")) {
-      widenCheck(
-        db,
-        "server_memories",
-        "'context')",
-        "'context','session')",
-        "CREATE INDEX IF NOT EXISTS idx_memories_server ON server_memories(server_uuid);"
-      );
+    if (user_version < 1) {
+      if (!tableSql(db, "server_memories").includes("'session'")) {
+        widenCheck(
+          db,
+          "server_memories",
+          "'context')",
+          "'context','session')",
+          "CREATE INDEX IF NOT EXISTS idx_memories_server ON server_memories(server_uuid);"
+        );
+      }
+      if (!tableSql(db, "execution_logs").includes("'investigated'")) {
+        widenCheck(
+          db,
+          "execution_logs",
+          "'rolled_back')",
+          "'rolled_back','investigated','interrupted')",
+          "CREATE INDEX IF NOT EXISTS idx_execlogs_server ON execution_logs(server_uuid);"
+        );
+      }
     }
-    if (!tableSql(db, "execution_logs").includes("'investigated'")) {
-      widenCheck(
-        db,
-        "execution_logs",
-        "'rolled_back')",
-        "'rolled_back','investigated','interrupted')",
-        "CREATE INDEX IF NOT EXISTS idx_execlogs_server ON execution_logs(server_uuid);"
-      );
+    if (user_version < 2) {
+      db.exec(`
+        UPDATE servers SET server_id = uuid WHERE server_id IS NULL OR server_id = '';
+        UPDATE servers SET panel_identifier = uuid WHERE panel_identifier IS NULL OR panel_identifier = '';
+        UPDATE servers SET environment = 'production' WHERE environment IS NULL OR environment = '';
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_servers_server_id ON servers(server_id);
+        CREATE INDEX IF NOT EXISTS idx_servers_panel_ident ON servers(panel_url, panel_identifier);
+      `);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
     db.exec("COMMIT;");

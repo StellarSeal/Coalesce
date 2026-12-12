@@ -1,12 +1,22 @@
 // Shared types across desktop UI and agent daemon.
 
+export type ServerEnvironment = "production" | "staging" | "development";
+
 export interface ServerProfile {
   id: number;
   name: string;
   panelUrl: string; // Pterodactyl panel base URL
   nodeId: number | null;
-  uuid: string; // Pterodactyl server UUID
-  credentialsRef: string; // Windows Credential Manager entry key, never a raw token
+  uuid: string; // Pterodactyl server UUID / routing identifier (legacy key)
+  credentialsRef: string; // Credential store entry key, never a raw token
+  /** Immutable internal Coalesce server identifier (defaults to initial uuid on v1->v2 migration). */
+  serverId?: string;
+  panelId?: number | null;
+  /** Client API routing identifier (e.g., 8-hex short id on LuckyVN panels). */
+  panelIdentifier?: string;
+  /** Full 36-char upstream Pterodactyl UUID when available. */
+  panelUuid?: string | null;
+  environment?: ServerEnvironment;
 }
 
 /** "session" is written only by the daemon's post-turn distillation. */
