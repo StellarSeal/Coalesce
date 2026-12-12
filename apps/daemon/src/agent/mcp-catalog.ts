@@ -69,6 +69,15 @@ export const MCP_TOOLS: McpToolInfo[] = [
   { name: "console_read", description: "Read buffered console lines. Params: since (ms epoch), max_lines (default 200).", destructive: false },
   { name: "console_send", description: "Send a console command and return the earliest observed output within 1500ms (up to 200 lines / 32000 characters). Output may include unrelated logs; this is not command completion. Do not poll console_read repeatedly. DESTRUCTIVE — needs exact per-call operator approval.", destructive: true },
   { name: "console_disconnect", description: "Detach the console stream for a server.", destructive: false },
+  { name: "knowledge_search", description: "Search a server's knowledge bank using FTS5 BM25 ranking. Excludes candidates and sensitive local docs by default.", destructive: false },
+  { name: "knowledge_read", description: "Read a knowledge document by ID or relative path. Sensitive local docs are withheld.", destructive: false },
+  { name: "knowledge_list", description: "List knowledge documents for a server, optionally filtered by scope or status.", destructive: false },
+  { name: "knowledge_propose", description: "Propose a new or updated knowledge document draft (always saved as status=candidate for operator review).", destructive: false },
+  { name: "sftp_list", description: "List a remote directory via the server's configured SFTP connection.", destructive: false },
+  { name: "sftp_read", description: "Read a bounded slice of a remote text file over SFTP.", destructive: false },
+  { name: "sftp_tail", description: "Tail the end of a large remote log or file over SFTP without reading from byte 0.", destructive: false },
+  { name: "sftp_download", description: "Download a remote file (binary-safe with SHA-256 verification) into the server workspace.", destructive: false },
+  { name: "sftp_upload", description: "Upload a binary or text file from the server workspace via staged SHA-256-verified SFTP swap. DESTRUCTIVE — needs exact per-call operator approval.", destructive: true },
 ];
 
 /**

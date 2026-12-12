@@ -50,9 +50,19 @@ const CANONICAL_BY_NAME: Record<string, CanonicalMeta> = {
   // Knowledge & Workspace
   memory_write: { id: "knowledge.memory_write", category: "knowledge" },
   memory_read: { id: "knowledge.memory_read", category: "knowledge" },
+  knowledge_search: { id: "knowledge.search", category: "knowledge" },
+  knowledge_read: { id: "knowledge.read", category: "knowledge" },
+  knowledge_list: { id: "knowledge.list", category: "knowledge" },
+  knowledge_propose: { id: "knowledge.propose", category: "knowledge" },
   docs_write: { id: "workspace.docs_write", category: "workspace" },
   plan_write: { id: "workspace.plan_write", category: "workspace" },
   read_local: { id: "workspace.read_local", category: "workspace" },
+  // SFTP
+  sftp_list: { id: "sftp.list", category: "sftp" },
+  sftp_read: { id: "sftp.read", category: "sftp" },
+  sftp_tail: { id: "sftp.tail", category: "sftp" },
+  sftp_download: { id: "sftp.download", category: "sftp" },
+  sftp_upload: { id: "sftp.upload", category: "sftp" },
   // Backups
   backups_list: { id: "backups.list", category: "backups" },
   backup_create: { id: "backups.create", category: "backups" },
@@ -92,12 +102,13 @@ const DESTRUCTIVE_REMOTE_NAMES = new Set([
   "schedule_task_delete",
   "server_set_docker_image",
   "allocation_set_primary",
+  "sftp_upload",
 ]);
 
-const LOCAL_WRITE_NAMES = new Set(["memory_write", "docs_write", "plan_write"]);
+const LOCAL_WRITE_NAMES = new Set(["memory_write", "knowledge_propose", "docs_write", "plan_write"]);
 
 /** Local writes that count as effectful in post-turn distillation (plans are proposals only). */
-const EFFECTFUL_LOCAL_NAMES = new Set(["memory_write", "docs_write"]);
+const EFFECTFUL_LOCAL_NAMES = new Set(["memory_write", "knowledge_propose", "docs_write"]);
 
 const NON_INVESTIGATIVE_READ_NAMES = new Set([
   "skills_list",

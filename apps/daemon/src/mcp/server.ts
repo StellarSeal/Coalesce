@@ -21,8 +21,15 @@ import { ConsoleStream } from "../api/console-ws";
 import { ConsoleCapture } from "./console-capture";
 import { scanSkills, skillsCatalog, loadSkillBody } from "../skills";
 import { redact } from "../security/redact";
+import { getSecret } from "../security/secrets";
 import { matchesServerScope, filterServerListResponse } from "./scope";
 import { createPanelClientResolver } from "./client-resolver";
+import { getKnowledgeDocument, listKnowledgeDocuments, searchKnowledge, upsertKnowledgeDocument } from "../knowledge/bank";
+import { getSftpConfig } from "../db/queries";
+import { connectSftp } from "../sftp/client";
+import { downloadRemoteFile, listRemoteDir, readRemoteFileBounded, tailRemoteFile, uploadRemoteFileStaged } from "../sftp/transfer";
+import { isAbsolute, relative, resolve } from "node:path";
+import type { KnowledgeClassification, KnowledgeFormat, KnowledgeScope, KnowledgeStatus } from "@coalesce/shared";
 import daemonPkg from "../../package.json";
 
 const panelUrl = (process.env.COALESCE_PANEL_URL ?? "").replace(/\/+$/, "");
@@ -718,6 +725,223 @@ tool(
     entry.stream.stop();
     consoles.delete(String(a.uuid));
     return "disconnected";
+  }
+);
+
+// --- Knowledge Bank & Native SFTP ---
+
+function resolveInsideWorkspace(serverUuid: string, relPath: string): string {
+  const ws = ensureWorkspace(db, serverUuid);
+  const root = resolve(ws.root);
+  const target = resolve(root, relPath);
+  const rel = relative(root, target);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
+    throw new Error(`path escapes server workspace: '${relPath}'`);
+  }
+  return target;
+}
+
+async function withServerSftp<T>(
+  rawUuid: string,
+  opts: { allowWrite?: boolean },
+  fn: (session: Awaited<ReturnType<typeof connectSftp>>, serverUuid: string) => Promise<T>
+): Promise<T> {
+  const profile = resolveServer(db, rawUuid);
+  if (!profile) throw new Error(`unknown server: '${rawUuid}'`);
+  const cfg = getSftpConfig(db, profile.uuid);
+  if (!cfg) throw new Error(`SFTP is not configured for server '${profile.name}'`);
+  if (opts.allowWrite && cfg.readOnly) {
+    throw new Error(`SFTP connection for server '${profile.name}' is read-only`);
+  }
+  const password = await getSecret(cfg.credentialsRef);
+  if (!password) {
+    throw new Error(`missing SFTP password credential for server '${profile.name}' (ref: ${cfg.credentialsRef})`);
+  }
+  const session = await connectSftp({
+    db,
+    host: cfg.host,
+    port: cfg.port,
+    username: cfg.username,
+    password,
+    readOnly: !opts.allowWrite,
+  });
+  try {
+    return await fn(session, profile.uuid);
+  } finally {
+    session.close();
+  }
+}
+
+tool(
+  "knowledge_search",
+  "Search a server's knowledge bank using FTS5 BM25 ranking. Excludes candidates and sensitive local docs by default.",
+  {
+    uuid,
+    query: z.string(),
+    scope: z.string().optional(),
+    include_candidates: z.boolean().optional(),
+    max_results: z.number().int().min(1).max(50).optional(),
+    max_chars: z.number().int().min(200).max(40000).optional(),
+  },
+  async (a) => {
+    const profile = resolveServer(db, String(a.uuid));
+    if (!profile) throw new Error(`unknown server: '${a.uuid}'`);
+    const hits = searchKnowledge(db, profile.uuid, String(a.query), {
+      scope: typeof a.scope === "string" ? (a.scope as KnowledgeScope) : undefined,
+      includeCandidates: a.include_candidates === true,
+      includeSensitive: false,
+      maxResults: typeof a.max_results === "number" ? a.max_results : undefined,
+      maxChars: typeof a.max_chars === "number" ? a.max_chars : undefined,
+    });
+    return hits.length ? JSON.stringify(hits, null, 2) : "(no matching knowledge)";
+  }
+);
+
+tool(
+  "knowledge_read",
+  "Read a knowledge document by ID or relative path. Sensitive local docs are withheld.",
+  { uuid, doc: z.string() },
+  async (a) => {
+    const profile = resolveServer(db, String(a.uuid));
+    if (!profile) throw new Error(`unknown server: '${a.uuid}'`);
+    const doc = getKnowledgeDocument(db, profile.uuid, String(a.doc));
+    if (!doc) throw new Error(`knowledge document not found: '${a.doc}'`);
+    if (doc.classification === "sensitive_local") {
+      throw new Error("BLOCKED: sensitive_local knowledge document is not exposed over MCP");
+    }
+    return JSON.stringify(doc, null, 2);
+  }
+);
+
+tool(
+  "knowledge_list",
+  "List knowledge documents for a server, optionally filtered by scope or status.",
+  { uuid, scope: z.string().optional(), status: z.string().optional() },
+  async (a) => {
+    const profile = resolveServer(db, String(a.uuid));
+    if (!profile) throw new Error(`unknown server: '${a.uuid}'`);
+    const docs = listKnowledgeDocuments(db, profile.uuid, {
+      scope: typeof a.scope === "string" ? (a.scope as KnowledgeScope) : undefined,
+      status: typeof a.status === "string" ? (a.status as KnowledgeStatus) : undefined,
+      includeSensitive: false,
+    });
+    return docs.length
+      ? JSON.stringify(docs.map((d) => ({ id: d.id, path: d.path, title: d.title, scope: d.scope, status: d.status, updatedAt: d.updatedAt })), null, 2)
+      : "(no knowledge documents)";
+  }
+);
+
+tool(
+  "knowledge_propose",
+  "Propose a new or updated knowledge document draft (always saved as status=candidate for operator review).",
+  {
+    uuid,
+    path: z.string(),
+    title: z.string(),
+    content: z.string(),
+    scope: z.string().default("notes"),
+    format: z.enum(["markdown", "json", "csv"]).default("markdown"),
+    classification: z.enum(["public_server", "operator_internal"]).default("operator_internal"),
+    source_ref: z.string().optional(),
+  },
+  async (a) => {
+    const profile = resolveServer(db, String(a.uuid));
+    if (!profile) throw new Error(`unknown server: '${a.uuid}'`);
+    const doc = upsertKnowledgeDocument(db, {
+      serverUuid: profile.uuid,
+      serverId: profile.serverId || profile.uuid,
+      path: String(a.path),
+      title: String(a.title),
+      format: (typeof a.format === "string" ? a.format : "markdown") as KnowledgeFormat,
+      scope: (typeof a.scope === "string" ? a.scope : "notes") as KnowledgeScope,
+      classification: (typeof a.classification === "string" ? a.classification : "operator_internal") as KnowledgeClassification,
+      status: "candidate",
+      content: String(a.content),
+      sourceRef: typeof a.source_ref === "string" ? a.source_ref : null,
+      createdBy: "mcp",
+    });
+    return JSON.stringify({ id: doc.id, path: doc.path, status: doc.status }, null, 2);
+  }
+);
+
+tool(
+  "sftp_list",
+  "List a remote directory via the server's configured SFTP connection.",
+  { uuid, directory: z.string().default("/") },
+  async (a) =>
+    withServerSftp(String(a.uuid), {}, async (session) =>
+      JSON.stringify(await listRemoteDir(session, String(a.directory ?? "/")), null, 2)
+    )
+);
+
+tool(
+  "sftp_read",
+  "Read a bounded slice of a remote text file over SFTP.",
+  {
+    uuid,
+    path: z.string(),
+    max_bytes: z.number().int().min(1).max(262144).optional(),
+    start_line: z.number().int().positive().optional(),
+    line_count: z.number().int().positive().max(400).optional(),
+  },
+  async (a) =>
+    withServerSftp(String(a.uuid), {}, async (session) =>
+      JSON.stringify(
+        await readRemoteFileBounded(session, String(a.path), {
+          maxBytes: typeof a.max_bytes === "number" ? a.max_bytes : undefined,
+          startLine: typeof a.start_line === "number" ? a.start_line : undefined,
+          lineCount: typeof a.line_count === "number" ? a.line_count : undefined,
+        }),
+        null,
+        2
+      )
+    )
+);
+
+tool(
+  "sftp_tail",
+  "Tail the end of a large remote log or file over SFTP without reading from byte 0.",
+  {
+    uuid,
+    path: z.string(),
+    bytes: z.number().int().min(256).max(262144).optional(),
+    lines: z.number().int().min(1).max(500).optional(),
+  },
+  async (a) =>
+    withServerSftp(String(a.uuid), {}, async (session) =>
+      JSON.stringify(
+        await tailRemoteFile(session, String(a.path), {
+          maxBytes: typeof a.bytes === "number" ? a.bytes : undefined,
+          lines: typeof a.lines === "number" ? a.lines : undefined,
+        }),
+        null,
+        2
+      )
+    )
+);
+
+tool(
+  "sftp_download",
+  "Download a remote file (binary-safe with SHA-256 verification) into the server workspace.",
+  { uuid, remote_path: z.string(), local_path: z.string() },
+  async (a) =>
+    withServerSftp(String(a.uuid), {}, async (session, serverUuid) => {
+      const dest = resolveInsideWorkspace(serverUuid, String(a.local_path));
+      return JSON.stringify(await downloadRemoteFile(session, String(a.remote_path), dest), null, 2);
+    })
+);
+
+tool(
+  "sftp_upload",
+  "Upload a binary or text file from the server workspace via staged SHA-256-verified SFTP swap. DESTRUCTIVE — needs exact per-call operator approval.",
+  { uuid, local_path: z.string(), remote_path: z.string() },
+  async (a) => {
+    const blocked = await guard("sftp_upload", a);
+    if (blocked) return blocked;
+    return withServerSftp(String(a.uuid), { allowWrite: true }, async (session, serverUuid) => {
+      const src = resolveInsideWorkspace(serverUuid, String(a.local_path));
+      return JSON.stringify(await uploadRemoteFileStaged(session, src, String(a.remote_path)), null, 2);
+    });
   }
 );
 
