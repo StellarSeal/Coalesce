@@ -131,3 +131,32 @@ export interface AgentCurrent {
   id: string | null;
   model: string | null;
 }
+
+// --- Phase 1.3a: typed capability registry ---
+
+export type CapabilityCategory =
+  | "server"
+  | "files"
+  | "console"
+  | "backups"
+  | "schedules"
+  | "network"
+  | "databases"
+  | "knowledge"
+  | "skills"
+  | "workspace"
+  | "sftp";
+
+export type CapabilityRisk = "read" | "write_local" | "mutate_remote" | "destructive_remote";
+
+export interface CapabilitySpec {
+  id: string;
+  nativeName?: string;
+  mcpName?: string;
+  category: CapabilityCategory;
+  risk: CapabilityRisk;
+  requiresApproval: boolean;
+  investigative: boolean;
+  effectful: boolean;
+  description: string;
+}

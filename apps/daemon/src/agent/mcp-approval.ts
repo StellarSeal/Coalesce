@@ -11,7 +11,7 @@
 
 import type { Db } from "../db";
 import { getServer } from "../db/queries";
-import { MCP_TOOLS } from "./mcp-catalog";
+import { isDestructiveMcpTool } from "../capabilities/registry";
 import { requestInteractiveApproval, denyPendingForRun } from "./approval";
 
 interface TurnGrant {
@@ -38,8 +38,6 @@ export function revokeTurnToken(token: string): void {
   if (g) denyPendingForRun(g.runId);
 }
 
-const DESTRUCTIVE_MCP = new Set(MCP_TOOLS.filter((t) => t.destructive).map((t) => t.name));
-
 /** The panel may be addressed by short id or full uuid; the profile stores one of them. */
 const sameServer = (profileUuid: string, given: string): boolean =>
   given === profileUuid || given.startsWith(profileUuid + "-") || profileUuid.startsWith(given + "-");
@@ -60,7 +58,7 @@ export async function handleMcpApproval(db: Db, input: unknown, timeoutMs = 60_0
   const grant = grants.get(token);
   if (!grant) return no(401, "unknown or expired turn token");
   if (grant.planMode) return no(403, "plan mode is on");
-  if (!DESTRUCTIVE_MCP.has(tool)) return no(400, `${tool} is not a destructive MCP tool`);
+  if (!isDestructiveMcpTool(tool)) return no(400, `${tool} is not a destructive MCP tool`);
   const profile = getServer(db, grant.serverUuid);
   if (!profile) return no(404, "server no longer exists");
   const target = (args as Record<string, unknown>).uuid;

@@ -17,42 +17,15 @@
 import type { Db } from "../db";
 import type { ChatMessage, ExecutionStatus } from "@coalesce/shared";
 import { listMessages, listRunMessages, getSession } from "../db/queries";
-import { TOOLS } from "../agent/tools";
-import { MCP_TOOLS } from "../agent/mcp-catalog";
+import {
+  isDestructiveCapability,
+  isEffectfulCapability,
+  isInvestigativeCapability,
+  normalizeCapabilityName,
+} from "../capabilities/registry";
 import { redact } from "../security/redact";
 
 export { redact };
-
-/** Strip MCP server prefixes (`coalesce__` / `coalesce_`) so CLI and native tools classify identically. */
-function normalizeToolName(name: string): string {
-  return name.replace(/^coalesce(?:__|_)([a-z0-9_]+)$/i, "$1");
-}
-
-/** Tool names the registry marks destructive — they change the server. */
-const DESTRUCTIVE_TOOLS = new Set([
-  ...TOOLS.filter((t) => t.destructive).map((t) => String((t.schema.function as { name?: string }).name ?? "")),
-  ...MCP_TOOLS.filter((t) => t.destructive).map((t) => t.name),
-]);
-
-/** Anything that can leave durable knowledge behind, destructive or not. */
-const EFFECTFUL_TOOLS = new Set([
-  ...DESTRUCTIVE_TOOLS,
-  "write_file",
-  "send_command",
-  "power",
-  "docs_write",
-  "memory_write",
-]);
-
-/** Tools whose whole point is learning something, even with no change applied. */
-const INVESTIGATIVE_TOOLS = new Set([
-  "read_logs",
-  "read_file",
-  "files_tree",
-  "fetch_files",
-  "read_local",
-  ...MCP_TOOLS.filter((t) => !t.destructive && t.name !== "memory_write" && t.name !== "docs_write").map((t) => t.name),
-]);
 
 const MIN_OPERATOR_CHARS = 12;
 const MAX_NOTE_CHARS = 2000;
@@ -161,11 +134,11 @@ export function turnStatus(outcome: string, changed: boolean, attempted: boolean
  * keeping. Pure: takes durable rows, returns text — no writes, no provider.
  */
 export function distillNote(messages: ChatMessage[], outcome: string): DistilledNote | null {
-  const calls = collectToolCalls(messages).map((c) => ({ ...c, name: normalizeToolName(c.name) }));
+  const calls = collectToolCalls(messages).map((c) => ({ ...c, name: normalizeCapabilityName(c.name) }));
   const intent = operatorIntent(messages);
-  const effectful = calls.filter((c) => EFFECTFUL_TOOLS.has(c.name));
+  const effectful = calls.filter((c) => isEffectfulCapability(c.name));
   const changed = effectful.some((c) => c.ok);
-  const investigated = calls.some((c) => INVESTIGATIVE_TOOLS.has(c.name));
+  const investigated = calls.some((c) => isInvestigativeCapability(c.name));
 
   // Worth keeping if something took effect, something was investigated, or a
   // change was attempted and failed — the last is the case a later session most
@@ -176,9 +149,9 @@ export function distillNote(messages: ChatMessage[], outcome: string): Distilled
   const names = (list: ToolCallRecord[]) => [...new Set(list.map((c) => c.name))];
   const applied = names(effectful.filter((c) => c.ok));
   // Unverified: the last successful server change has no read after it.
-  const lastChange = calls.map((c, i) => (c.ok && DESTRUCTIVE_TOOLS.has(c.name) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
-  const unverified = lastChange >= 0 && !calls.slice(lastChange + 1).some((c) => c.ok && INVESTIGATIVE_TOOLS.has(c.name));
-  const inspected = names(calls.filter((c) => INVESTIGATIVE_TOOLS.has(c.name)));
+  const lastChange = calls.map((c, i) => (c.ok && isDestructiveCapability(c.name) ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+  const unverified = lastChange >= 0 && !calls.slice(lastChange + 1).some((c) => c.ok && isInvestigativeCapability(c.name));
+  const inspected = names(calls.filter((c) => isInvestigativeCapability(c.name)));
   const failed = names(calls.filter((c) => !c.ok));
 
   const lines = [`Outcome: ${outcome}`, `Operator asked: ${intent.slice(0, 400)}`];
