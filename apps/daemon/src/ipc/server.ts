@@ -42,6 +42,7 @@ import {
   updateScheduledTask,
 } from "../orchestrator/scheduler";
 import { DISCOVERY_SHARDS, runDiscoverySwarm, type DiscoveryShardId } from "../swarm/discovery";
+import { approveSwarmBatch, auditSwarmCandidates, rejectSwarmBatch } from "../swarm/audit";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
@@ -1055,6 +1056,59 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           } catch (e) {
             return json({ error: String((e as Error).message || e) }, 400);
           }
+        },
+      },
+      "/servers/:uuid/swarm/audit": {
+        POST: async (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const body = (await req.json().catch(() => null)) as { sourceRef?: unknown; docIds?: unknown } | null;
+          const report = auditSwarmCandidates(deps.db, req.params.uuid, {
+            sourceRef: typeof body?.sourceRef === "string" ? body.sourceRef : undefined,
+            docIds: Array.isArray(body?.docIds)
+              ? body.docIds.filter((id): id is string => typeof id === "string")
+              : undefined,
+          });
+          return json({ data: report });
+        },
+      },
+      "/servers/:uuid/swarm/approve": {
+        POST: async (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const ws = getWorkspace(deps.db, req.params.uuid);
+          const body = (await req.json().catch(() => null)) as {
+            docIds?: unknown;
+            publish?: unknown;
+            verifyObservedClaims?: unknown;
+            force?: unknown;
+            actor?: unknown;
+          } | null;
+          const docIds = Array.isArray(body?.docIds)
+            ? body.docIds.filter((id): id is string => typeof id === "string")
+            : [];
+          if (docIds.length === 0) return json({ error: "docIds[] required" }, 400);
+          try {
+            const res = approveSwarmBatch(deps.db, req.params.uuid, docIds, {
+              workspacePath: ws?.path,
+              publish: body?.publish === true,
+              verifyObservedClaims: body?.verifyObservedClaims === true,
+              force: body?.force === true,
+              actor: typeof body?.actor === "string" ? body.actor : "operator",
+            });
+            return json({ data: res });
+          } catch (e) {
+            return json({ error: String((e as Error).message || e) }, 409);
+          }
+        },
+      },
+      "/servers/:uuid/swarm/reject": {
+        POST: async (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          const body = (await req.json().catch(() => null)) as { docIds?: unknown } | null;
+          const docIds = Array.isArray(body?.docIds)
+            ? body.docIds.filter((id): id is string => typeof id === "string")
+            : [];
+          if (docIds.length === 0) return json({ error: "docIds[] required" }, 400);
+          return json({ data: rejectSwarmBatch(deps.db, req.params.uuid, docIds) });
         },
       },
       "/servers/:uuid/sftp": {
