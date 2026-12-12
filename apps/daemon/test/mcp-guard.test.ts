@@ -46,6 +46,6 @@ describe("MCP guard wiring", () => {
         expect(g[1]).toBe(cur);
       }
     });
-    expect(seen).toBe(28);
+    expect(seen).toBe(29);
   });
 });
