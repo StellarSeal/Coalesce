@@ -71,7 +71,7 @@ export async function handleMcpApproval(db: Db, input: unknown, timeoutMs = 60_0
     tool,
     args as Record<string, unknown>,
     timeoutMs,
-    { sessionId: grant.sessionId, serverId: grant.serverId }
+    { db, sessionId: grant.sessionId, serverId: grant.serverId }
   );
   return { status: 200, body: { approved } };
 }

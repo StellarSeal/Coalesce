@@ -22,6 +22,8 @@ export interface ToolCtx {
   sessionId?: string;
   /** Live run identity; destructive tools need it for exact approval. */
   runId?: string;
+  /** Active tool call identity for durable approval & audit binding. */
+  toolCallId?: string;
   /** Abort signal for the active turn; cancels any waiting interactive approval. */
   signal?: AbortSignal;
   interactiveApproval?: boolean;
@@ -293,8 +295,10 @@ export async function runTool(
     // 2. Otherwise ask the operator for this exact call
     if (!approved && ctx.interactiveApproval !== false) {
       approved = await requestInteractiveApproval(ctx.uuid, ctx.runId, name, args, undefined, {
+        db: ctx.db,
         sessionId: ctx.sessionId,
         serverId: ctx.serverId,
+        toolCallId: ctx.toolCallId,
         signal: ctx.signal,
       });
     }

@@ -1,8 +1,18 @@
 // Exact-call approval module: server + run + tool + canonical arguments.
-// Enforces one-use, argument-bound, server-bound approval before remote mutations.
+// Enforces one-use, argument-bound, server-bound approval before remote mutations,
+// with operation_approvals & audit_events (schema v3) as the authoritative store.
 
 import type { Db } from "../db";
 import { emitAgentEvent } from "./events";
+import { getCapability } from "../capabilities/registry";
+import {
+  canonicalizeArgs,
+  consumeOperationApproval,
+  createOperationApproval,
+  resolveOperationApproval,
+} from "../capabilities/audit";
+
+export { canonicalizeArgs };
 
 export interface PendingApproval {
   id: string;
@@ -10,10 +20,12 @@ export interface PendingApproval {
   serverId?: string;
   sessionId?: string;
   runId: string;
+  toolCallId?: string;
   tool: string;
   args: Record<string, unknown>;
   canonicalArgs: string;
   createdAt: string;
+  db?: Db;
   resolve: (approved: boolean) => void;
   timer: ReturnType<typeof setTimeout>;
   cleanupSignal?: () => void;
@@ -23,45 +35,42 @@ export interface PendingApproval {
 const pendingApprovals = new Map<string, PendingApproval>();
 
 /**
- * Deterministic canonical JSON serialization: recursive object key sorting.
- * Ensures argument matching is independent of property insertion order.
- */
-export function canonicalizeArgs(args: Record<string, unknown>): string {
-  const sortVal = (val: unknown): unknown => {
-    if (val === null || typeof val !== "object") return val;
-    if (Array.isArray(val)) return val.map(sortVal);
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(val as Record<string, unknown>).sort()) {
-      sorted[key] = sortVal((val as Record<string, unknown>)[key]);
-    }
-    return sorted;
-  };
-  return JSON.stringify(sortVal(args));
-}
-
-/**
- * Record an exact pre-approval into the database.
- * Matches (server_uuid, run_id, tool, canonical_args). One-use once consumed.
+ * Record an exact pre-approval into the authoritative v3 store.
+ * Fails closed for unknown capabilities. Does not store unredacted canonical args
+ * in the legacy tool_approvals table.
  */
 export function recordApproval(
   db: Db,
   serverUuid: string,
   runId: string,
   tool: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  meta?: { serverId?: string; sessionId?: string | null; toolCallId?: string | null; ttlMs?: number }
 ): string {
+  const cap = getCapability(tool);
+  if (!cap) {
+    throw new Error(`unsupported capability: ${tool}`);
+  }
   const id = crypto.randomUUID();
-  const canonical = canonicalizeArgs(args);
-  const now = new Date().toISOString();
-  db.query(
-    "INSERT INTO tool_approvals (id, server_uuid, run_id, tool, canonical_args, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-  ).run(id, serverUuid, runId, tool, canonical, now);
+  createOperationApproval(db, {
+    id,
+    serverUuid,
+    serverId: meta?.serverId,
+    sessionId: meta?.sessionId,
+    runId,
+    toolCallId: meta?.toolCallId,
+    toolName: tool,
+    args,
+    status: "approved",
+    ttlMs: meta?.ttlMs,
+  });
   return id;
 }
 
 /**
  * Consume an exact approval for (server_uuid, run_id, tool, canonical_args).
- * Returns true if an unconsumed approval existed and was consumed; false otherwise.
+ * Checks authoritative operation_approvals first; falls back to legacy
+ * tool_approvals strictly for pre-existing rows created before schema v3.
  */
 export function consumeApproval(
   db: Db,
@@ -70,6 +79,14 @@ export function consumeApproval(
   tool: string,
   args: Record<string, unknown>
 ): boolean {
+  if (!getCapability(tool)) return false;
+  const now = new Date().toISOString();
+
+  if (consumeOperationApproval(db, { serverUuid, runId, toolName: tool, args, nowIso: now })) {
+    return true;
+  }
+
+  // Read-only legacy compatibility for pre-v3 rows inserted directly into tool_approvals.
   const canonical = canonicalizeArgs(args);
   const row = db
     .query(
@@ -78,19 +95,46 @@ export function consumeApproval(
     .get(serverUuid, runId, tool, canonical) as { id: string } | null;
 
   if (!row) return false;
-
-  const now = new Date().toISOString();
-  db.query("UPDATE tool_approvals SET consumed_at = ? WHERE id = ?").run(now, row.id);
-  return true;
+  return (
+    db
+      .query("UPDATE tool_approvals SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL")
+      .run(now, row.id).changes === 1
+  );
 }
 
 export interface InteractiveApprovalMeta {
+  db?: Db;
   sessionId?: string;
   serverId?: string;
+  toolCallId?: string;
   signal?: AbortSignal;
 }
 
-function finalizePending(pending: PendingApproval, approved: boolean): void {
+function finalizePending(
+  pending: PendingApproval,
+  approved: boolean,
+  outcome: "approved" | "denied" | "expired" | "cancelled",
+  dbOverride?: Db
+): { ok: boolean; reason?: string } {
+  let effectiveApproved = approved;
+  let result: { ok: boolean; reason?: string } = { ok: true };
+  const targetDb = dbOverride ?? pending.db;
+  if (targetDb) {
+    try {
+      const updated = resolveOperationApproval(targetDb, pending.id, outcome, {
+        consumeImmediately: outcome === "approved",
+      });
+      if (!updated && outcome === "approved" && pending.db) {
+        effectiveApproved = false;
+        result = { ok: false, reason: "durable approval record is no longer pending" };
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      effectiveApproved = false;
+      result = { ok: false, reason: `failed to persist approval resolution: ${msg}` };
+    }
+  }
+
   clearTimeout(pending.timer);
   pending.cleanupSignal?.();
   pendingApprovals.delete(pending.id);
@@ -100,14 +144,16 @@ function finalizePending(pending: PendingApproval, approved: boolean): void {
     sessionId: pending.sessionId,
     runId: pending.runId,
     approvalId: pending.id,
-    approved,
+    approved: effectiveApproved,
   });
-  pending.resolve(approved);
+  pending.resolve(effectiveApproved);
+  return result;
 }
 
 /**
  * Interactive approval request during a live turn.
  * Emits agent:approval_request, pauses turn until operator grants or denies via IPC.
+ * Fails closed immediately for unknown capabilities, already-aborted signals, or DB errors.
  */
 export async function requestInteractiveApproval(
   serverUuid: string,
@@ -118,14 +164,31 @@ export async function requestInteractiveApproval(
   meta?: InteractiveApprovalMeta
 ): Promise<boolean> {
   if (meta?.signal?.aborted) return false;
+  if (meta?.db && !getCapability(tool)) return false;
+
   const id = crypto.randomUUID();
   const canonical = canonicalizeArgs(args);
   const now = new Date().toISOString();
 
+  if (meta?.db) {
+    createOperationApproval(meta.db, {
+      id,
+      serverUuid,
+      serverId: meta.serverId,
+      sessionId: meta.sessionId,
+      runId,
+      toolCallId: meta.toolCallId,
+      toolName: tool,
+      args,
+      status: "pending",
+      ttlMs: timeoutMs,
+    });
+  }
+
   return new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => {
       const pending = pendingApprovals.get(id);
-      if (pending) finalizePending(pending, false);
+      if (pending) finalizePending(pending, false, "expired");
     }, timeoutMs);
 
     const entry: PendingApproval = {
@@ -134,10 +197,12 @@ export async function requestInteractiveApproval(
       serverId: meta?.serverId,
       sessionId: meta?.sessionId,
       runId,
+      toolCallId: meta?.toolCallId,
       tool,
       args,
       canonicalArgs: canonical,
       createdAt: now,
+      db: meta?.db,
       resolve,
       timer,
     };
@@ -145,7 +210,7 @@ export async function requestInteractiveApproval(
     if (meta?.signal) {
       const onAbort = () => {
         const pending = pendingApprovals.get(id);
-        if (pending) finalizePending(pending, false);
+        if (pending) finalizePending(pending, false, "cancelled");
       };
       meta.signal.addEventListener("abort", onAbort, { once: true });
       entry.cleanupSignal = () => meta.signal?.removeEventListener("abort", onAbort);
@@ -192,36 +257,27 @@ export function grantPendingApproval(
     }
   }
 
-  if (db) {
-    // Record into DB as consumed for durable audit
-    const now = new Date().toISOString();
-    try {
-      db.query(
-        "INSERT INTO tool_approvals (id, server_uuid, run_id, tool, canonical_args, consumed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
-      ).run(pending.id, pending.serverUuid, pending.runId, pending.tool, pending.canonicalArgs, now, pending.createdAt);
-    } catch {
-      // ignore insert conflict if test uses mocked DB
-    }
-  }
-
-  finalizePending(pending, true);
-  return { ok: true };
+  return finalizePending(pending, true, "approved", db);
 }
 
 /** Deny a pending approval from the operator (via authed IPC). */
-export function denyPendingApproval(id: string): boolean {
+export function denyPendingApproval(id: string, db?: Db): boolean {
   const pending = pendingApprovals.get(id);
   if (!pending) return false;
 
-  finalizePending(pending, false);
+  const res = finalizePending(pending, false, "denied", db);
+  if (!res.ok) throw new Error(res.reason ?? "failed to persist approval denial");
   return true;
 }
 
-/** Deny every approval still waiting for a run (turn ended or stopped). */
-export function denyPendingForRun(runId: string): number {
+/** Cancel every approval still waiting for a run (turn ended or stopped). */
+export function denyPendingForRun(runId: string, db?: Db): number {
   let n = 0;
   for (const p of [...pendingApprovals.values()]) {
-    if (p.runId === runId && denyPendingApproval(p.id)) n++;
+    if (p.runId === runId) {
+      finalizePending(p, false, "cancelled", db);
+      n++;
+    }
   }
   return n;
 }
@@ -233,6 +289,7 @@ export function listPendingApprovals(): Array<{
   serverId?: string;
   sessionId?: string;
   runId: string;
+  toolCallId?: string;
   tool: string;
   args: Record<string, unknown>;
   createdAt: string;
@@ -243,6 +300,7 @@ export function listPendingApprovals(): Array<{
     ...(p.serverId ? { serverId: p.serverId } : {}),
     ...(p.sessionId ? { sessionId: p.sessionId } : {}),
     runId: p.runId,
+    ...(p.toolCallId ? { toolCallId: p.toolCallId } : {}),
     tool: p.tool,
     args: p.args,
     createdAt: p.createdAt,

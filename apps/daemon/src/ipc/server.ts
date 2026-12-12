@@ -28,6 +28,8 @@ import {
   grantPendingApproval,
   denyPendingApproval,
 } from "../agent/approval";
+import { getCapability } from "../capabilities/registry";
+import { listAuditEvents } from "../capabilities/audit";
 import type { AgentModelsResponse } from "@coalesce/shared";
 import { ensureChatDirectory, ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
 
@@ -472,6 +474,9 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           if (!getServer(deps.db, body.serverUuid)) {
             return json({ error: `no server profile for uuid ${body.serverUuid}` }, 404);
           }
+          if (!getCapability(body.tool)) {
+            return json({ error: `unsupported capability: ${body.tool}` }, 400);
+          }
           const id = recordApproval(deps.db, body.serverUuid, body.runId, body.tool, body.args);
           return json({ data: { id, serverUuid: body.serverUuid, runId: body.runId, tool: body.tool } }, 201);
         },
@@ -494,9 +499,25 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       },
       "/approvals/:id/deny": {
         POST: (req) => {
-          const ok = denyPendingApproval(req.params.id);
+          const ok = denyPendingApproval(req.params.id, deps.db);
           if (!ok) return json({ error: "pending approval not found or expired" }, 404);
           return json({ data: { denied: true } });
+        },
+      },
+      "/audit": {
+        GET: (req) => {
+          const url = new URL(req.url);
+          const serverId = url.searchParams.get("serverId") ?? undefined;
+          const runId = url.searchParams.get("runId") ?? undefined;
+          const limitRaw = url.searchParams.get("limit");
+          const limit = limitRaw ? Number(limitRaw) : undefined;
+          return json({
+            data: listAuditEvents(deps.db, {
+              serverId,
+              runId,
+              limit: Number.isFinite(limit) ? limit : undefined,
+            }),
+          });
         },
       },
       "/sessions/:id/compact": {

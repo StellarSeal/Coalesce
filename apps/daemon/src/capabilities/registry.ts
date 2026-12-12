@@ -200,19 +200,25 @@ function buildRegistry(): {
   return { specs: [...byId.values()], byId, byNative, byMcp };
 }
 
-const REGISTRY = buildRegistry();
+let cachedRegistry: ReturnType<typeof buildRegistry> | null = null;
+
+function registry(): ReturnType<typeof buildRegistry> {
+  if (!cachedRegistry) cachedRegistry = buildRegistry();
+  return cachedRegistry;
+}
 
 export function listCapabilities(): CapabilitySpec[] {
-  return REGISTRY.specs.map((s) => ({ ...s }));
+  return registry().specs.map((s) => ({ ...s }));
 }
 
 export function getCapability(nameOrId: string): CapabilitySpec | null {
   const key = normalizeCapabilityName(nameOrId);
   if (!key) return null;
+  const reg = registry();
   const spec =
-    REGISTRY.byId.get(key) ??
-    REGISTRY.byNative.get(key) ??
-    REGISTRY.byMcp.get(key) ??
+    reg.byId.get(key) ??
+    reg.byNative.get(key) ??
+    reg.byMcp.get(key) ??
     null;
   return spec ? { ...spec } : null;
 }
@@ -221,6 +227,10 @@ export function isApprovalRequired(nameOrId: string): boolean {
   return getCapability(nameOrId)?.requiresApproval === true;
 }
 
+/**
+ * True for all approval-required remote mutations (both `mutate_remote` and
+ * `destructive_remote` risk tiers). For tier-specific checks inspect `spec.risk`.
+ */
 export function isDestructiveCapability(nameOrId: string): boolean {
   return getCapability(nameOrId)?.requiresApproval === true;
 }
@@ -239,6 +249,6 @@ export function isInvestigativeCapability(nameOrId: string): boolean {
  * outside the MCP surface.
  */
 export function isDestructiveMcpTool(name: string): boolean {
-  const spec = REGISTRY.byMcp.get(name);
+  const spec = registry().byMcp.get(name);
   return spec?.requiresApproval === true;
 }

@@ -29,7 +29,7 @@ describe("canonical server identity schema v2", () => {
     const db = initDb(dbPath);
     try {
       const { user_version } = db.query("PRAGMA user_version").get() as { user_version: number };
-      expect(user_version).toBe(2);
+      expect(user_version).toBe(3);
       const srv = getServer(db, "a1b2c3d4");
       expect(srv?.serverId).toBe("a1b2c3d4");
       expect(srv?.panelIdentifier).toBe("a1b2c3d4");

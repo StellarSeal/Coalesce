@@ -107,12 +107,21 @@ export async function runToolLoop(
       }
       // Unparseable or non-object arguments are never dispatched to the tool —
       // an explicit failure result is recorded instead of a blind empty-args call.
-      const { ok, content: result } = args
-        ? await runTool(tc.function.name, args, ctx)
-        : {
-            ok: false as const,
-            content: "error: malformed tool arguments (unparseable JSON) — not dispatched",
-          };
+      let toolOutcome: { ok: boolean; content: string };
+      if (args) {
+        ctx.toolCallId = tc.id;
+        try {
+          toolOutcome = await runTool(tc.function.name, args, ctx);
+        } finally {
+          ctx.toolCallId = undefined;
+        }
+      } else {
+        toolOutcome = {
+          ok: false as const,
+          content: "error: malformed tool arguments (unparseable JSON) — not dispatched",
+        };
+      }
+      const { ok, content: result } = toolOutcome;
       if (taskId) {
         emitAgentEvent({
           type: "agent:tool_result",

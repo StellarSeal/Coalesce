@@ -164,6 +164,8 @@ export function deleteServer(db: Db, uuid: string): boolean {
     db.query("DELETE FROM execution_logs WHERE server_uuid = ?").run(uuid);
     db.query("DELETE FROM server_workspaces WHERE server_uuid = ?").run(uuid);
     db.query("DELETE FROM tool_approvals WHERE server_uuid = ?").run(uuid);
+    db.query("DELETE FROM operation_approvals WHERE server_uuid = ?").run(uuid);
+    db.query("DELETE FROM audit_events WHERE server_uuid = ?").run(uuid);
     return db.query("DELETE FROM servers WHERE uuid = ?").run(uuid).changes > 0;
   })();
 }

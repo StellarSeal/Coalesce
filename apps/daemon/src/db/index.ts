@@ -120,6 +120,41 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_approvals_lookup ON tool_approvals(server_uuid, run_id, tool, consumed_at);
+    CREATE TABLE IF NOT EXISTS operation_approvals (
+      id TEXT PRIMARY KEY,
+      server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+      server_id TEXT NOT NULL,
+      session_id TEXT,
+      run_id TEXT NOT NULL,
+      tool_call_id TEXT,
+      capability_id TEXT NOT NULL,
+      tool_name TEXT NOT NULL,
+      args_digest TEXT NOT NULL,
+      args_redacted TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('pending','approved','denied','expired','cancelled','consumed')),
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      resolved_at TEXT,
+      consumed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_op_approvals_lookup ON operation_approvals(server_uuid, run_id, capability_id, args_digest, status);
+    CREATE INDEX IF NOT EXISTS idx_op_approvals_server ON operation_approvals(server_id, created_at);
+    CREATE TABLE IF NOT EXISTS audit_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+      server_id TEXT NOT NULL,
+      session_id TEXT,
+      run_id TEXT,
+      tool_call_id TEXT,
+      capability_id TEXT,
+      tool_name TEXT,
+      event_type TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      detail TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_server ON audit_events(server_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_run ON audit_events(run_id, created_at);
   `);
   // Additive column (per-run nonsecret settings snapshot) — guarded for existing DBs.
   const runCols = db.query("PRAGMA table_info(chat_runs)").all() as { name?: string }[];
@@ -172,13 +207,56 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
     DELETE FROM execution_logs WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM server_workspaces WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM tool_approvals WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM operation_approvals WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM audit_events WHERE server_uuid NOT IN (SELECT uuid FROM servers);
   `);
   db.exec("PRAGMA foreign_keys = ON;");
   // Crash recovery: a fresh open never inherits "running" rows — unfinished
   // runs from a dead daemon are marked interrupted (side effects may have happened).
+  const recoverNow = new Date().toISOString();
   db.query("UPDATE chat_runs SET state = 'interrupted', updated_at = ? WHERE state = 'running'").run(
-    new Date().toISOString()
+    recoverNow
   );
+  // Also cancel any abandoned pending operation approvals from the dead process.
+  db.transaction(() => {
+    const stale = db
+      .query(
+        "SELECT id, server_uuid, server_id, session_id, run_id, tool_call_id, capability_id, tool_name FROM operation_approvals WHERE status = 'pending'"
+      )
+      .all() as {
+      id: string;
+      server_uuid: string;
+      server_id: string;
+      session_id: string | null;
+      run_id: string;
+      tool_call_id: string | null;
+      capability_id: string;
+      tool_name: string;
+    }[];
+    if (stale.length === 0) return;
+    const upd = db.query(
+      "UPDATE operation_approvals SET status = 'cancelled', resolved_at = ? WHERE id = ? AND status = 'pending'"
+    );
+    const ins = db.query(
+      `INSERT INTO audit_events
+         (server_uuid, server_id, session_id, run_id, tool_call_id, capability_id, tool_name, event_type, outcome, detail, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'approval', 'cancelled', 'cancelled on daemon restart', ?)`
+    );
+    for (const row of stale) {
+      if (upd.run(recoverNow, row.id).changes === 1) {
+        ins.run(
+          row.server_uuid,
+          row.server_id,
+          row.session_id,
+          row.run_id,
+          row.tool_call_id,
+          row.capability_id,
+          row.tool_name,
+          recoverNow
+        );
+      }
+    }
+  })();
   reconcileInterruptedToolCalls(db);
   return db;
 }
@@ -201,6 +279,8 @@ function attachValidated(db: Database, path: string): Database {
     "app_settings",
     "chat_runs",
     "tool_approvals",
+    "operation_approvals",
+    "audit_events",
   ];
   const tables = new Set(
     (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name)
@@ -228,7 +308,7 @@ function attachValidated(db: Database, path: string): Database {
   return db;
 }
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 function tableSql(db: Database, name: string): string {
   const row = db
@@ -295,6 +375,45 @@ function migrate(db: Database): void {
         UPDATE servers SET environment = 'production' WHERE environment IS NULL OR environment = '';
         CREATE UNIQUE INDEX IF NOT EXISTS idx_servers_server_id ON servers(server_id);
         CREATE INDEX IF NOT EXISTS idx_servers_panel_ident ON servers(panel_url, panel_identifier);
+      `);
+    }
+    if (user_version < 3) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS operation_approvals (
+          id TEXT PRIMARY KEY,
+          server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+          server_id TEXT NOT NULL,
+          session_id TEXT,
+          run_id TEXT NOT NULL,
+          tool_call_id TEXT,
+          capability_id TEXT NOT NULL,
+          tool_name TEXT NOT NULL,
+          args_digest TEXT NOT NULL,
+          args_redacted TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('pending','approved','denied','expired','cancelled','consumed')),
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          resolved_at TEXT,
+          consumed_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_op_approvals_lookup ON operation_approvals(server_uuid, run_id, capability_id, args_digest, status);
+        CREATE INDEX IF NOT EXISTS idx_op_approvals_server ON operation_approvals(server_id, created_at);
+        CREATE TABLE IF NOT EXISTS audit_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+          server_id TEXT NOT NULL,
+          session_id TEXT,
+          run_id TEXT,
+          tool_call_id TEXT,
+          capability_id TEXT,
+          tool_name TEXT,
+          event_type TEXT NOT NULL,
+          outcome TEXT NOT NULL,
+          detail TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_server ON audit_events(server_id, created_at);
+        CREATE INDEX IF NOT EXISTS idx_audit_run ON audit_events(run_id, created_at);
       `);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
