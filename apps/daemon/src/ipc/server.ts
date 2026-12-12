@@ -11,7 +11,8 @@ import { listSessions, createSession, deleteSessions, getSession, listMessages }
 import { setSessionTitle, setSessionPinned, getContextSettings, setContextSettings } from "../db/queries";
 import { getAgentLink } from "../db/queries";
 import { resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
-import { listAccessPoints, getAccessPoint, addAccessPoint, deleteAccessPoint, getSftpConfig, isCredentialRefInUse, isWorkspacePathInUse, getSetting, setSetting } from "../db/queries";
+import { listAccessPoints, getAccessPoint, addAccessPoint, deleteAccessPoint, getSftpConfig, upsertSftpConfig, deleteSftpConfig, listKnownHosts, deleteKnownHost, isCredentialRefInUse, isWorkspacePathInUse, getSetting, setSetting } from "../db/queries";
+import { sftpCredentialRef } from "../sftp/client";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
@@ -671,6 +672,64 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const ws = openWorkspace(row.path);
           const name = writeDoc(ws, body.name, body.content);
           return json({ data: { name } }, 201);
+        },
+      },
+      "/sftp/known-hosts": {
+        GET: () => json({ data: listKnownHosts(deps.db) }),
+        DELETE: async (req) => {
+          const body = (await req.json().catch(() => null)) as { host?: unknown; port?: unknown } | null;
+          if (!body || typeof body.host !== "string" || typeof body.port !== "number") {
+            return json({ error: "host and port required" }, 400);
+          }
+          return deleteKnownHost(deps.db, body.host, body.port)
+            ? new Response(null, { status: 204 })
+            : new Response(null, { status: 404 });
+        },
+      },
+      "/servers/:uuid/sftp": {
+        GET: (req) => {
+          if (!getServer(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          return json({ data: getSftpConfig(deps.db, req.params.uuid) });
+        },
+        PUT: async (req) => {
+          const profile = getServer(deps.db, req.params.uuid);
+          if (!profile) return new Response(null, { status: 404 });
+          const body = (await req.json().catch(() => null)) as {
+            host?: unknown;
+            port?: unknown;
+            username?: unknown;
+            password?: unknown;
+            readOnly?: unknown;
+          } | null;
+          if (!body || typeof body.host !== "string" || !body.host.trim()) {
+            return json({ error: "host required" }, 400);
+          }
+          const port = typeof body.port === "number" ? Math.trunc(body.port) : 2022;
+          if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            return json({ error: "port must be 1..65535" }, 400);
+          }
+          if (typeof body.username !== "string" || !body.username.trim()) {
+            return json({ error: "username required" }, 400);
+          }
+          const credRef = sftpCredentialRef(profile.serverId || profile.uuid);
+          if (typeof body.password === "string" && body.password.length > 0) {
+            await storeSecret(credRef, body.password);
+          }
+          const cfg = upsertSftpConfig(deps.db, {
+            serverUuid: profile.uuid,
+            host: body.host,
+            port,
+            username: body.username,
+            credentialsRef: credRef,
+            readOnly: body.readOnly === false ? false : true,
+          });
+          return json({ data: cfg });
+        },
+        DELETE: async (req) => {
+          const cfg = getSftpConfig(deps.db, req.params.uuid);
+          if (!deleteSftpConfig(deps.db, req.params.uuid)) return new Response(null, { status: 404 });
+          if (cfg) await purgeUnusedCredentials([cfg.credentialsRef], { serverUuid: req.params.uuid });
+          return new Response(null, { status: 204 });
         },
       },
       "/servers/:uuid": {
