@@ -172,7 +172,14 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       "/agents/select": {
         POST: async (req) => {
           const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-          const id = typeof body?.id === "string" ? body.id : "";
+          const rawId = body?.id;
+          // null / "" / "native" clears the CLI default and returns to Coalesce Native mode.
+          if (rawId === null || rawId === "" || rawId === "native") {
+            setSetting(deps.db, "agent.cli", "");
+            setSetting(deps.db, "agent.model", "");
+            return json({ data: { ok: true } }, 201);
+          }
+          const id = typeof rawId === "string" ? rawId : "";
           if (!AGENT_CLIS.some((a) => a.id === id)) {
             return json({ error: `unknown agent cli: ${id}` }, 400);
           }
@@ -187,8 +194,8 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         GET: () =>
           json({
             data: {
-              id: getSetting(deps.db, "agent.cli"),
-              model: getSetting(deps.db, "agent.model"),
+              id: getSetting(deps.db, "agent.cli") || null,
+              model: getSetting(deps.db, "agent.model") || null,
             },
           }),
       },

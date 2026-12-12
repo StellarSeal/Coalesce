@@ -87,6 +87,8 @@ interface SessionRow {
   compacted_at: string | null;
   context_tokens: number;
   pinned: number;
+  agent_cli?: string | null;
+  agent_model?: string | null;
 }
 
 function toSession(r: SessionRow): ChatSession {
@@ -99,6 +101,8 @@ function toSession(r: SessionRow): ChatSession {
     compactedAt: r.compacted_at,
     contextTokens: r.context_tokens,
     pinned: r.pinned === 1,
+    agentCli: r.agent_cli ?? null,
+    agentModel: r.agent_model ?? null,
   };
 }
 

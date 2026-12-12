@@ -501,7 +501,7 @@ export async function detectAgents(): Promise<AgentCliInfo[]> {
   return res.data;
 }
 
-export async function selectAgent(id: string, model?: string): Promise<void> {
+export async function selectAgent(id: string | null, model?: string): Promise<void> {
   await req("/agents/select", { method: "POST", body: JSON.stringify({ id, model }) });
 }
 

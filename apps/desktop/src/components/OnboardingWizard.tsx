@@ -160,6 +160,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
           model: llmModel.trim(),
           baseUrl: llmBaseUrl.trim() || null,
         });
+        await selectAgent(null);
       } catch {
         // non-fatal
       }
@@ -211,14 +212,20 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                 <button
                   type="button"
                   className={`setup-toggle-opt ${runtimeMode === "cli" ? "active" : ""}`}
-                  onClick={() => setRuntimeMode("cli")}
+                  onClick={() => {
+                    setRuntimeMode("cli");
+                    if (check.status === "fail") setCheck({ status: "idle", detail: "" });
+                  }}
                 >
                   External CLI Agent
                 </button>
                 <button
                   type="button"
                   className={`setup-toggle-opt ${runtimeMode === "native" ? "active" : ""}`}
-                  onClick={() => setRuntimeMode("native")}
+                  onClick={() => {
+                    setRuntimeMode("native");
+                    if (check.status === "fail") setCheck({ status: "idle", detail: "" });
+                  }}
                 >
                   Coalesce
                 </button>
@@ -289,7 +296,10 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                       type="password"
                       placeholder="sk-..."
                       value={llmKey}
-                      onChange={(e) => setLlmKey(e.target.value)}
+                      onChange={(e) => {
+                        setLlmKey(e.target.value);
+                        if (check.status === "fail") setCheck({ status: "idle", detail: "" });
+                      }}
                     />
                   </div>
                   <div className="setup-field-row">
@@ -299,7 +309,10 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                         className="setup-field-input"
                         placeholder="e.g. gpt-4o"
                         value={llmModel}
-                        onChange={(e) => setLlmModel(e.target.value)}
+                        onChange={(e) => {
+                          setLlmModel(e.target.value);
+                          if (check.status === "fail") setCheck({ status: "idle", detail: "" });
+                        }}
                       />
                     </div>
                     <div className="setup-field-group" style={{ flex: 1 }}>
@@ -406,7 +419,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
               className="status-dot"
               style={{
                 background:
-                  selectedId || nativeReady
+                  (runtimeMode === "cli" ? Boolean(selectedId) : nativeReady)
                     ? "var(--success)"
                     : nativePartial
                       ? "var(--danger)"

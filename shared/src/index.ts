@@ -47,6 +47,9 @@ export interface ChatSession {
   compactedAt: string | null;
   contextTokens: number;
   pinned: boolean;
+  /** Effective backend agent binding for this conversation (null/undefined = Native). */
+  agentCli?: string | null;
+  agentModel?: string | null;
 }
 
 export type ChatRole = "system" | "user" | "assistant" | "tool";

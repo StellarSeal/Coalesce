@@ -41,6 +41,7 @@ import {
   type SessionLiveState,
 } from "./lib/sessionState";
 import { runStartup, type StartupStage } from "./lib/startup";
+import { resolveActiveSession, needsGlobalModel, formatBoundAgentLabel } from "./lib/agentSelection";
 import { SettingsModal, applyPrefs, loadPrefs } from "./components/SettingsModal";
 import { Toast } from "./components/ui";
 import { Sidebar } from "./components/Sidebar";
@@ -379,29 +380,21 @@ export default function App() {
       } catch {
         // daemon offline
       }
-      if (!cur?.id) {
-        const first = clis.find((c) => c.installed);
-        if (first) {
-          try {
-            await selectAgent(first.id);
-            cur = { id: first.id, model: null };
-          } catch {
-            // daemon offline
-          }
-        }
-      }
       if (cur?.id) {
         setAgentSel(cur);
         agentModels(cur.id).then(setModels).catch(() => setModels([]));
+      } else {
+        setAgentSel({ id: null, model: null });
+        setModels([]);
       }
     })();
   }, [booting]);
 
   const handleAgentChange = async (id: string) => {
     try {
-      await selectAgent(id);
+      await selectAgent(id || null);
       setModels([]);
-      agentModels(id).then(setModels).catch(() => setModels([]));
+      if (id) agentModels(id).then(setModels).catch(() => setModels([]));
       await refreshAgentSel();
     } catch {
       // daemon offline
@@ -445,9 +438,9 @@ export default function App() {
   const activeLiveCalls = activeBusy ? liveToolCalls(sessionEvents.slice(Math.max(0, turnStart))) : [];
   const activeTurnStartTs =
     activeBusy && turnStart >= 0 ? sessionEvents[turnStart]?.ts ?? null : null;
-  // Context tokens: `sessions` carries live agent:usage patches.
-  const activeContextTokens =
-    sessions.find((s) => s.id === activeSession?.id)?.contextTokens ?? activeSession?.contextTokens ?? 0;
+  // Always read the freshest session record from `sessions` (usage + agent binding).
+  const currentSession = resolveActiveSession(sessions, activeSession);
+  const activeContextTokens = currentSession?.contextTokens ?? 0;
 
   // Tiling: the mirrored session shown beside the active one
   const tiledSession = tile ? sessions.find((s) => s.id === tile.sessionId) ?? null : null;
@@ -545,7 +538,7 @@ export default function App() {
   };
 
   const handleSendMessage = async (content: string, confirmDestructive: boolean, planMode = false) => {
-    if (agentSel.id && !agentSel.model?.trim()) {
+    if (needsGlobalModel(currentSession, agentSel)) {
       fail("Select a model before sending", new Error("Choose an explicit model or use Check agents to inspect configured models."));
       return;
     }
@@ -786,25 +779,34 @@ export default function App() {
         />
 
         <div className="agent-bar">
-          <span className="agent-bar-label">Agent</span>
-          {agentClis.some((a) => a.installed) ? (
-            <select
-              className="header-select"
-              value={agentSel.id ?? ""}
-              onChange={(e) => handleAgentChange(e.target.value)}
-              title="Agent CLI used for session turns"
-            >
-              {agentClis
-                .filter((a) => a.installed)
-                .map((a) => (
-                  <option key={a.id} value={a.id} disabled={!a.verified}>
-                    {a.verified ? a.name : `${a.name} (unsupported)`}
-                  </option>
-                ))}
-            </select>
-          ) : (
-            <span style={{ color: "var(--text-dim)" }}>no agent CLI detected</span>
-          )}
+          <span className="agent-bar-label">Default</span>
+          <select
+            className="header-select"
+            value={agentSel.id ?? ""}
+            onChange={(e) => handleAgentChange(e.target.value)}
+            title="Default harness for new conversations"
+          >
+            <option value="">Coalesce (Native)</option>
+            {agentClis
+              .filter((a) => a.installed)
+              .map((a) => (
+                <option key={a.id} value={a.id} disabled={!a.verified}>
+                  {a.verified ? a.name : `${a.name} (unsupported)`}
+                </option>
+              ))}
+          </select>
+          {(() => {
+            const boundLabel = formatBoundAgentLabel(currentSession, agentClis);
+            return boundLabel ? (
+              <span
+                className="agent-bar-label"
+                title="This conversation is bound to this harness"
+                style={{ color: "var(--accent)" }}
+              >
+                Bound: {boundLabel}
+              </span>
+            ) : null;
+          })()}
           <button
             type="button"
             className="setup-btn-ghost"
