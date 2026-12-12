@@ -276,21 +276,35 @@ export async function writeDoc(serverUuid: string, name: string, content: string
 export function connectLogs(onLine: (line: string) => void): () => void {
   let closed = false;
   let ws: WebSocket | null = null;
-  void wsBaseUrl().then((url) => {
-    if (closed) return;
-    const sock = new WebSocket(`${url}/logs`);
-    ws = sock;
-    sock.onopen = () => {
-      void ipcToken().then((t) => {
-        if (t && !closed && sock.readyState === WebSocket.OPEN) {
-          sock.send(JSON.stringify({ type: "auth", token: t }));
-        }
-      });
-    };
-    sock.onmessage = (ev) => onLine(String(ev.data));
-  });
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let attempts = 0;
+
+  const connect = () => {
+    void wsBaseUrl().then((url) => {
+      if (closed) return;
+      const sock = new WebSocket(`${url}/logs`);
+      ws = sock;
+      sock.onopen = () => {
+        attempts = 0;
+        void ipcToken().then((t) => {
+          if (t && !closed && sock.readyState === WebSocket.OPEN) {
+            sock.send(JSON.stringify({ type: "auth", token: t }));
+          }
+        });
+      };
+      sock.onmessage = (ev) => onLine(String(ev.data));
+      sock.onclose = () => {
+        if (closed) return;
+        attempts += 1;
+        retryTimer = setTimeout(connect, Math.min(1000 * attempts, 5000));
+      };
+    });
+  };
+  connect();
+
   return () => {
     closed = true;
+    if (retryTimer !== null) clearTimeout(retryTimer);
     ws?.close();
   };
 }

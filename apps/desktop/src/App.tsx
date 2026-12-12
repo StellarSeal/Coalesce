@@ -42,6 +42,7 @@ import {
 } from "./lib/sessionState";
 import { runStartup, type StartupStage } from "./lib/startup";
 import { resolveActiveSession, needsGlobalModel, formatBoundAgentLabel } from "./lib/agentSelection";
+import { createRequestGuard } from "./lib/requestGuard";
 import { SettingsModal, applyPrefs, loadPrefs } from "./components/SettingsModal";
 import { Toast } from "./components/ui";
 import { Sidebar } from "./components/Sidebar";
@@ -84,6 +85,10 @@ export default function App() {
 
   const [sessions, setSessions] = useState<ChatSession[]>([]);
   const [activeSession, setActiveSession] = useState<ChatSession | null>(null);
+  const activeServerUuidRef = useRef<string | null>(null);
+  const activeSessionIdRef = useRef<string | null>(null);
+  activeServerUuidRef.current = activeServer?.uuid ?? null;
+  activeSessionIdRef.current = activeSession?.id ?? null;
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   // Per-session turn state: a running turn blocks only its own session —
@@ -152,30 +157,38 @@ export default function App() {
     }
   }, []);
 
-  // Fetch servers
+  // Fetch servers (stable identity so WS init never tears down on server switch).
   const refreshServers = useCallback(async () => {
     try {
       const s = await listServers();
       setServers(s);
-      if (s.length > 0 && !activeServer) {
-        setActiveServer(s[0]);
-      }
+      setActiveServer((cur) => cur ?? s[0] ?? null);
     } catch {
       // daemon might be booting
     }
-  }, [activeServer]);
+  }, []);
 
   const refreshServersRef = useRef(refreshServers);
   refreshServersRef.current = refreshServers;
 
+  // Stale-response guards for async loads across rapid server/session/agent switches.
+  const workspaceGuardRef = useRef(createRequestGuard());
+  const messagesGuardRef = useRef(createRequestGuard());
+  const tiledGuardRef = useRef(createRequestGuard());
+  const modelsGuardRef = useRef(createRequestGuard());
+
   // Fetch workspace info
   const refreshWorkspace = useCallback(async (serverUuid: string) => {
+    if (activeServerUuidRef.current !== serverUuid) return;
+    const reqId = workspaceGuardRef.current.next();
     try {
       const ws = await getWorkspace(serverUuid);
+      if (!workspaceGuardRef.current.isCurrent(reqId) || activeServerUuidRef.current !== serverUuid) return;
       setWorkspaceInfo(ws);
       // No forced setup screen: a server without customized setup just runs
       // on defaults (policy + target line). Per-server ⚙ in the sidebar opens it.
     } catch {
+      if (!workspaceGuardRef.current.isCurrent(reqId) || activeServerUuidRef.current !== serverUuid) return;
       setWorkspaceInfo(null);
     }
   }, []);
@@ -184,19 +197,23 @@ export default function App() {
   // always lands in a ready session — no blocking "click + New" step.
   const sessionsReqRef = useRef(0);
   const refreshSessions = useCallback(async (serverUuid: string, autoCreate = false) => {
+    if (activeServerUuidRef.current !== serverUuid) return;
     const reqId = ++sessionsReqRef.current;
+    const isCurrent = () =>
+      sessionsReqRef.current === reqId && activeServerUuidRef.current === serverUuid;
     try {
       let sess = await listSessions(serverUuid);
-      if (sessionsReqRef.current !== reqId) return; // stale — server switched mid-flight
+      if (!isCurrent()) return; // stale — server switched mid-flight
       if (sess.length === 0 && autoCreate) {
         try {
           const s = await createSession(serverUuid, "New chat");
-          if (sessionsReqRef.current !== reqId) return;
+          if (!isCurrent()) return;
           sess = [s];
         } catch {
           // daemon offline — composer falls back to send-time creation
         }
       }
+      if (!isCurrent()) return;
       setSessions(sess);
       // Keep focus on the current session when it still exists (post-send
       // refresh must not yank the operator to another session).
@@ -205,7 +222,7 @@ export default function App() {
       );
       if (sess.length === 0) setMessages([]);
     } catch {
-      if (sessionsReqRef.current !== reqId) return;
+      if (!isCurrent()) return;
       // Transient list failure (daemon restarting, network blip): keep the
       // sessions on screen. Wiping them collapsed the chat and its agent
       // status; only an explicit delete removes a session.
@@ -215,10 +232,14 @@ export default function App() {
 
   // Fetch messages for active session
   const refreshMessages = useCallback(async (sessionId: string) => {
+    if (activeSessionIdRef.current !== sessionId) return;
+    const reqId = messagesGuardRef.current.next();
     try {
       const msgs = await listMessages(sessionId);
+      if (!messagesGuardRef.current.isCurrent(reqId) || activeSessionIdRef.current !== sessionId) return;
       setMessages(msgs);
     } catch {
+      if (!messagesGuardRef.current.isCurrent(reqId) || activeSessionIdRef.current !== sessionId) return;
       setMessages([]);
     }
   }, []);
@@ -288,15 +309,19 @@ export default function App() {
     };
   }, [checkHealth, refreshServers]);
 
-  // Server switch
+  // Server switch — clear dependent view synchronously so stale server state never stays interactive.
   useEffect(() => {
+    sessionsReqRef.current += 1;
+    messagesGuardRef.current.invalidate();
+    workspaceGuardRef.current.invalidate();
+    setSessions([]);
+    setActiveSession(null);
+    setMessages([]);
+    setWorkspaceInfo(null);
+    setTile(null);
     if (activeServer) {
       refreshSessions(activeServer.uuid, true);
       refreshWorkspace(activeServer.uuid);
-    } else {
-      setSessions([]);
-      setActiveSession(null);
-      setWorkspaceInfo(null);
     }
   }, [activeServer, refreshSessions, refreshWorkspace]);
 
@@ -344,17 +369,31 @@ export default function App() {
     };
   }, [bootAttempt]);
 
+  // Single guarded model loader shared by startup, refresh, and manual switches.
+  const loadModelsForAgent = useCallback((id: string | null) => {
+    modelsGuardRef.current.invalidate();
+    setModels([]);
+    if (!id) return;
+    const reqId = modelsGuardRef.current.next();
+    agentModels(id)
+      .then((list) => {
+        if (modelsGuardRef.current.isCurrent(reqId)) setModels(list);
+      })
+      .catch(() => {
+        if (modelsGuardRef.current.isCurrent(reqId)) setModels([]);
+      });
+  }, []);
+
   // Agent CLI + model pickers
   const refreshAgentSel = useCallback(async () => {
     try {
       const cur = await currentAgent();
       setAgentSel(cur);
-      if (cur.id) agentModels(cur.id).then(setModels).catch(() => setModels([]));
-      else setModels([]);
+      loadModelsForAgent(cur.id);
     } catch {
       // daemon offline
     }
-  }, []);
+  }, [loadModelsForAgent]);
 
   const handleWizardDone = useCallback(() => {
     setShowWizard(false);
@@ -382,19 +421,19 @@ export default function App() {
       }
       if (cur?.id) {
         setAgentSel(cur);
-        agentModels(cur.id).then(setModels).catch(() => setModels([]));
+        loadModelsForAgent(cur.id);
       } else {
         setAgentSel({ id: null, model: null });
-        setModels([]);
+        loadModelsForAgent(null);
       }
     })();
-  }, [booting]);
+  }, [booting, loadModelsForAgent]);
 
   const handleAgentChange = async (id: string) => {
     try {
-      await selectAgent(id || null);
+      modelsGuardRef.current.invalidate();
       setModels([]);
-      if (id) agentModels(id).then(setModels).catch(() => setModels([]));
+      await selectAgent(id || null);
       await refreshAgentSel();
     } catch {
       // daemon offline
@@ -448,10 +487,18 @@ export default function App() {
   // Tiled pane mirror: load on tile change; refresh alongside the active transcript.
   useEffect(() => {
     if (!tile) {
+      tiledGuardRef.current.invalidate();
       setTiledMessages([]);
       return;
     }
-    listMessages(tile.sessionId).then(setTiledMessages).catch(() => setTiledMessages([]));
+    const reqId = tiledGuardRef.current.next();
+    listMessages(tile.sessionId)
+      .then((msgs) => {
+        if (tiledGuardRef.current.isCurrent(reqId)) setTiledMessages(msgs);
+      })
+      .catch(() => {
+        if (tiledGuardRef.current.isCurrent(reqId)) setTiledMessages([]);
+      });
   }, [tile, messages.length]);
 
   // Tiled session vanished (deleted) → drop the tile.
@@ -496,8 +543,10 @@ export default function App() {
 
   const handleCreateSession = async () => {
     if (!activeServer) return;
+    const serverUuid = activeServer.uuid;
     try {
-      const sess = await createSession(activeServer.uuid, "New chat");
+      const sess = await createSession(serverUuid, "New chat");
+      if (activeServerUuidRef.current !== serverUuid) return;
       setSessions((prev) => [sess, ...prev]);
       setActiveSession(sess);
       setMessages([]);
@@ -528,10 +577,12 @@ export default function App() {
 
   const handleSaveSetup = async (setup: { description?: string; context?: string; conventions?: string; instructions?: string }) => {
     if (!activeServer) return;
+    const serverUuid = activeServer.uuid;
     try {
-      await saveWorkspaceSetup(activeServer.uuid, setup);
+      await saveWorkspaceSetup(serverUuid, setup);
+      if (activeServerUuidRef.current !== serverUuid) return;
       setShowSetupModal(false);
-      await refreshWorkspace(activeServer.uuid);
+      await refreshWorkspace(serverUuid);
     } catch (err) {
       fail("Failed to save setup", err);
     }
@@ -546,17 +597,21 @@ export default function App() {
     let session = activeSession;
     if (!session) {
       if (!activeServer) return;
+      const serverUuid = activeServer.uuid;
       try {
-        session = await createSession(activeServer.uuid, "New chat");
-        setSessions((prev) => [session!, ...prev]);
-        skipNextLoadRef.current = session.id; // keep the optimistic message below
-        setActiveSession(session);
+        session = await createSession(serverUuid, "New chat");
+        if (activeServerUuidRef.current === serverUuid) {
+          setSessions((prev) => [session!, ...prev]);
+          skipNextLoadRef.current = session.id; // keep the optimistic message below
+          setActiveSession(session);
+        }
       } catch (err) {
         fail("Failed to create session", err);
         return;
       }
     }
     const sessionId = session.id;
+    const originServerUuid = session.serverUuid;
     setBusySession(sessionId, true);
     // Keep the operator's text on screen even if a refetch replaces the
     // optimistic row with a shorter durable list mid-turn.
@@ -570,28 +625,34 @@ export default function App() {
       agentVisible: true,
       createdAt: new Date().toISOString(),
     };
-    setMessages((prev) => [...prev, tempUserMsg]);
+    if (activeSessionIdRef.current === sessionId) {
+      setMessages((prev) => [...prev, tempUserMsg]);
+    }
 
     try {
       await sendMessage(sessionId, content, confirmDestructive, planMode);
-      await refreshMessages(sessionId);
-      if (activeServer) {
-        await refreshSessions(activeServer.uuid);
-        await refreshWorkspace(activeServer.uuid);
+      if (activeSessionIdRef.current === sessionId) {
+        await refreshMessages(sessionId);
       }
+      await refreshSessions(originServerUuid);
+      await refreshWorkspace(originServerUuid);
     } catch (err) {
       // A stop the operator asked for is not a failure: the daemon already
       // left a "(stopped by operator)" boundary in the transcript.
       if (stoppedSessions.current.delete(sessionId)) return;
-      const errMsg: ChatMessage = {
-        id: Date.now() + 1,
-        sessionId,
-        role: "assistant",
-        content: `Error: ${err instanceof Error ? err.message : String(err)}`,
-        agentVisible: true,
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, errMsg]);
+      if (activeSessionIdRef.current === sessionId) {
+        const errMsg: ChatMessage = {
+          id: Date.now() + 1,
+          sessionId,
+          role: "assistant",
+          content: `Error: ${err instanceof Error ? err.message : String(err)}`,
+          agentVisible: true,
+          createdAt: new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, errMsg]);
+      } else {
+        fail("Background turn failed", err);
+      }
     } finally {
       setBusySession(sessionId, false);
       setLiveState((prev) => clearSessionTurnState(prev, sessionId));
@@ -628,15 +689,17 @@ export default function App() {
 
   const handleCompact = async () => {
     if (!activeSession) return;
-    setBusySession(activeSession.id, true);
+    const sessionId = activeSession.id;
+    const serverUuid = activeSession.serverUuid;
+    setBusySession(sessionId, true);
     try {
-      await compactSession(activeSession.id);
-      await refreshMessages(activeSession.id);
-      if (activeServer) await refreshSessions(activeServer.uuid);
+      await compactSession(sessionId);
+      await refreshMessages(sessionId);
+      await refreshSessions(serverUuid);
     } catch (err) {
       fail("Compaction failed", err);
     } finally {
-      setBusySession(activeSession.id, false);
+      setBusySession(sessionId, false);
     }
   };
 
