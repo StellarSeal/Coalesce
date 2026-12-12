@@ -41,6 +41,7 @@ import {
   listScheduledTasks,
   updateScheduledTask,
 } from "../orchestrator/scheduler";
+import { DISCOVERY_SHARDS, runDiscoverySwarm, type DiscoveryShardId } from "../swarm/discovery";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
@@ -1016,6 +1017,44 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           return deleteKnowledgeDocument(deps.db, req.params.uuid, req.params.docId)
             ? new Response(null, { status: 204 })
             : new Response(null, { status: 404 });
+        },
+      },
+      "/servers/:uuid/swarm/discover": {
+        POST: async (req) => {
+          const profile = getServer(deps.db, req.params.uuid);
+          if (!profile) return new Response(null, { status: 404 });
+          const ws = getWorkspace(deps.db, req.params.uuid);
+          const body = (await req.json().catch(() => null)) as {
+            shards?: unknown;
+            harnessId?: unknown;
+            maxConcurrency?: unknown;
+            maxDurationMs?: unknown;
+            maxOutputChars?: unknown;
+          } | null;
+          const shards = Array.isArray(body?.shards)
+            ? (body.shards.filter((s): s is DiscoveryShardId => typeof s === "string"))
+            : DISCOVERY_SHARDS.map((s) => s.id);
+          try {
+            const report = await runDiscoverySwarm(deps.db, {
+              serverUuid: profile.uuid,
+              serverId: profile.serverId || profile.uuid,
+              workspacePath: ws?.path,
+              shards,
+              harnessId: typeof body?.harnessId === "string" ? body.harnessId : null,
+              budget: {
+                maxConcurrency: typeof body?.maxConcurrency === "number" ? body.maxConcurrency : undefined,
+                maxDurationMs: typeof body?.maxDurationMs === "number" ? body.maxDurationMs : undefined,
+                maxOutputChars: typeof body?.maxOutputChars === "number" ? body.maxOutputChars : undefined,
+              },
+              runner: async (shard) => ({
+                title: shard.title,
+                content: `# ${shard.title}\n\n- [inferred] Pending live harness discovery for shard \`${shard.id}\`.`,
+              }),
+            });
+            return json({ data: report }, 201);
+          } catch (e) {
+            return json({ error: String((e as Error).message || e) }, 400);
+          }
         },
       },
       "/servers/:uuid/sftp": {
