@@ -8,6 +8,21 @@ import type {
   AgentCliInfo,
   AgentCurrent,
   AgentModelsResponse,
+  HarnessInfo,
+  KnowledgeClaim,
+  KnowledgeClaimStatus,
+  KnowledgeClassification,
+  KnowledgeDocument,
+  KnowledgeFormat,
+  KnowledgeScope,
+  KnowledgeSearchHit,
+  KnowledgeStatus,
+  OrchestratorJob,
+  ScheduledTask,
+  ScheduledTaskMode,
+  SftpConfig,
+  SftpKnownHost,
+  SwarmAuditReport,
 } from "@coalesce/shared";
 
 import { isTauri, _setIpcPortForTest, httpBaseUrl, wsBaseUrl } from "./ipc-config";
@@ -550,4 +565,288 @@ export async function denyApproval(approvalId: string): Promise<void> {
   await req(`/approvals/${encodeURIComponent(approvalId)}/deny`, {
     method: "POST",
   });
+}
+
+// --- Phase 7.2: Harnesses, MCP registration, SFTP, Knowledge, Orchestrator, Scheduler, Swarm, Audit ---
+
+export async function listHarnesses(): Promise<HarnessInfo[]> {
+  const res = await req<{ data: HarnessInfo[] }>("/harnesses");
+  return res.data;
+}
+
+export async function rescanHarnesses(): Promise<HarnessInfo[]> {
+  const res = await req<{ data: HarnessInfo[] }>("/harnesses/rescan", { method: "POST" });
+  return res.data;
+}
+
+export interface McpProviderStatus {
+  provider: string;
+  configPath: string;
+  exists: boolean;
+  registered: boolean;
+}
+
+export async function listMcpProviders(): Promise<McpProviderStatus[]> {
+  const res = await req<{ data: McpProviderStatus[] }>("/mcp/providers");
+  return res.data;
+}
+
+export async function registerMcpProvider(
+  provider: string,
+  opts: { project?: boolean; allowDestructive?: boolean } = {}
+): Promise<{ provider: string; configPath: string }[]> {
+  const res = await req<{ data: { provider: string; configPath: string }[] }>("/mcp/register", {
+    method: "POST",
+    body: JSON.stringify({ provider, ...opts }),
+  });
+  return res.data;
+}
+
+export async function getSftpConfig(serverUuid: string): Promise<SftpConfig | null> {
+  const res = await req<{ data: SftpConfig | null }>(`/servers/${encodeURIComponent(serverUuid)}/sftp`);
+  return res.data;
+}
+
+export async function saveSftpConfig(
+  serverUuid: string,
+  input: { host: string; port?: number; username: string; password?: string; readOnly?: boolean }
+): Promise<SftpConfig> {
+  const res = await req<{ data: SftpConfig }>(`/servers/${encodeURIComponent(serverUuid)}/sftp`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+export async function deleteSftpConfig(serverUuid: string): Promise<void> {
+  await req(`/servers/${encodeURIComponent(serverUuid)}/sftp`, { method: "DELETE" });
+}
+
+export async function listSftpKnownHosts(): Promise<SftpKnownHost[]> {
+  const res = await req<{ data: SftpKnownHost[] }>("/sftp/known-hosts");
+  return res.data;
+}
+
+export async function deleteSftpKnownHost(host: string, port: number): Promise<void> {
+  await req("/sftp/known-hosts", {
+    method: "DELETE",
+    body: JSON.stringify({ host, port }),
+  });
+}
+
+export async function listKnowledgeDocs(
+  serverUuid: string,
+  filter: { scope?: KnowledgeScope; status?: KnowledgeStatus; includeSensitive?: boolean } = {}
+): Promise<KnowledgeDocument[]> {
+  const params = new URLSearchParams();
+  if (filter.scope) params.set("scope", filter.scope);
+  if (filter.status) params.set("status", filter.status);
+  if (filter.includeSensitive) params.set("includeSensitive", "1");
+  const qs = params.toString();
+  const res = await req<{ data: KnowledgeDocument[] }>(
+    `/servers/${encodeURIComponent(serverUuid)}/knowledge${qs ? `?${qs}` : ""}`
+  );
+  return res.data;
+}
+
+export async function searchKnowledgeDocs(
+  serverUuid: string,
+  query: string,
+  opts: { scope?: KnowledgeScope; includeCandidates?: boolean; includeSensitive?: boolean } = {}
+): Promise<KnowledgeSearchHit[]> {
+  const params = new URLSearchParams({ q: query });
+  if (opts.scope) params.set("scope", opts.scope);
+  if (opts.includeCandidates) params.set("includeCandidates", "1");
+  if (opts.includeSensitive) params.set("includeSensitive", "1");
+  const res = await req<{ data: KnowledgeSearchHit[] }>(
+    `/servers/${encodeURIComponent(serverUuid)}/knowledge/search?${params.toString()}`
+  );
+  return res.data;
+}
+
+export async function upsertKnowledgeDoc(
+  serverUuid: string,
+  input: {
+    path: string;
+    title: string;
+    content: string;
+    format?: KnowledgeFormat;
+    scope?: KnowledgeScope;
+    classification?: KnowledgeClassification;
+    status?: KnowledgeStatus;
+  }
+): Promise<KnowledgeDocument> {
+  const res = await req<{ data: KnowledgeDocument }>(
+    `/servers/${encodeURIComponent(serverUuid)}/knowledge`,
+    { method: "POST", body: JSON.stringify(input) }
+  );
+  return res.data;
+}
+
+export async function transitionKnowledgeDoc(
+  serverUuid: string,
+  docId: string,
+  status: KnowledgeStatus
+): Promise<KnowledgeDocument> {
+  const res = await req<{ data: KnowledgeDocument }>(
+    `/servers/${encodeURIComponent(serverUuid)}/knowledge/${encodeURIComponent(docId)}/status`,
+    { method: "POST", body: JSON.stringify({ status }) }
+  );
+  return res.data;
+}
+
+export async function deleteKnowledgeDoc(serverUuid: string, docId: string): Promise<void> {
+  await req(`/servers/${encodeURIComponent(serverUuid)}/knowledge/${encodeURIComponent(docId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function listKnowledgeClaims(
+  serverUuid: string,
+  docId?: string
+): Promise<KnowledgeClaim[]> {
+  const qs = docId ? `?docId=${encodeURIComponent(docId)}` : "";
+  const res = await req<{ data: KnowledgeClaim[] }>(
+    `/servers/${encodeURIComponent(serverUuid)}/knowledge/claims${qs}`
+  );
+  return res.data;
+}
+
+export async function reviewKnowledgeClaim(
+  serverUuid: string,
+  claimId: number,
+  status: KnowledgeClaimStatus
+): Promise<KnowledgeClaim> {
+  const res = await req<{ data: KnowledgeClaim }>(
+    `/servers/${encodeURIComponent(serverUuid)}/knowledge/claims/${claimId}/review`,
+    { method: "POST", body: JSON.stringify({ status }) }
+  );
+  return res.data;
+}
+
+export async function appendKnowledgeOpsLog(
+  serverUuid: string,
+  action: string,
+  summary: string
+): Promise<string> {
+  const res = await req<{ data: { line: string } }>(
+    `/servers/${encodeURIComponent(serverUuid)}/knowledge/ops-log`,
+    { method: "POST", body: JSON.stringify({ action, summary }) }
+  );
+  return res.data.line;
+}
+
+export async function listJobs(serverUuid?: string): Promise<OrchestratorJob[]> {
+  const qs = serverUuid ? `?serverUuid=${encodeURIComponent(serverUuid)}` : "";
+  const res = await req<{ data: OrchestratorJob[] }>(`/jobs${qs}`);
+  return res.data;
+}
+
+export async function cancelJob(jobId: string): Promise<OrchestratorJob> {
+  const res = await req<{ data: OrchestratorJob }>(`/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: "POST",
+  });
+  return res.data;
+}
+
+export async function listScheduledTasks(serverUuid?: string): Promise<ScheduledTask[]> {
+  const qs = serverUuid ? `?serverUuid=${encodeURIComponent(serverUuid)}` : "";
+  const res = await req<{ data: ScheduledTask[] }>(`/scheduler/tasks${qs}`);
+  return res.data;
+}
+
+export async function createScheduledTask(input: {
+  serverUuid: string;
+  name: string;
+  intervalSeconds: number;
+  mode?: ScheduledTaskMode;
+  enabled?: boolean;
+  mutating?: boolean;
+  harnessId?: string | null;
+  prompt: string;
+}): Promise<ScheduledTask> {
+  const res = await req<{ data: ScheduledTask }>("/scheduler/tasks", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.data;
+}
+
+export async function updateScheduledTask(
+  id: string,
+  patch: Partial<{ enabled: boolean; mode: ScheduledTaskMode; intervalSeconds: number; name: string }>
+): Promise<ScheduledTask> {
+  const res = await req<{ data: ScheduledTask }>(`/scheduler/tasks/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return res.data;
+}
+
+export async function deleteScheduledTask(id: string): Promise<void> {
+  await req(`/scheduler/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function runDiscoverySwarm(
+  serverUuid: string,
+  shards?: string[]
+): Promise<{ jobId: string; sourceRef: string; status: string; createdDocIds: string[] }> {
+  const res = await req<{
+    data: { jobId: string; sourceRef: string; status: string; createdDocIds: string[] };
+  }>(`/servers/${encodeURIComponent(serverUuid)}/swarm/discover`, {
+    method: "POST",
+    body: JSON.stringify({ shards }),
+  });
+  return res.data;
+}
+
+export async function auditSwarm(
+  serverUuid: string,
+  sourceRef?: string
+): Promise<SwarmAuditReport> {
+  const res = await req<{ data: SwarmAuditReport }>(
+    `/servers/${encodeURIComponent(serverUuid)}/swarm/audit`,
+    { method: "POST", body: JSON.stringify({ sourceRef }) }
+  );
+  return res.data;
+}
+
+export async function approveSwarm(
+  serverUuid: string,
+  docIds: string[],
+  publish = true
+): Promise<{ promoted: KnowledgeDocument[]; verifiedClaims: number }> {
+  const res = await req<{ data: { promoted: KnowledgeDocument[]; verifiedClaims: number } }>(
+    `/servers/${encodeURIComponent(serverUuid)}/swarm/approve`,
+    { method: "POST", body: JSON.stringify({ docIds, publish, verifyObservedClaims: true }) }
+  );
+  return res.data;
+}
+
+export async function rejectSwarm(serverUuid: string, docIds: string[]): Promise<void> {
+  await req(`/servers/${encodeURIComponent(serverUuid)}/swarm/reject`, {
+    method: "POST",
+    body: JSON.stringify({ docIds }),
+  });
+}
+
+export interface AuditEventRecord {
+  id: number;
+  serverUuid: string;
+  serverId: string;
+  sessionId: string | null;
+  runId: string | null;
+  capabilityId: string | null;
+  toolName: string | null;
+  eventType: string;
+  outcome: string;
+  detail: string | null;
+  createdAt: string;
+}
+
+export async function listAuditEvents(serverUuid?: string, limit = 100): Promise<AuditEventRecord[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (serverUuid) params.set("serverUuid", serverUuid);
+  const res = await req<{ data: AuditEventRecord[] }>(`/audit?${params.toString()}`);
+  return res.data;
 }

@@ -1,0 +1,413 @@
+/* Coalesce Desktop — 8-View Obsidian Shell Layout (Phase 7.2) */
+
+.shell-root {
+  display: grid;
+  grid-template-rows: 52px minmax(0, 1fr) 28px;
+  grid-template-columns: 208px minmax(0, 1fr);
+  grid-template-areas:
+    "brand topbar"
+    "rail main"
+    "statusbar statusbar";
+  width: 100vw;
+  height: 100vh;
+  background: var(--bg-app);
+  color: var(--text-main);
+  overflow: hidden;
+}
+
+.shell-brand {
+  grid-area: brand;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 0 var(--s-4);
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.shell-brand-name {
+  font-size: var(--fs-section);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.025em;
+  color: var(--text-main);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shell-topbar {
+  grid-area: topbar;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: 0 var(--s-4);
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  min-width: 0;
+}
+
+.shell-topbar-left,
+.shell-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.shell-server-select {
+  min-height: 32px;
+  max-width: 240px;
+  padding: 0 var(--s-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-main);
+  font-size: var(--fs-label);
+  cursor: pointer;
+}
+
+.shell-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s-3) var(--s-2);
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-subtle);
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.shell-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shell-nav-group + .shell-nav-group {
+  margin-top: var(--s-5);
+}
+
+.shell-nav-footer {
+  margin-top: auto;
+  padding-top: var(--s-4);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shell-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  min-height: 36px;
+  padding: 0 var(--s-3);
+  border-radius: var(--radius-md);
+  color: var(--text-muted);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-medium);
+  text-align: left;
+  background: transparent;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.shell-nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.shell-nav-item[aria-current="page"] {
+  background: var(--bg-active);
+  color: var(--text-main);
+}
+
+.shell-nav-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.shell-nav-item[aria-current="page"] svg {
+  color: var(--accent-text);
+}
+
+.shell-nav-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shell-nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--violet-900);
+  color: var(--violet-200);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-main);
+  overflow: hidden;
+}
+
+.shell-statusbar {
+  grid-area: statusbar;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: 0 var(--s-4);
+  background: var(--bg-console);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+}
+
+.shell-status-group {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+
+.shell-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+  font-size: var(--fs-caption);
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+}
+
+.shell-status-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.shell-menu-toggle {
+  display: none;
+  min-width: 32px;
+  min-height: 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+
+.shell-menu-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+
+/* Command palette */
+.shell-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: var(--bg-overlay);
+}
+
+.shell-palette {
+  width: min(520px, calc(100vw - 32px));
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+
+.shell-palette-input {
+  width: 100%;
+  padding: var(--s-3) var(--s-4);
+  background: var(--bg-input);
+  border-bottom: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  font-size: var(--fs-body);
+}
+
+.shell-palette-list {
+  max-height: 320px;
+  overflow-y: auto;
+  padding: var(--s-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.shell-palette-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--radius-sm);
+  text-align: left;
+  color: var(--text-muted);
+}
+
+.shell-palette-item:hover,
+.shell-palette-item:focus-visible {
+  background: var(--bg-active);
+  color: var(--text-main);
+}
+
+.shell-view-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s-6);
+}
+
+.shell-view-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  margin-bottom: var(--s-5);
+}
+
+.shell-view-title {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.02em;
+  line-height: var(--lh-tight);
+  color: var(--text-main);
+}
+
+.shell-view-subtitle {
+  margin-top: 2px;
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+}
+
+.shell-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--s-3);
+}
+
+.shell-metric-label {
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+}
+
+.shell-metric-value {
+  margin-top: var(--s-1);
+  font-size: var(--fs-display);
+  font-weight: var(--fw-semibold);
+  line-height: 1.2;
+  color: var(--text-main);
+}
+
+.shell-approval-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  background: var(--warning-bg);
+  border-bottom: 1px solid rgb(247 198 106 / 35%);
+  color: var(--text-main);
+}
+
+.shell-approval-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.shell-approval-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-shrink: 0;
+}
+
+@media (min-width: 1440px) {
+  .shell-root {
+    grid-template-columns: 224px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1099px) and (min-width: 800px) {
+  .shell-root {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+  .shell-brand {
+    justify-content: center;
+    padding: 0;
+  }
+  .shell-brand-name,
+  .shell-nav-label,
+  .shell-nav-badge {
+    display: none;
+  }
+  .shell-nav-item {
+    justify-content: center;
+    padding: 0;
+  }
+  .shell-view-scroll {
+    padding: var(--s-4);
+  }
+}
+
+@media (max-width: 799px) {
+  .shell-root {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "topbar"
+      "main"
+      "statusbar";
+  }
+  .shell-brand {
+    display: none;
+  }
+  .shell-menu-toggle {
+    display: inline-flex;
+  }
+  .shell-rail {
+    display: none;
+  }
+  .shell-rail.shell-rail--open {
+    display: flex;
+    position: fixed;
+    top: 52px;
+    left: 0;
+    bottom: 28px;
+    width: 240px;
+    z-index: 800;
+    box-shadow: var(--shadow-modal);
+  }
+  .shell-view-scroll {
+    padding: var(--s-4);
+  }
+}

@@ -1,4 +1,5 @@
 @import "./obsidian-tokens.css";
+@import "./shell.css";
 
 * {
   box-sizing: border-box;
