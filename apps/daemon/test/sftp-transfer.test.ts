@@ -23,6 +23,7 @@ import {
   normalizeRemotePath,
   readRemoteFileBounded,
   tailRemoteFile,
+  uploadRemoteFileStaged,
 } from "../src/sftp/transfer";
 
 const cleanups: Array<() => void> = [];
@@ -30,7 +31,11 @@ afterEach(() => {
   while (cleanups.length) cleanups.pop()?.();
 });
 
-export function createMockSftpSession(root: string, readOnly = true): { session: SftpSession; lastReadStart: () => number | undefined } {
+export function createMockSftpSession(
+  root: string,
+  readOnly = true,
+  opts?: { posixRename?: boolean; failTmpRename?: boolean }
+): { session: SftpSession; lastReadStart: () => number | undefined } {
   let readStart: number | undefined;
   const resolveLocal = (remotePath: string) => {
     const clean = posix.normalize("/" + remotePath.replace(/\\/g, "/")).replace(/^\/+/, "");
@@ -64,18 +69,27 @@ export function createMockSftpSession(root: string, readOnly = true): { session:
         isDirectory: st.isDirectory(),
       };
     },
-    createReadStream(remotePath, opts) {
-      readStart = opts?.start;
-      return createReadStream(resolveLocal(remotePath), opts);
+    createReadStream(remotePath, streamOpts) {
+      readStart = streamOpts?.start;
+      return createReadStream(resolveLocal(remotePath), streamOpts);
     },
-    createWriteStream(remotePath, opts) {
+    createWriteStream(remotePath, streamOpts) {
       if (readOnly) throw new Error("SFTP session is read-only");
-      return createWriteStream(resolveLocal(remotePath), opts);
+      return createWriteStream(resolveLocal(remotePath), streamOpts);
     },
     async rename(oldPath, newPath) {
       if (readOnly) throw new Error("SFTP session is read-only");
+      if (opts?.failTmpRename && oldPath.includes(".coalesce-") && oldPath.endsWith(".tmp")) {
+        throw new Error("simulated rename failure");
+      }
       renameSync(resolveLocal(oldPath), resolveLocal(newPath));
     },
+    posixRename: opts?.posixRename
+      ? async (oldPath, newPath) => {
+          if (readOnly) throw new Error("SFTP session is read-only");
+          renameSync(resolveLocal(oldPath), resolveLocal(newPath));
+        }
+      : undefined,
     async unlink(remotePath) {
       if (readOnly) throw new Error("SFTP session is read-only");
       unlinkSync(resolveLocal(remotePath));
@@ -162,5 +176,68 @@ describe("SFTP streaming reads and downloads", () => {
     ).rejects.toThrow(/SHA-256 mismatch/);
     expect(existsSync(badOut)).toBe(false);
     expect(readdirSync(localRoot).some((f) => f.endsWith(".part"))).toBe(false);
+  });
+
+  test("uploadRemoteFileStaged uses posixRename, creates parents, and verifies binary SHA-256", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "coalesce-sftp-up-posix-"));
+    const remoteRoot = join(dir, "remote");
+    const localRoot = join(dir, "local");
+    mkdirSync(remoteRoot, { recursive: true });
+    mkdirSync(localRoot, { recursive: true });
+    const jarBytes = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(8192, 0xcd)]);
+    const localFile = join(localRoot, "new.jar");
+    writeFileSync(localFile, jarBytes);
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const { session } = createMockSftpSession(remoteRoot, false, { posixRename: true });
+    const res = await uploadRemoteFileStaged(session, localFile, "/plugins/MyPlugin.jar");
+    expect(res.swapMethod).toBe("posix_rename");
+    expect(res.bytes).toBe(jarBytes.length);
+    expect(res.sha256).toBe(createHash("sha256").update(jarBytes).digest("hex"));
+    expect(Buffer.compare(readFileSync(join(remoteRoot, "plugins", "MyPlugin.jar")), jarBytes)).toBe(0);
+    expect(readdirSync(join(remoteRoot, "plugins")).some((f) => f.endsWith(".tmp"))).toBe(false);
+  });
+
+  test("uploadRemoteFileStaged overwrites via backup_swap and restores original on rename failure", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "coalesce-sftp-up-bak-"));
+    const remoteRoot = join(dir, "remote");
+    const localRoot = join(dir, "local");
+    mkdirSync(remoteRoot, { recursive: true });
+    mkdirSync(localRoot, { recursive: true });
+
+    const original = Buffer.from("ORIGINAL-PRODUCTION-JAR");
+    const replacement = Buffer.from("UPDATED-PRODUCTION-JAR-V2");
+    writeFileSync(join(remoteRoot, "plugin.jar"), original);
+    const localFile = join(localRoot, "plugin.jar");
+    writeFileSync(localFile, replacement);
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    // 1. Failing tmp->target rename restores original file and removes .tmp.
+    const { session: failSession } = createMockSftpSession(remoteRoot, false, { failTmpRename: true });
+    await expect(uploadRemoteFileStaged(failSession, localFile, "/plugin.jar")).rejects.toThrow(
+      /simulated rename failure/
+    );
+    expect(Buffer.compare(readFileSync(join(remoteRoot, "plugin.jar")), original)).toBe(0);
+    expect(readdirSync(remoteRoot).filter((f) => f.includes(".coalesce-"))).toEqual([]);
+
+    // 2. Normal backup_swap replaces target and deletes backup.
+    const { session: okSession } = createMockSftpSession(remoteRoot, false);
+    const res = await uploadRemoteFileStaged(okSession, localFile, "/plugin.jar");
+    expect(res.swapMethod).toBe("backup_swap");
+    expect(Buffer.compare(readFileSync(join(remoteRoot, "plugin.jar")), replacement)).toBe(0);
+    expect(readdirSync(remoteRoot).filter((f) => f.includes(".coalesce-"))).toEqual([]);
+  });
+
+  test("uploadRemoteFileStaged refuses read-only sessions", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "coalesce-sftp-up-ro-"));
+    const remoteRoot = join(dir, "remote");
+    const localFile = join(dir, "local.bin");
+    mkdirSync(remoteRoot, { recursive: true });
+    writeFileSync(localFile, "data");
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+
+    const { session } = createMockSftpSession(remoteRoot, true);
+    await expect(uploadRemoteFileStaged(session, localFile, "/local.bin")).rejects.toThrow(/read-only/i);
+    expect(readdirSync(remoteRoot)).toEqual([]);
   });
 });

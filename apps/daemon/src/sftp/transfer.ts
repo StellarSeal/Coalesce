@@ -1,7 +1,7 @@
 // Streaming SFTP directory listing, bounded reads, tailing, and SHA-256 verified downloads.
 
 import { createHash, randomBytes } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, posix } from "node:path";
 import type { SftpDirEntry, SftpSession } from "./types";
 
@@ -196,6 +196,185 @@ export async function downloadRemoteFile(
     if (existsSync(partPath)) {
       rmSync(partPath, { force: true });
     }
+    throw err;
+  }
+}
+
+export interface UploadRemoteOptions {
+  createParents?: boolean;
+  /** Verify remote staged file SHA-256 via streaming readback before swap (default true for <= 50 MiB). */
+  verifyHash?: boolean;
+  onProgress?: (transferred: number, total: number) => void;
+}
+
+export interface UploadRemoteResult {
+  localPath: string;
+  remotePath: string;
+  bytes: number;
+  sha256: string;
+  swapMethod: "posix_rename" | "backup_swap" | "direct_rename";
+}
+
+const DEFAULT_VERIFY_HASH_MAX = 50 * 1024 * 1024;
+
+async function ensureRemoteParents(session: SftpSession, remoteDir: string): Promise<void> {
+  const dir = normalizeRemotePath(remoteDir);
+  if (dir === "/") return;
+  const parts = dir.split("/").filter(Boolean);
+  let cur = "";
+  for (const part of parts) {
+    cur += `/${part}`;
+    try {
+      const st = await session.stat(cur);
+      if (!st.isDirectory) throw new Error(`remote parent is not a directory: ${cur}`);
+    } catch {
+      try {
+        await session.mkdir(cur);
+      } catch {
+        // Ignore if created concurrently; next stat/write will fail loudly if truly missing.
+      }
+    }
+  }
+}
+
+async function computeRemoteSha256(session: SftpSession, remotePath: string): Promise<string> {
+  const hash = createHash("sha256");
+  await new Promise<void>((resolve, reject) => {
+    const rs = session.createReadStream(remotePath);
+    rs.on("data", (chunk: Buffer | string) => {
+      hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    });
+    rs.on("end", () => resolve());
+    rs.on("error", reject);
+  });
+  return hash.digest("hex");
+}
+
+/**
+ * Upload a local file to a remote path using a staged `.tmp` file, byte-size and
+ * optional streaming SHA-256 verification, and a recoverable atomic/backup swap.
+ * Never deletes the existing target before the replacement is staged and verified.
+ */
+export async function uploadRemoteFileStaged(
+  session: SftpSession,
+  localPath: string,
+  remotePath: string,
+  opts: UploadRemoteOptions = {}
+): Promise<UploadRemoteResult> {
+  if (session.readOnly) {
+    throw new Error("SFTP session is read-only: 'upload' is not permitted");
+  }
+  const localStat = statSync(localPath);
+  if (!localStat.isFile()) {
+    throw new Error(`local path is not a regular file: ${localPath}`);
+  }
+  const path = normalizeRemotePath(remotePath);
+  if (opts.createParents !== false) {
+    await ensureRemoteParents(session, posix.dirname(path));
+  }
+
+  const nonce = randomBytes(6).toString("hex");
+  const tmpPath = `${path}.coalesce-${nonce}.tmp`;
+  const hash = createHash("sha256");
+  let bytes = 0;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const rs = createReadStream(localPath);
+      const ws = session.createWriteStream(tmpPath, { flags: "w" });
+      let failed = false;
+
+      const fail = (err: Error) => {
+        if (failed) return;
+        failed = true;
+        rs.destroy();
+        reject(err);
+      };
+
+      rs.on("data", (chunk: Buffer | string) => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        hash.update(buf);
+        bytes += buf.length;
+        opts.onProgress?.(bytes, localStat.size);
+        if (!ws.write(buf)) {
+          rs.pause();
+          ws.once("drain", () => rs.resume());
+        }
+      });
+      rs.on("end", () => {
+        ws.end();
+      });
+      rs.on("error", fail);
+      ws.on("error", fail);
+      ws.on("finish", () => {
+        if (!failed) resolve();
+      });
+    });
+
+    const sha256 = hash.digest("hex");
+    const tmpStat = await session.stat(tmpPath);
+    if (tmpStat.size !== localStat.size || bytes !== localStat.size) {
+      throw new Error(
+        `upload size mismatch for ${path}: local=${localStat.size}, transferred=${bytes}, remote=${tmpStat.size}`
+      );
+    }
+
+    const shouldVerifyHash = opts.verifyHash ?? localStat.size <= DEFAULT_VERIFY_HASH_MAX;
+    if (shouldVerifyHash) {
+      const remoteSha = await computeRemoteSha256(session, tmpPath);
+      if (remoteSha !== sha256) {
+        throw new Error(`upload SHA-256 mismatch for ${path}: local=${sha256}, remote=${remoteSha}`);
+      }
+    }
+
+    let swapMethod: UploadRemoteResult["swapMethod"] = "direct_rename";
+    let swapped = false;
+
+    if (typeof session.posixRename === "function") {
+      try {
+        await session.posixRename(tmpPath, path);
+        swapMethod = "posix_rename";
+        swapped = true;
+      } catch {
+        // Fallback to recoverable backup swap below.
+      }
+    }
+
+    if (!swapped) {
+      let targetExists = false;
+      try {
+        await session.stat(path);
+        targetExists = true;
+      } catch {
+        targetExists = false;
+      }
+
+      if (!targetExists) {
+        await session.rename(tmpPath, path);
+        swapMethod = "direct_rename";
+      } else {
+        const bakPath = `${path}.coalesce-bak-${nonce}`;
+        await session.rename(path, bakPath);
+        try {
+          await session.rename(tmpPath, path);
+        } catch (swapErr) {
+          // Restore the original file before surfacing the error.
+          await session.rename(bakPath, path).catch(() => {});
+          throw swapErr;
+        }
+        await session.unlink(bakPath).catch(() => {});
+        swapMethod = "backup_swap";
+      }
+    }
+
+    const finalStat = await session.stat(path);
+    if (finalStat.size !== localStat.size) {
+      throw new Error(`post-swap size mismatch for ${path}: expected ${localStat.size}, got ${finalStat.size}`);
+    }
+
+    return { localPath, remotePath: path, bytes, sha256, swapMethod };
+  } catch (err) {
+    await session.unlink(tmpPath).catch(() => {});
     throw err;
   }
 }
