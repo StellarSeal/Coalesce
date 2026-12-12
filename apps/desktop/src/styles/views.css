@@ -1,0 +1,58 @@
+/* Coalesce Desktop — Operational Views & Responsive Forms (Phase 7.10) */
+
+.view-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.view-label {
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  color: var(--text-muted);
+}
+
+.view-input,
+.view-select {
+  min-height: 34px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-main);
+  font-size: var(--fs-label);
+}
+
+.view-input:focus-visible,
+.view-select:focus-visible {
+  border-color: var(--accent);
+}
+
+.view-form-grid-3 {
+  display: grid;
+  grid-template-columns: 2fr 1fr 2fr;
+  gap: var(--s-3);
+}
+
+.view-split-docs {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: var(--s-4);
+}
+
+.setup-field-row {
+  display: flex;
+  gap: var(--s-3);
+}
+
+@media (max-width: 799px) {
+  .view-form-grid-3,
+  .view-split-docs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .setup-field-row {
+    flex-direction: column;
+  }
+}

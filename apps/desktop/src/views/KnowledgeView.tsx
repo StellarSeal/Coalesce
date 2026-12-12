@@ -228,7 +228,7 @@ export function KnowledgeView({
           <div>Run a discovery swarm or propose documents through Coalesce MCP.</div>
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 300px) minmax(0, 1fr)", gap: "var(--s-4)" }}>
+        <div className="view-split-docs">
           <div className="surface-card" style={{ padding: "var(--s-2)", display: "flex", flexDirection: "column", gap: 4 }}>
             {docs.map((doc) => (
               <button

@@ -108,7 +108,7 @@ export function FilesSftpView({
 
       <div className="surface-card" style={{ marginBottom: "var(--s-4)", display: "flex", flexDirection: "column", gap: "var(--s-3)" }}>
         <div style={{ fontWeight: 600 }}>SFTP Connection</div>
-        <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 2fr", gap: "var(--s-3)" }}>
+        <div className="view-form-grid-3">
           <input
             type="text"
             aria-label="SFTP Host"

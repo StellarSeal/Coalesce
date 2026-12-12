@@ -89,7 +89,7 @@ export function TasksView({
       {server && (
         <div className="surface-card" style={{ marginBottom: "var(--s-4)", display: "flex", flexDirection: "column", gap: "var(--s-3)" }}>
           <div style={{ fontWeight: 600 }}>Schedule new task</div>
-          <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr", gap: "var(--s-2)" }}>
+          <div className="view-form-grid-3">
             <input
               type="text"
               aria-label="Task name"

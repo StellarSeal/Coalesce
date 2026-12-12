@@ -36,6 +36,7 @@ export function AppShell({
   const [paletteQuery, setPaletteQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const paletteRef = useRef<HTMLDivElement | null>(null);
 
   const closePalette = () => {
     setPaletteOpen(false);
@@ -241,7 +242,28 @@ export function AppShell({
             if (e.target === e.currentTarget) closePalette();
           }}
         >
-          <div className="shell-palette">
+          <div
+          ref={paletteRef}
+          className="shell-palette"
+          onKeyDown={(e) => {
+            if (e.key !== "Tab" || !paletteRef.current) return;
+            const focusables = Array.from(
+              paletteRef.current.querySelectorAll<HTMLElement>(
+                'input, button, [tabindex]:not([tabindex="-1"])'
+              )
+            ).filter((el) => !el.hasAttribute("disabled"));
+            if (focusables.length === 0) return;
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey && document.activeElement === first) {
+              e.preventDefault();
+              last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+              e.preventDefault();
+              first.focus();
+            }
+          }}
+        >
             <input
               type="text"
               className="shell-palette-input"

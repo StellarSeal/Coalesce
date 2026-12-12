@@ -294,8 +294,9 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
               ) : (
                 <div className="setup-native-pane">
                   <div className="setup-field-group">
-                    <label className="setup-field-label">OpenAI-Compatible API Key</label>
+                    <label className="setup-field-label" htmlFor="onboard-llm-key">OpenAI-Compatible API Key</label>
                     <input
+                      id="onboard-llm-key"
                       className="setup-field-input"
                       type="password"
                       placeholder="sk-..."
@@ -308,8 +309,9 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                   </div>
                   <div className="setup-field-row">
                     <div className="setup-field-group" style={{ flex: 1 }}>
-                      <label className="setup-field-label">Model Identifier</label>
+                      <label className="setup-field-label" htmlFor="onboard-llm-model">Model Identifier</label>
                       <input
+                        id="onboard-llm-model"
                         className="setup-field-input"
                         placeholder="e.g. gpt-4o"
                         value={llmModel}
@@ -320,8 +322,9 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                       />
                     </div>
                     <div className="setup-field-group" style={{ flex: 1 }}>
-                      <label className="setup-field-label">Base URL (Optional)</label>
+                      <label className="setup-field-label" htmlFor="onboard-llm-base">Base URL (Optional)</label>
                       <input
+                        id="onboard-llm-base"
                         className="setup-field-input"
                         placeholder="https://api.openai.com/v1"
                         value={llmBaseUrl}
@@ -343,8 +346,9 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
             <div className="setup-section anim-in">
               <div className="setup-bridge-form">
                 <div className="setup-field-group">
-                  <label className="setup-field-label">Pterodactyl Panel Endpoint</label>
+                  <label className="setup-field-label" htmlFor="onboard-panel-url">Pterodactyl Panel Endpoint</label>
                   <input
+                    id="onboard-panel-url"
                     className="setup-field-input"
                     placeholder="https://panel.example.com"
                     value={panelUrl}
@@ -353,8 +357,9 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                 </div>
                 <div className="setup-field-row">
                   <div className="setup-field-group" style={{ flex: 1 }}>
-                    <label className="setup-field-label">Client API Key (ptlc_)</label>
+                    <label className="setup-field-label" htmlFor="onboard-client-key">Client API Key (ptlc_)</label>
                     <input
+                      id="onboard-client-key"
                       className="setup-field-input"
                       type="password"
                       placeholder="ptlc_..."
@@ -363,8 +368,9 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                     />
                   </div>
                   <div className="setup-field-group" style={{ flex: 1 }}>
-                    <label className="setup-field-label">Application Key (ptla_, optional metadata unlocker)</label>
+                    <label className="setup-field-label" htmlFor="onboard-app-key">Application Key (ptla_, optional metadata unlocker)</label>
                     <input
+                      id="onboard-app-key"
                       className="setup-field-input"
                       type="password"
                       placeholder="ptla_..."
