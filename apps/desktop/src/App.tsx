@@ -31,7 +31,12 @@ import {
   type AgentEventPayload,
   type WorkspaceInfo,
 } from "./lib/ipc";
-import { liveToolCalls } from "./lib/timeline";
+import {
+  daemonLogStore,
+  agentEventStore,
+  createDeltaBatcher,
+  useSessionTurnEvents,
+} from "./lib/streamStore";
 import {
   EMPTY_SESSION_LIVE_STATE,
   applyAgentEvent,
@@ -106,8 +111,6 @@ export default function App() {
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [daemonOnline, setDaemonOnline] = useState(false);
 
-  const [logs, setLogs] = useState<string[]>([]);
-  const [agentEvents, setAgentEvents] = useState<AgentEventPayload[]>([]);
   // Per-session ephemeral live state (streamed text, thoughts, pending prompt, approvals).
   const [liveState, setLiveState] = useState<SessionLiveState>(EMPTY_SESSION_LIVE_STATE);
   // Sessions the operator asked to stop: distinguishes an intentional stop
@@ -149,13 +152,15 @@ export default function App() {
   }, []);
 
   // Busy-set write helper + derived flag for the active session.
-  const setBusySession = (id: string, on: boolean) =>
+  const setBusySession = useCallback((id: string, on: boolean) => {
     setBusy((prev) => {
+      if (on ? prev.has(id) : !prev.has(id)) return prev;
       const next = new Set(prev);
       if (on) next.add(id);
       else next.delete(id);
       return next;
     });
+  }, []);
   const activeBusy = activeSession !== null && busy.has(activeSession.id);
 
   // Check daemon health
@@ -272,53 +277,79 @@ export default function App() {
     const healthInterval = setInterval(checkHealth, 5000);
 
     const unLog = connectLogs((line) => {
-      setLogs((prev) => [...prev.slice(-300), line]);
+      daemonLogStore.push(line);
     });
+
+    const deltaBatcher = createDeltaBatcher((batch) => {
+      setLiveState((prev) => {
+        let next = prev;
+        for (const item of batch) next = applyAgentEvent(next, item);
+        return next;
+      });
+    });
+
+    const flushAndApply = (ev: AgentEventPayload) => {
+      const queued = deltaBatcher.drain();
+      setLiveState((prev) => {
+        let next = prev;
+        for (const item of queued) next = applyAgentEvent(next, item);
+        return applyAgentEvent(next, ev);
+      });
+    };
 
     const unAgent = connectAgentEvents(
       (ev) => {
         if (ev.type === "agent:task_start" && ev.taskId) {
-          setLiveState((prev) => applyAgentEvent(prev, ev));
+          flushAndApply(ev);
+          agentEventStore.push(ev);
+          return;
         }
         if (ev.type === "agent:thought" && ev.taskId && typeof ev.text === "string") {
-          setLiveState((prev) => applyAgentEvent(prev, ev));
+          deltaBatcher.enqueue(ev);
           return;
         }
         if (ev.type === "agent:done" && ev.taskId) {
           // Event-side completion: the HTTP send can hang on orphaned CLI
           // pipes; the status line must flip off the moment the turn is over.
           setBusySession(ev.taskId, false);
-          setLiveState((prev) => applyAgentEvent(prev, ev));
+          flushAndApply(ev);
           return;
         }
         if (ev.type === "agent:text_delta" && ev.taskId && typeof ev.text === "string") {
-          setLiveState((prev) => applyAgentEvent(prev, ev));
+          deltaBatcher.enqueue(ev);
           return;
         }
         if (ev.type === "agent:usage" && ev.taskId && typeof ev.contextTokens === "number") {
-          // Live context size from the daemon — patch the session in place.
-          const patch = (s: ChatSession) =>
-            s.id === ev.taskId ? { ...s, contextTokens: ev.contextTokens! } : s;
-          // Not activeSession: a new object identity would re-trigger the
-          // session-switch load mid-turn. Composer reads tokens from `sessions`.
-          setSessions((prev) => prev.map(patch));
+          // Live context size from the daemon — patch the session in place only if changed.
+          setSessions((prev) => {
+            let changed = false;
+            const next = prev.map((s) => {
+              if (s.id === ev.taskId && s.contextTokens !== ev.contextTokens) {
+                changed = true;
+                return { ...s, contextTokens: ev.contextTokens! };
+              }
+              return s;
+            });
+            return changed ? next : prev;
+          });
           if (typeof ev.limit === "number") setContextLimit(ev.limit);
           return;
         }
         if (ev.type === "agent:approval_request" || ev.type === "agent:approval_resolved") {
-          setLiveState((prev) => applyAgentEvent(prev, ev));
+          flushAndApply(ev);
         }
-        setAgentEvents((prev) => [...prev.slice(-300), ev]);
+        agentEventStore.push(ev);
       },
       () => resyncRef.current()
     );
 
     return () => {
       clearInterval(healthInterval);
+      deltaBatcher.cancel();
       unLog();
       unAgent();
     };
-  }, [checkHealth, refreshServers]);
+  }, [checkHealth, refreshServers, setBusySession]);
 
   // Server switch — clear dependent view synchronously so stale server state never stays interactive.
   useEffect(() => {
@@ -471,23 +502,18 @@ export default function App() {
     }
   };
 
-  // Live activity line for the running turn (session-turn events carry taskId = sessionId).
-  const sessionEvents = activeSession
-    ? agentEvents.filter((e) => e.taskId === activeSession.id)
-    : [];
-  const activity = sessionEvents.length > 0 ? sessionEvents[sessionEvents.length - 1] : null;
+  // Live activity line + tool history for the running turn (isolated from background sessions).
+  const {
+    activity,
+    liveCalls: activeLiveCalls,
+    turnStartTs: activeTurnStartTs,
+  } = useSessionTurnEvents(activeSession?.id ?? null, activeBusy);
   const {
     liveText: activeLiveText,
     thoughts: activeThoughts,
     pendingUserText: activePendingUserText,
     pendingApproval,
   } = selectSessionLive(liveState, activeSession?.id, activeBusy);
-
-  // Live tool history for the running turn: events since its last task_start.
-  const turnStart = sessionEvents.map((e) => e.type).lastIndexOf("agent:task_start");
-  const activeLiveCalls = activeBusy ? liveToolCalls(sessionEvents.slice(Math.max(0, turnStart))) : [];
-  const activeTurnStartTs =
-    activeBusy && turnStart >= 0 ? sessionEvents[turnStart]?.ts ?? null : null;
   // Always read the freshest session record from `sessions` (usage + agent binding).
   const currentSession = resolveActiveSession(sessions, activeSession);
   const activeContextTokens = currentSession?.contextTokens ?? 0;
@@ -944,14 +970,7 @@ export default function App() {
           )}
         </div>
 
-        <ConsoleDrawer
-          logs={logs}
-          events={agentEvents}
-          onClear={() => {
-            setLogs([]);
-            setAgentEvents([]);
-          }}
-        />
+        <ConsoleDrawer />
           </div>
         </div>
 
@@ -963,11 +982,7 @@ export default function App() {
             onNavigate={setActiveView}
           />
         ) : activeView === "console" ? (
-          <ConsoleView
-            logs={logs}
-            daemonOnline={daemonOnline}
-            onClear={() => setLogs([])}
-          />
+          <ConsoleView daemonOnline={daemonOnline} />
         ) : activeView === "activity" ? (
           <ActivityView server={activeServer} />
         ) : activeView === "knowledge" ? (

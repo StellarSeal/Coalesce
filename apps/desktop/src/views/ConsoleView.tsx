@@ -1,25 +1,43 @@
 // Live Console view: full obsidian terminal surface with filtering, pause, copy, and clear.
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { StatusDot } from "../components/Icons";
+import { daemonLogStore, useDaemonLogs } from "../lib/streamStore";
 
-export function ConsoleView({
+export const ConsoleView = memo(function ConsoleView({
   logs,
   daemonOnline,
   onClear,
 }: {
-  logs: string[];
+  logs?: readonly string[];
   daemonOnline: boolean;
-  onClear: () => void;
+  onClear?: () => void;
 }) {
+  const storeLogs = useDaemonLogs();
+  const activeLogs = logs ?? storeLogs;
+  const handleClear = onClear ?? daemonLogStore.clear;
   const [filter, setFilter] = useState("");
   const [paused, setPaused] = useState(false);
+  const pausedSnapshotRef = useRef<readonly string[] | null>(null);
+
+  const sourceLogs = paused ? (pausedSnapshotRef.current ?? activeLogs) : activeLogs;
 
   const visibleLogs = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    const list = q ? logs.filter((l) => l.toLowerCase().includes(q)) : logs;
+    const list = q ? sourceLogs.filter((l) => l.toLowerCase().includes(q)) : sourceLogs;
     return paused ? list.slice(-200) : list.slice(-500);
-  }, [logs, filter, paused]);
+  }, [sourceLogs, filter, paused]);
+
+  const togglePause = () => {
+    setPaused((prev) => {
+      if (!prev) {
+        pausedSnapshotRef.current = activeLogs;
+      } else {
+        pausedSnapshotRef.current = null;
+      }
+      return !prev;
+    });
+  };
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(visibleLogs.join("\n"));
@@ -63,13 +81,13 @@ export function ConsoleView({
               fontSize: "var(--fs-label)",
             }}
           />
-          <button type="button" className="btn-secondary" onClick={() => setPaused((p) => !p)}>
+          <button type="button" className="btn-secondary" onClick={togglePause}>
             {paused ? "Resume" : "Pause"}
           </button>
           <button type="button" className="btn-secondary" onClick={handleCopy}>
             Copy
           </button>
-          <button type="button" className="btn-ghost" onClick={onClear}>
+          <button type="button" className="btn-ghost" onClick={handleClear}>
             Clear
           </button>
         </div>
@@ -101,4 +119,4 @@ export function ConsoleView({
       </div>
     </div>
   );
-}
+});

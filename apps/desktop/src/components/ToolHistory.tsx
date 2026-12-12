@@ -11,7 +11,7 @@ export function ToolHistory({
   label,
   defaultOpen = false,
 }: {
-  calls: ToolCallView[];
+  calls: readonly ToolCallView[];
   /** Header text; defaults to "N tool call(s)". */
   label?: string;
   defaultOpen?: boolean;

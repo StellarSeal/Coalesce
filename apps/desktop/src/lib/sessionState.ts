@@ -9,6 +9,8 @@ export interface SessionLiveState {
   runToSession: Record<string, string>;
 }
 
+export const EMPTY_THOUGHTS: readonly string[] = [];
+
 export const EMPTY_SESSION_LIVE_STATE: SessionLiveState = {
   liveText: {},
   thoughts: {},
@@ -37,13 +39,21 @@ function omitSessionRuns(map: Record<string, string>, sessionId: string): Record
 }
 
 export function clearSessionTurnState(state: SessionLiveState, sessionId: string): SessionLiveState {
-  return {
-    liveText: omitKey(state.liveText, sessionId),
-    thoughts: omitKey(state.thoughts, sessionId),
-    pendingUser: omitKey(state.pendingUser, sessionId),
-    approvals: omitKey(state.approvals, sessionId),
-    runToSession: omitSessionRuns(state.runToSession, sessionId),
-  };
+  const liveText = omitKey(state.liveText, sessionId);
+  const thoughts = omitKey(state.thoughts, sessionId);
+  const pendingUser = omitKey(state.pendingUser, sessionId);
+  const approvals = omitKey(state.approvals, sessionId);
+  const runToSession = omitSessionRuns(state.runToSession, sessionId);
+  if (
+    liveText === state.liveText &&
+    thoughts === state.thoughts &&
+    pendingUser === state.pendingUser &&
+    approvals === state.approvals &&
+    runToSession === state.runToSession
+  ) {
+    return state;
+  }
+  return { liveText, thoughts, pendingUser, approvals, runToSession };
 }
 
 export function setPendingUser(state: SessionLiveState, sessionId: string, text: string | null): SessionLiveState {
@@ -54,14 +64,23 @@ export function setPendingUser(state: SessionLiveState, sessionId: string, text:
 export function applyAgentEvent(state: SessionLiveState, ev: AgentEventPayload): SessionLiveState {
   const sid = ev.taskId;
   if (ev.type === "agent:task_start" && sid) {
+    const liveText = omitKey(state.liveText, sid);
+    const thoughts = omitKey(state.thoughts, sid);
     const runToSession =
-      ev.runId && ev.runId !== sid
+      ev.runId && ev.runId !== sid && state.runToSession[ev.runId] !== sid
         ? { ...state.runToSession, [ev.runId]: sid }
         : state.runToSession;
+    if (
+      liveText === state.liveText &&
+      thoughts === state.thoughts &&
+      runToSession === state.runToSession
+    ) {
+      return state;
+    }
     return {
       ...state,
-      liveText: omitKey(state.liveText, sid),
-      thoughts: omitKey(state.thoughts, sid),
+      liveText,
+      thoughts,
       runToSession,
     };
   }
@@ -74,6 +93,7 @@ export function applyAgentEvent(state: SessionLiveState, ev: AgentEventPayload):
     };
   }
   if (ev.type === "agent:text_delta" && sid && typeof ev.text === "string") {
+    if (state.liveText[sid] === ev.text) return state;
     return {
       ...state,
       liveText: { ...state.liveText, [sid]: ev.text },
@@ -115,16 +135,16 @@ export function selectSessionLive(
   activeBusy: boolean
 ): {
   liveText: string | undefined;
-  thoughts: string[];
+  thoughts: readonly string[];
   pendingUserText: string | null;
   pendingApproval: AgentEventPayload | null;
 } {
   if (!sessionId) {
-    return { liveText: undefined, thoughts: [], pendingUserText: null, pendingApproval: null };
+    return { liveText: undefined, thoughts: EMPTY_THOUGHTS, pendingUserText: null, pendingApproval: null };
   }
   return {
     liveText: activeBusy ? state.liveText[sessionId] : undefined,
-    thoughts: activeBusy ? state.thoughts[sessionId] ?? [] : [],
+    thoughts: activeBusy ? state.thoughts[sessionId] ?? EMPTY_THOUGHTS : EMPTY_THOUGHTS,
     pendingUserText: activeBusy ? state.pendingUser[sessionId] ?? null : null,
     // Strictly scoped to the active session so approvals never leak across tabs.
     pendingApproval: state.approvals[sessionId]?.[0] ?? null,

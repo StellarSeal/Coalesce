@@ -18,11 +18,11 @@ interface TranscriptProps {
   /** Accumulated live reply text for the running turn (streamed deltas). */
   liveText?: string;
   /** Pre-tool narration paragraphs flushed so far this turn (live only). */
-  thoughts?: string[];
+  thoughts?: readonly string[];
   /** Wall-clock start of the running turn — drives the elapsed counter. */
   turnStartTs?: string | null;
   /** Tool calls made so far in the running turn (from live agent events). */
-  liveCalls?: ToolCallView[];
+  liveCalls?: readonly ToolCallView[];
   /** Operator text sent this turn that no durable row shows yet. */
   pendingUserText?: string | null;
   /** Active interactive approval request for the running turn. */
@@ -71,7 +71,7 @@ function ActivityLine({
   startedAt,
 }: {
   activity?: AgentEventPayload | null;
-  liveCalls: ToolCallView[];
+  liveCalls: readonly ToolCallView[];
   startedAt: string | null;
 }) {
   const [, tick] = useState(0);
