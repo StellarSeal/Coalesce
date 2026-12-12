@@ -31,17 +31,19 @@ describe("harness adapter registry", () => {
 
     for (const def of AGENT_CLIS) {
       const adapter = getHarness(def.id);
+      const isAcp = def.id === "goose" || def.id === "opencode";
       expect(adapter).not.toBeNull();
       expect(adapter?.verified).toBe(def.verified);
-      expect(adapter?.capabilities.acp).toBe(false);
-      expect(adapter?.capabilities.mcpIsolation).toBe(def.id === "goose" || def.id === "opencode");
-      expect(adapter?.capabilities.sessionResume).toBe(def.id === "goose" || def.id === "opencode");
-      expect(adapter?.capabilities.sessionDelete).toBe(def.id === "goose" || def.id === "opencode");
+      expect(adapter?.capabilities.acp).toBe(isAcp);
+      expect(adapter?.capabilities.mcpIsolation).toBe(isAcp);
+      expect(adapter?.capabilities.sessionResume).toBe(isAcp);
+      expect(adapter?.capabilities.sessionDelete).toBe(isAcp);
       expect(adapter?.capabilities.modelListing).toBe(def.listModelsCmds.length > 0);
     }
 
-    expect(getHarness("goose")?.transport).toBe("cli-stream");
-    expect(getHarness("opencode")?.transport).toBe("cli-oneshot");
+    expect(getHarness("goose")?.transport).toBe("acp");
+    expect(getHarness("opencode")?.transport).toBe("acp");
+    expect(getHarness("claude")?.transport).toBe("cli-oneshot");
   });
 
   test("custom HarnessRegistry supports ACP adapter override without mutating singleton", async () => {
@@ -77,8 +79,9 @@ describe("harness adapter registry", () => {
 
     expect(reg.get("goose")?.transport).toBe("acp");
     expect((await reg.probeAll())[0].capabilities.acp).toBe(true);
-    // Singleton remains unaffected.
-    expect(getHarness("goose")?.capabilities.acp).toBe(false);
+    // Singleton remains unaffected (default goose adapter has acp: true).
+    expect(getHarness("goose")?.capabilities.acp).toBe(true);
+    expect(getHarness("claude")?.capabilities.acp).toBe(false);
   });
 
   test("GET /harnesses returns HarnessInfo[] over IPC", async () => {
@@ -98,7 +101,7 @@ describe("harness adapter registry", () => {
         if (!h.verified && h.installed) {
           expect(h.readiness).toBe("installed_unverified");
         }
-        expect(h.capabilities.acp).toBe(false);
+        expect(h.capabilities.acp).toBe(h.id === "goose" || h.id === "opencode");
       }
     } finally {
       await server.stop(true);

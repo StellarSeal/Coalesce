@@ -5,6 +5,7 @@
 import type { AgentCliInfo, HarnessCapabilities, HarnessInfo, HarnessReadiness, HarnessTransport } from "@coalesce/shared";
 import { AGENT_CLIS, detectAgents, listAgentModels, runCliAgent, type AgentCliDef } from "../agent/detect";
 import { backendSessionExists, deleteBackendSession, resolveRef } from "../agent/cli-session";
+import { createAcpHarnessAdapter } from "./acp-adapters";
 import type { HarnessAdapter } from "./types";
 
 export function computeReadiness(info: {
@@ -131,7 +132,11 @@ export class HarnessRegistry {
 
 const defaultRegistry = new HarnessRegistry();
 for (const def of AGENT_CLIS) {
-  defaultRegistry.register(createCliAdapter(def));
+  if (def.id === "goose" || def.id === "opencode") {
+    defaultRegistry.register(createAcpHarnessAdapter({ def }));
+  } else {
+    defaultRegistry.register(createCliAdapter(def));
+  }
 }
 
 export function registerHarness(adapter: HarnessAdapter): void {

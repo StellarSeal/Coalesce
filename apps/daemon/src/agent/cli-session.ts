@@ -1,6 +1,7 @@
 // Conversation mirroring: 1 Coalesce session = 1 backend agent CLI session.
 // ponytail: goose 1.52.0 + opencode 1.18.33 only; verify other CLIs before adding.
-import { resolveCmd, extractCliError, readRecentCliLog, killTree } from "./detect";
+import { resolveCmd, extractCliError, readRecentCliLog } from "./detect";
+import { AcpClient } from "../harness/acp-client";
 
 export const backendName = (sessionId: string) => `coalesce-${sessionId}`;
 
@@ -68,64 +69,20 @@ export async function resolveRef(cli: string, sessionId: string, cwd?: string): 
 }
 
 /** goose session remove requires a TTY; ACP supports headless deletion. */
-async function gooseAcpDelete(gooseId: string, cwd?: string): Promise<void> {
-  const path = resolveCmd("goose");
-  if (!path) throw new Error("goose not found");
-  // Spawn .exe directly on Windows so spaced paths aren't mangled by cmd /c; only wrap shims.
-  const argv = process.platform === "win32" && /\.(cmd|bat)$/i.test(path) ? ["cmd", "/c", path, "acp"] : [path, "acp"];
-  const proc = Bun.spawn(argv, { stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd });
-  const reader = proc.stdout.getReader();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+export async function gooseAcpDelete(
+  gooseId: string,
+  cwd?: string,
+  commandOverride?: { command: string; args?: string[] }
+): Promise<void> {
+  const command = commandOverride?.command ?? resolveCmd("goose");
+  if (!command) throw new Error("goose not found");
+  const args = commandOverride?.args ?? ["acp"];
+  const client = new AcpClient({ command, args, cwd, defaultTimeoutMs: 20_000 });
   try {
-    await Promise.race([
-      (async () => {
-        const send = async (id: number, method: string, params: unknown) => {
-          proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-          await proc.stdin.flush();
-        };
-        await send(1, "initialize", { protocolVersion: 1, clientCapabilities: {} });
-        const dec = new TextDecoder();
-        let buf = "";
-        let expected = 1;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) throw new Error("goose acp exited before reply");
-          buf += dec.decode(value, { stream: true });
-          let end: number;
-          while ((end = buf.indexOf("\n")) !== -1) {
-            const line = buf.slice(0, end).trim();
-            buf = buf.slice(end + 1);
-            if (!line) continue;
-            const msg = JSON.parse(line);
-            if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.jsonrpc !== "2.0") {
-              throw new Error("goose acp invalid reply");
-            }
-            if (!("id" in msg) && typeof msg.method === "string") continue;
-            if (msg.id !== expected) throw new Error("goose acp unexpected reply id");
-            if ("error" in msg) throw new Error("goose acp: " + (msg.error?.message ?? "protocol error"));
-            if (!msg.result || typeof msg.result !== "object" || Array.isArray(msg.result)) {
-              throw new Error("goose acp invalid result");
-            }
-            if (expected === 2) return;
-            if (msg.result.protocolVersion !== 1) throw new Error("goose acp invalid initialize result");
-            expected = 2;
-            await send(2, "session/delete", { sessionId: gooseId });
-          }
-        }
-      })(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("goose acp timed out")), 20_000);
-      }),
-    ]);
+    await client.initialize();
+    await client.deleteSession(gooseId);
   } finally {
-    clearTimeout(timer);
-    killTree(proc.pid);
-    try {
-      await reader.cancel();
-    } finally {
-      reader.releaseLock();
-      await proc.exited;
-    }
+    await client.close();
   }
 }
 
