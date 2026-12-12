@@ -345,3 +345,37 @@ export interface ScheduledTask {
   createdAt: string;
   updatedAt: string;
 }
+
+// --- Phase 6.1: scoped discovery swarm ---
+
+export interface SwarmBudget {
+  maxConcurrency?: number;
+  maxTotalTasks?: number;
+  maxDurationMs?: number;
+  maxOutputChars?: number;
+  maxRetries?: number;
+}
+
+export type SwarmTaskStatus = "succeeded" | "failed" | "skipped" | "cancelled";
+
+export type SwarmRunStatus = "succeeded" | "partial" | "failed" | "cancelled";
+
+export interface SwarmTaskResult<T = unknown> {
+  index: number;
+  status: SwarmTaskStatus;
+  attempts: number;
+  durationMs: number;
+  outputChars: number;
+  value?: T;
+  error?: string;
+}
+
+export interface SwarmAuditReport {
+  passed: boolean;
+  docCount: number;
+  claimCount: number;
+  docIds: string[];
+  blockers: string[];
+  warnings: string[];
+  duplicatePaths: string[][];
+}
