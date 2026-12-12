@@ -14,6 +14,13 @@ import { resolveRef, deleteBackendSession, backendSessionExists } from "../agent
 import { listAccessPoints, getAccessPoint, addAccessPoint, deleteAccessPoint, getSftpConfig, upsertSftpConfig, deleteSftpConfig, listKnownHosts, deleteKnownHost, isCredentialRefInUse, isWorkspacePathInUse, getSetting, setSetting } from "../db/queries";
 import { sftpCredentialRef } from "../sftp/client";
 import {
+  buildMcpRegistrationEnv,
+  inspectProviderRegistrations,
+  MCP_PROVIDERS,
+  registerMcpProvider,
+  type McpProvider,
+} from "../mcp/register-lib";
+import {
   getKnowledgeDocument,
   listKnowledgeClaims,
   listKnowledgeDocuments,
@@ -692,6 +699,31 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const ws = openWorkspace(row.path);
           const name = writeDoc(ws, body.name, body.content);
           return json({ data: { name } }, 201);
+        },
+      },
+      "/mcp/providers": {
+        GET: () => json({ data: inspectProviderRegistrations() }),
+      },
+      "/mcp/register": {
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as {
+            provider?: unknown;
+            project?: unknown;
+            allowDestructive?: unknown;
+          } | null;
+          const provider = typeof body?.provider === "string" ? body.provider.toLowerCase() : "";
+          if (!provider || (provider !== "all" && !MCP_PROVIDERS.includes(provider as McpProvider))) {
+            return json({ error: `provider must be one of: ${MCP_PROVIDERS.join(", ")}, all` }, 400);
+          }
+          const env = buildMcpRegistrationEnv({
+            allowDestructive: body?.allowDestructive === true,
+          });
+          const targets: McpProvider[] = provider === "all" ? MCP_PROVIDERS : [provider as McpProvider];
+          const written = targets.map((p) => ({
+            provider: p,
+            configPath: registerMcpProvider(p, { env, project: body?.project === true }),
+          }));
+          return json({ data: written });
         },
       },
       "/sftp/known-hosts": {
