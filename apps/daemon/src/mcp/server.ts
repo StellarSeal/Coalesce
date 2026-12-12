@@ -22,6 +22,7 @@ import { ConsoleStream } from "../api/console-ws";
 import { ConsoleCapture } from "./console-capture";
 import { scanSkills, skillsCatalog, loadSkillBody } from "../skills";
 import { getSecret } from "../security/secrets";
+import daemonPkg from "../../package.json";
 
 const panelUrl = (process.env.COALESCE_PANEL_URL ?? "").replace(/\/+$/, "");
 if (!panelUrl) throw new Error("COALESCE_PANEL_URL required");
@@ -35,7 +36,7 @@ const allowDestructive = process.env.COALESCE_MCP_ALLOW_DESTRUCTIVE === "1";
 const db = initDb(databasePath(), { recover: false }); // attach-only: daemon owns schema/migrations/recovery
 const client = new PterodactylClient(panelUrl, key);
 
-const server = new McpServer({ name: "coalesce-pterodactyl", version: "2026.11-alpha.01" });
+const server = new McpServer({ name: "coalesce-pterodactyl", version: daemonPkg.version });
 
 type Args = Record<string, unknown>;
 

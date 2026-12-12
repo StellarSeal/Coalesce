@@ -11,5 +11,7 @@ workspaces/
 .env.*
 .testcreds
 .agents/cache/
+.agents/scratch/
+hs_err_pid*.log
 
 /installer/
