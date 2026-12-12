@@ -1,0 +1,310 @@
+/* Coalesce Desktop — Obsidian Agent Workspace Styles (Phase 7.9)
+ * Loaded after tokens.css so these refined surfaces cleanly govern Agent chat,
+ * transcript reading column, code blocks, composer, session tabs, and agent bar.
+ */
+
+.main-stage {
+  background: var(--bg-main);
+}
+
+.stage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 44px;
+  padding: 0 var(--s-4);
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.stage-title {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  color: var(--text-main);
+}
+
+/* Session tabs */
+.session-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px var(--s-3) 0;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+}
+
+.session-tab {
+  min-height: 30px;
+  padding: 0 var(--s-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+}
+
+.session-tab:hover {
+  color: var(--text-main);
+  background: var(--bg-hover);
+}
+
+.session-tab.active {
+  color: var(--text-main);
+  background: var(--bg-main);
+  border-color: var(--border-subtle);
+}
+
+/* Transcript reading column */
+.transcript {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s-5) var(--s-6);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  background: var(--bg-main);
+}
+
+.transcript > * {
+  width: 100%;
+  max-width: min(780px, 100%);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.message-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.message-box.user {
+  align-items: flex-end;
+}
+
+.message-box.assistant {
+  align-items: flex-start;
+}
+
+.message-meta {
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  color: var(--text-dim);
+  letter-spacing: 0.01em;
+}
+
+.message-box.user .message-bubble {
+  max-width: 82%;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
+  background: var(--bg-active);
+  border: 1px solid rgb(196 167 255 / 26%);
+  color: var(--text-main);
+  font-size: var(--fs-body);
+  line-height: var(--lh-prose);
+  user-select: text;
+}
+
+.message-box.assistant .message-bubble {
+  width: 100%;
+  max-width: 68ch;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-main);
+  font-size: var(--fs-body);
+  line-height: var(--lh-prose);
+  user-select: text;
+}
+
+.message-box.assistant pre {
+  margin: var(--s-3) 0;
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--radius-md);
+  background: var(--bg-console);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  line-height: var(--lh-code);
+  font-variant-ligatures: none;
+}
+
+.message-box.assistant code:not(pre code) {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  color: var(--violet-200);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  font-variant-ligatures: none;
+}
+
+.message-tool {
+  width: 100%;
+  padding: var(--s-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+
+/* Empty state */
+.transcript-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  padding: var(--s-12) var(--s-4);
+  text-align: center;
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+.transcript-empty-title {
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.02em;
+  color: var(--text-main);
+}
+
+.transcript-empty-sub {
+  max-width: 46ch;
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+  line-height: var(--lh-prose);
+}
+
+.transcript-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+
+/* Elevated Obsidian Composer */
+.composer-area {
+  margin: var(--s-2) var(--s-4) var(--s-2);
+  padding: var(--s-3);
+  border-radius: var(--radius-lg);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  max-width: min(780px, calc(100% - 32px));
+  width: calc(100% - 32px);
+  align-self: center;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+
+.composer-area:focus-within {
+  border-color: var(--accent);
+}
+
+.composer-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-2);
+}
+
+.composer-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 180px;
+  resize: vertical;
+  padding: var(--s-2) var(--s-2);
+  background: transparent;
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  line-height: var(--lh-ui);
+}
+
+.composer-input::placeholder {
+  color: var(--text-dim);
+}
+
+.composer-btn {
+  min-height: 34px;
+  min-width: 68px;
+  padding: 0 var(--s-4);
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--text-inverse);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+
+.composer-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.composer-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.composer-btn.stop {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
+.composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: 0 var(--s-1);
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}
+
+/* Agent selector bar beneath composer */
+.agent-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 6px var(--s-4);
+  background: var(--bg-sidebar);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-caption);
+  flex-wrap: wrap;
+}
+
+.agent-bar-label {
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
+
+.agent-bar .header-select {
+  min-height: 28px;
+  padding: 0 var(--s-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-main);
+  font-size: var(--fs-caption);
+}
+
+@media (max-width: 799px) {
+  .transcript {
+    padding: var(--s-4);
+  }
+  .composer-area {
+    margin: var(--s-2);
+    width: calc(100% - 16px);
+  }
+}

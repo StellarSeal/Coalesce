@@ -862,6 +862,9 @@ export default function App() {
             pendingApproval={pendingApproval}
             onGrantApproval={handleGrantApproval}
             onDenyApproval={handleDenyApproval}
+            onQuickPrompt={(text) => {
+              void handleSendMessage(text, false);
+            }}
           />
         )}
 

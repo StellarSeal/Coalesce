@@ -8,6 +8,7 @@ import { buildTimeline, redactArgs, truncate, type ToolCallView } from "../lib/t
 import { pendingOperatorText } from "../lib/pendingMessage";
 import { safeUrl } from "../lib/markdown";
 import { ToolHistory } from "./ToolHistory";
+import { CoalesceMark } from "./Icons";
 
 interface TranscriptProps {
   messages: ChatMessage[];
@@ -28,6 +29,7 @@ interface TranscriptProps {
   pendingApproval?: AgentEventPayload | null;
   onGrantApproval?: (approvalId: string) => void;
   onDenyApproval?: (approvalId: string) => void;
+  onQuickPrompt?: (text: string) => void;
 }
 
 /** One renderer for live and final assistant text — same plugins, same URL policy. */
@@ -104,6 +106,7 @@ export function Transcript({
   pendingApproval,
   onGrantApproval,
   onDenyApproval,
+  onQuickPrompt,
 }: TranscriptProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -133,8 +136,30 @@ export function Transcript({
   return (
     <div className="transcript" ref={scrollRef} onScroll={onScroll} style={{ position: "relative" }}>
       {messages.length === 0 && !loading && (
-        <div className="anim-in" style={{ color: "var(--text-dim)", textAlign: "center", marginTop: "40px" }}>
-          Start a conversation or trigger an autonomous server investigation.
+        <div className="transcript-empty anim-in">
+          <CoalesceMark size={32} />
+          <div className="transcript-empty-title">Ready to inspect your server</div>
+          <p className="transcript-empty-sub">
+            Start a conversation to read logs, inspect plugin configs, or propose safe changes with exact per-call approval.
+          </p>
+          {onQuickPrompt && (
+            <div className="transcript-quick-prompts">
+              {[
+                "Check latest logs for errors or crashes",
+                "Summarize installed plugins and versions",
+                "Review server resource health and TPS",
+              ].map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => onQuickPrompt(prompt)}
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
