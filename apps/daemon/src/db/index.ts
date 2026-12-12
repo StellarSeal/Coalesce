@@ -172,6 +172,70 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
       pinned_at TEXT NOT NULL,
       PRIMARY KEY (host, port)
     );
+    CREATE TABLE IF NOT EXISTS knowledge_documents (
+      id TEXT PRIMARY KEY,
+      server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+      server_id TEXT NOT NULL,
+      path TEXT NOT NULL,
+      title TEXT NOT NULL,
+      format TEXT NOT NULL CHECK (format IN ('markdown','json','csv')),
+      scope TEXT NOT NULL,
+      classification TEXT NOT NULL CHECK (classification IN ('public_server','operator_internal','sensitive_local')),
+      status TEXT NOT NULL CHECK (status IN ('candidate','reviewed','published','archived')),
+      content_hash TEXT NOT NULL,
+      content_redacted TEXT NOT NULL,
+      source_ref TEXT,
+      source_path TEXT,
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      reviewed_at TEXT,
+      UNIQUE (server_uuid, path)
+    );
+    CREATE INDEX IF NOT EXISTS idx_kdocs_server ON knowledge_documents(server_uuid, status, scope);
+    CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_documents_fts USING fts5(
+      doc_id UNINDEXED,
+      server_uuid UNINDEXED,
+      title,
+      path,
+      scope,
+      content_redacted
+    );
+    CREATE TABLE IF NOT EXISTS knowledge_claims (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      doc_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+      server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+      tag TEXT NOT NULL CHECK (tag IN ('observed','owner','inferred')),
+      confidence REAL NOT NULL DEFAULT 0.7,
+      statement TEXT NOT NULL,
+      evidence_ref TEXT,
+      status TEXT NOT NULL CHECK (status IN ('candidate','verified','rejected')),
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_kclaims_doc ON knowledge_claims(doc_id);
+    CREATE INDEX IF NOT EXISTS idx_kclaims_server ON knowledge_claims(server_uuid, status);
+    CREATE TABLE IF NOT EXISTS knowledge_entities (
+      id TEXT PRIMARY KEY,
+      server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+      entity_type TEXT NOT NULL,
+      name TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL,
+      UNIQUE (server_uuid, entity_type, name)
+    );
+    CREATE INDEX IF NOT EXISTS idx_kentities_server ON knowledge_entities(server_uuid, entity_type);
+    CREATE TABLE IF NOT EXISTS knowledge_relations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+      from_entity_id TEXT NOT NULL REFERENCES knowledge_entities(id),
+      to_entity_id TEXT NOT NULL REFERENCES knowledge_entities(id),
+      relation TEXT NOT NULL,
+      evidence_doc_id TEXT REFERENCES knowledge_documents(id),
+      created_at TEXT NOT NULL,
+      UNIQUE (server_uuid, from_entity_id, to_entity_id, relation)
+    );
+    CREATE INDEX IF NOT EXISTS idx_krels_server ON knowledge_relations(server_uuid);
   `);
   // Additive column (per-run nonsecret settings snapshot) — guarded for existing DBs.
   const runCols = db.query("PRAGMA table_info(chat_runs)").all() as { name?: string }[];
@@ -227,6 +291,11 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
     DELETE FROM operation_approvals WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM audit_events WHERE server_uuid NOT IN (SELECT uuid FROM servers);
     DELETE FROM sftp_configs WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM knowledge_relations WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM knowledge_entities WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM knowledge_claims WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM knowledge_documents_fts WHERE server_uuid NOT IN (SELECT uuid FROM servers);
+    DELETE FROM knowledge_documents WHERE server_uuid NOT IN (SELECT uuid FROM servers);
   `);
   db.exec("PRAGMA foreign_keys = ON;");
   // Crash recovery: a fresh open never inherits "running" rows — unfinished
@@ -301,6 +370,11 @@ function attachValidated(db: Database, path: string): Database {
     "audit_events",
     "sftp_configs",
     "sftp_known_hosts",
+    "knowledge_documents",
+    "knowledge_documents_fts",
+    "knowledge_claims",
+    "knowledge_entities",
+    "knowledge_relations",
   ];
   const tables = new Set(
     (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name)
@@ -328,7 +402,7 @@ function attachValidated(db: Database, path: string): Database {
   return db;
 }
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 function tableSql(db: Database, name: string): string {
   const row = db
@@ -455,6 +529,74 @@ function migrate(db: Database): void {
           pinned_at TEXT NOT NULL,
           PRIMARY KEY (host, port)
         );
+      `);
+    }
+    if (user_version < 5) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS knowledge_documents (
+          id TEXT PRIMARY KEY,
+          server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+          server_id TEXT NOT NULL,
+          path TEXT NOT NULL,
+          title TEXT NOT NULL,
+          format TEXT NOT NULL CHECK (format IN ('markdown','json','csv')),
+          scope TEXT NOT NULL,
+          classification TEXT NOT NULL CHECK (classification IN ('public_server','operator_internal','sensitive_local')),
+          status TEXT NOT NULL CHECK (status IN ('candidate','reviewed','published','archived')),
+          content_hash TEXT NOT NULL,
+          content_redacted TEXT NOT NULL,
+          source_ref TEXT,
+          source_path TEXT,
+          created_by TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          reviewed_at TEXT,
+          UNIQUE (server_uuid, path)
+        );
+        CREATE INDEX IF NOT EXISTS idx_kdocs_server ON knowledge_documents(server_uuid, status, scope);
+        CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_documents_fts USING fts5(
+          doc_id UNINDEXED,
+          server_uuid UNINDEXED,
+          title,
+          path,
+          scope,
+          content_redacted
+        );
+        CREATE TABLE IF NOT EXISTS knowledge_claims (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          doc_id TEXT NOT NULL REFERENCES knowledge_documents(id),
+          server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+          tag TEXT NOT NULL CHECK (tag IN ('observed','owner','inferred')),
+          confidence REAL NOT NULL DEFAULT 0.7,
+          statement TEXT NOT NULL,
+          evidence_ref TEXT,
+          status TEXT NOT NULL CHECK (status IN ('candidate','verified','rejected')),
+          created_at TEXT NOT NULL,
+          reviewed_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_kclaims_doc ON knowledge_claims(doc_id);
+        CREATE INDEX IF NOT EXISTS idx_kclaims_server ON knowledge_claims(server_uuid, status);
+        CREATE TABLE IF NOT EXISTS knowledge_entities (
+          id TEXT PRIMARY KEY,
+          server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+          entity_type TEXT NOT NULL,
+          name TEXT NOT NULL,
+          summary TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL,
+          UNIQUE (server_uuid, entity_type, name)
+        );
+        CREATE INDEX IF NOT EXISTS idx_kentities_server ON knowledge_entities(server_uuid, entity_type);
+        CREATE TABLE IF NOT EXISTS knowledge_relations (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          server_uuid TEXT NOT NULL REFERENCES servers(uuid),
+          from_entity_id TEXT NOT NULL REFERENCES knowledge_entities(id),
+          to_entity_id TEXT NOT NULL REFERENCES knowledge_entities(id),
+          relation TEXT NOT NULL,
+          evidence_doc_id TEXT REFERENCES knowledge_documents(id),
+          created_at TEXT NOT NULL,
+          UNIQUE (server_uuid, from_entity_id, to_entity_id, relation)
+        );
+        CREATE INDEX IF NOT EXISTS idx_krels_server ON knowledge_relations(server_uuid);
       `);
     }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);

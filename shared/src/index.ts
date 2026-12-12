@@ -209,3 +209,75 @@ export interface SftpKnownHost {
   fingerprint: string;
   pinnedAt: string;
 }
+
+// --- Phase 4.1: knowledge bank schema v5 ---
+
+export type KnowledgeFormat = "markdown" | "json" | "csv";
+
+export type KnowledgeScope =
+  | "overview"
+  | "plugins"
+  | "configs"
+  | "economy"
+  | "items"
+  | "events"
+  | "raids"
+  | "players"
+  | "ops_log"
+  | "roadmap"
+  | "notes"
+  | "imported";
+
+export type KnowledgeClassification = "public_server" | "operator_internal" | "sensitive_local";
+
+export type KnowledgeStatus = "candidate" | "reviewed" | "published" | "archived";
+
+export type KnowledgeClaimTag = "observed" | "owner" | "inferred";
+
+export type KnowledgeClaimStatus = "candidate" | "verified" | "rejected";
+
+export interface KnowledgeDocument {
+  id: string;
+  serverUuid: string;
+  serverId: string;
+  path: string;
+  title: string;
+  format: KnowledgeFormat;
+  scope: KnowledgeScope;
+  classification: KnowledgeClassification;
+  status: KnowledgeStatus;
+  contentHash: string;
+  contentRedacted: string;
+  sourceRef: string | null;
+  sourcePath: string | null;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+  reviewedAt: string | null;
+}
+
+export interface KnowledgeClaim {
+  id: number;
+  docId: string;
+  serverUuid: string;
+  tag: KnowledgeClaimTag;
+  confidence: number;
+  statement: string;
+  evidenceRef: string | null;
+  status: KnowledgeClaimStatus;
+  createdAt: string;
+  reviewedAt: string | null;
+}
+
+export interface KnowledgeSearchHit {
+  docId: string;
+  serverUuid: string;
+  path: string;
+  title: string;
+  scope: KnowledgeScope;
+  classification: KnowledgeClassification;
+  status: KnowledgeStatus;
+  snippet: string;
+  score: number;
+  updatedAt: string;
+}
