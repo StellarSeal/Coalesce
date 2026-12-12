@@ -242,7 +242,10 @@ describe("Composer, Sidebar, and CSS tokens", () => {
   });
 
   test("tokens.css defines --bg-main, --border, and --bg", () => {
-    const css = readFileSync(join(import.meta.dir, "../src/styles/tokens.css"), "utf8");
+    const tokensCss = readFileSync(join(import.meta.dir, "../src/styles/tokens.css"), "utf8");
+    const obsidianCss = readFileSync(join(import.meta.dir, "../src/styles/obsidian-tokens.css"), "utf8");
+    expect(tokensCss).toContain('@import "./obsidian-tokens.css";');
+    const css = obsidianCss + "\n" + tokensCss;
     expect(css).toContain("--bg-main:");
     expect(css).toContain("--border:");
     expect(css).toContain("--bg:");

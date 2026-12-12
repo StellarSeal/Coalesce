@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { StartupStage } from "../lib/startup";
+import { CoalesceMark } from "./Icons";
 
 const LABEL: Record<StartupStage, string> = {
   daemon: "Starting daemon",
@@ -49,7 +50,8 @@ export function BootSplash({
         if (exiting && e.target === e.currentTarget) finish();
       }}
     >
-      <div className="boot-logo">COALESCE</div>
+      <CoalesceMark size={36} />
+      <div className="boot-logo">Coalesce</div>
       <div className="boot-sub">server operations, unified</div>
       <div className="boot-status">
         {error ? (

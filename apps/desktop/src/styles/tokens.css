@@ -1,31 +1,4 @@
-:root {
-  --bg-app: #0a0a0a;
-  --bg-sidebar: #0f0f10;
-  --bg-panel: #141415;
-  --bg-card: #18181b;
-  --bg-hover: #222226;
-  --bg-active: #27272a;
-  --bg-input: #121214;
-  --bg-main: var(--bg-panel);
-  --bg: var(--bg-card);
-  
-  --border-subtle: #242428;
-  --border-strong: #333338;
-  --border-focus: #52525b;
-  --border: var(--border-subtle);
-
-  --text-main: #f4f4f5;
-  --text-muted: #a1a1aa;
-  --text-dim: #71717a;
-
-  --accent: #7aa2f7;
-  --accent-muted: rgba(122, 162, 247, 0.15);
-  --success: #9ece6a;
-  --warning: #e0af68;
-  --danger: #f7768e;
-
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
+@import "./obsidian-tokens.css";
 
 * {
   box-sizing: border-box;
@@ -33,26 +6,14 @@
   padding: 0;
 }
 
-body {
-  background-color: var(--bg-app);
-  color: var(--text-main);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.5;
-  overflow: hidden;
-  user-select: none;
-  -webkit-font-smoothing: antialiased;
-}
-
 input, textarea, button, select {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
   border: none;
-  outline: none;
 }
 
-/* body-level user-select: none must not reach editable fields (breaks caret) */
+/* editable fields always allow text selection */
 input,
 textarea {
   user-select: text;
@@ -72,7 +33,10 @@ textarea {
 button {
   cursor: pointer;
   background: transparent;
-  transition: all 0.15s ease;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
 }
 
 /* Custom minimal scrollbar */
