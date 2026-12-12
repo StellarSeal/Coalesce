@@ -85,6 +85,11 @@ fn get_ipc_token(token: tauri::State<IpcToken>) -> String {
 }
 
 #[tauri::command]
+fn get_ipc_port() -> u16 {
+    ipc_port()
+}
+
+#[tauri::command]
 fn set_secret(key: String, secret: String) -> Result<(), String> {
     keyring::Entry::new("Coalesce", &key)
         .map_err(|e| e.to_string())?
@@ -234,7 +239,8 @@ pub fn run() {
             ping,
             set_secret,
             get_secret,
-            get_ipc_token
+            get_ipc_token,
+            get_ipc_port
         ])
         .setup(|app| {
             // Every build keeps a bounded log file (daemon output included) under

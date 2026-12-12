@@ -10,9 +10,9 @@ import type {
   AgentModelsResponse,
 } from "@coalesce/shared";
 
-// Check if running inside Tauri webview
-export const isTauri = (): boolean =>
-  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+import { isTauri, _setIpcPortForTest, httpBaseUrl, wsBaseUrl } from "./ipc-config";
+
+export { isTauri, _setIpcPortForTest };
 
 // Native commands via @tauri-apps/api/core
 export async function nativePing(name: string): Promise<string> {
@@ -34,10 +34,6 @@ export async function setSecret(key: string, secret: string): Promise<void> {
 }
 
 // Daemon client (HTTP + WebSocket IPC)
-const DAEMON_PORT = 8787;
-const BASE_URL = `http://localhost:${DAEMON_PORT}`;
-const WS_BASE_URL = `ws://localhost:${DAEMON_PORT}`;
-
 // IPC bearer token from the Tauri bootstrap (per-app-run random credential).
 // Cached after first fetch; empty string marks "unavailable" (dev browser).
 let cachedIpcToken: string | null = null;
@@ -62,8 +58,8 @@ async function ipcToken(): Promise<string | null> {
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = await ipcToken();
-  const res = await fetch(`${BASE_URL}${path}`, {
+  const [url, token] = await Promise.all([httpBaseUrl(), ipcToken()]);
+  const res = await fetch(`${url}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -278,14 +274,25 @@ export async function writeDoc(serverUuid: string, name: string, content: string
 
 // WebSockets — browser WS cannot set headers: token goes on the first frame.
 export function connectLogs(onLine: (line: string) => void): () => void {
-  const ws = new WebSocket(`${WS_BASE_URL}/logs`);
-  ws.onopen = () => {
-    void ipcToken().then((t) => {
-      if (t) ws.send(JSON.stringify({ type: "auth", token: t }));
-    });
+  let closed = false;
+  let ws: WebSocket | null = null;
+  void wsBaseUrl().then((url) => {
+    if (closed) return;
+    const sock = new WebSocket(`${url}/logs`);
+    ws = sock;
+    sock.onopen = () => {
+      void ipcToken().then((t) => {
+        if (t && !closed && sock.readyState === WebSocket.OPEN) {
+          sock.send(JSON.stringify({ type: "auth", token: t }));
+        }
+      });
+    };
+    sock.onmessage = (ev) => onLine(String(ev.data));
+  });
+  return () => {
+    closed = true;
+    ws?.close();
   };
-  ws.onmessage = (ev) => onLine(String(ev.data));
-  return () => ws.close();
 }
 
 export interface AgentEventPayload {
@@ -325,50 +332,53 @@ export function connectAgentEvents(
   let attempts = 0;
 
   const connect = () => {
-    const sock = new WebSocket(`${WS_BASE_URL}/agent`);
-    ws = sock;
-    sock.onopen = () => {
-      attempts = 0;
-      void ipcToken().then((t) => {
-        // Guard: token fetch can resolve after this socket closed/reconnected.
-        if (t && !closed && sock.readyState === WebSocket.OPEN) {
-          sock.send(JSON.stringify({ type: "auth", token: t, lastSeq }));
+    void wsBaseUrl().then((url) => {
+      if (closed) return;
+      const sock = new WebSocket(`${url}/agent`);
+      ws = sock;
+      sock.onopen = () => {
+        attempts = 0;
+        void ipcToken().then((t) => {
+          // Guard: token fetch can resolve after this socket closed/reconnected.
+          if (t && !closed && sock.readyState === WebSocket.OPEN) {
+            sock.send(JSON.stringify({ type: "auth", token: t, lastSeq }));
+          }
+        });
+      };
+      sock.onmessage = (ev) => {
+        let data: Record<string, unknown>;
+        try {
+          data = JSON.parse(String(ev.data));
+        } catch {
+          return; // ignore malformed frame
         }
-      });
-    };
-    sock.onmessage = (ev) => {
-      let data: Record<string, unknown>;
-      try {
-        data = JSON.parse(String(ev.data));
-      } catch {
-        return; // ignore malformed frame
-      }
-      if (typeof data.seq !== "number") {
-        // Attach ack — carries the daemon process epoch. A new epoch means the
-        // daemon restarted: the watermark refers to a dead sequence space.
-        if (typeof data.epoch === "number" && data.epoch !== epoch) {
-          epoch = data.epoch as number;
-          lastSeq = 0;
+        if (typeof data.seq !== "number") {
+          // Attach ack — carries the daemon process epoch. A new epoch means the
+          // daemon restarted: the watermark refers to a dead sequence space.
+          if (typeof data.epoch === "number" && data.epoch !== epoch) {
+            epoch = data.epoch as number;
+            lastSeq = 0;
+            onResync?.();
+          }
+          return;
+        }
+        if ((data.seq as number) > lastSeq + 1) {
+          // Gap: events between the watermark and this frame were missed
+          // (buffer overflow on reconnect) — refetch canonical state.
           onResync?.();
         }
-        return;
-      }
-      if ((data.seq as number) > lastSeq + 1) {
-        // Gap: events between the watermark and this frame were missed
-        // (buffer overflow on reconnect) — refetch canonical state.
-        onResync?.();
-      }
-      if ((data.seq as number) <= lastSeq) return; // replay/live overlap — dedupe
-      lastSeq = data.seq as number;
-      onEvent(data as unknown as AgentEventPayload);
-    };
-    sock.onclose = () => {
-      if (closed) return;
-      // Daemon down or restarting — retry with capped backoff. Missed events
-      // are recovered via the watermark replay on the next successful auth.
-      attempts += 1;
-      retryTimer = setTimeout(connect, Math.min(1000 * attempts, 5000));
-    };
+        if ((data.seq as number) <= lastSeq) return; // replay/live overlap — dedupe
+        lastSeq = data.seq as number;
+        onEvent(data as unknown as AgentEventPayload);
+      };
+      sock.onclose = () => {
+        if (closed) return;
+        // Daemon down or restarting — retry with capped backoff. Missed events
+        // are recovered via the watermark replay on the next successful auth.
+        attempts += 1;
+        retryTimer = setTimeout(connect, Math.min(1000 * attempts, 5000));
+      };
+    });
   };
   connect();
 

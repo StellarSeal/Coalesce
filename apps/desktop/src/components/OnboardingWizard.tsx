@@ -36,11 +36,11 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
 
   // Native Agent: LLM Provider config
   const [llmKey, setLlmKey] = useState("");
-  const [llmModel, setLlmModel] = useState("seul:/china");
-  const [llmBaseUrl, setLlmBaseUrl] = useState("http://localhost:20128/v1");
+  const [llmModel, setLlmModel] = useState("");
+  const [llmBaseUrl, setLlmBaseUrl] = useState("");
 
   // Step 2: Pterodactyl Bridge
-  const [panelUrl, setPanelUrl] = useState("http://115.146.123.238");
+  const [panelUrl, setPanelUrl] = useState("");
   const [clientKey, setClientKey] = useState("");
   const [appKey, setAppKey] = useState("");
   const [fetched, setFetched] = useState<PteroServerSummary[] | null>(null);
@@ -142,9 +142,17 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
     }
   };
 
+  const nativeReady = runtimeMode === "native" && Boolean(llmKey.trim() && llmModel.trim());
+  const nativePartial = runtimeMode === "native" && Boolean(llmKey.trim() || llmModel.trim()) && !nativeReady;
+
   const handleFinish = async () => {
+    if (nativePartial) {
+      setCheck({ status: "fail", detail: "Enter both an API key and model identifier, or clear both to skip." });
+      setActiveTab("runtime");
+      return;
+    }
     setBusy(true);
-    if (runtimeMode === "native" && llmKey.trim() && llmModel.trim()) {
+    if (nativeReady) {
       try {
         await providerConfig({
           provider: "openai-compatible",
@@ -289,7 +297,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                       <label className="setup-field-label">Model Identifier</label>
                       <input
                         className="setup-field-input"
-                        placeholder="e.g. seul:/china, gpt-4o"
+                        placeholder="e.g. gpt-4o"
                         value={llmModel}
                         onChange={(e) => setLlmModel(e.target.value)}
                       />
@@ -298,12 +306,17 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                       <label className="setup-field-label">Base URL (Optional)</label>
                       <input
                         className="setup-field-input"
-                        placeholder="http://localhost:20128/v1"
+                        placeholder="https://api.openai.com/v1"
                         value={llmBaseUrl}
                         onChange={(e) => setLlmBaseUrl(e.target.value)}
                       />
                     </div>
                   </div>
+                  {check.status === "fail" && check.detail && (
+                    <div className="setup-status-text" role="alert" style={{ color: "var(--danger)" }}>
+                      {check.detail}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -393,17 +406,21 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
               className="status-dot"
               style={{
                 background:
-                  selectedId || (runtimeMode === "native" && llmKey)
+                  selectedId || nativeReady
                     ? "var(--success)"
-                    : "var(--accent)",
+                    : nativePartial
+                      ? "var(--danger)"
+                      : "var(--accent)",
               }}
             />
             <span className="setup-readiness-label">
               {runtimeMode === "cli" && selectedId
                 ? `Engine: ${selectedId.toUpperCase()} CLI`
-                : runtimeMode === "native" && llmKey
-                  ? `Engine: Coalesce (${llmModel || "configured"})`
-                  : "Engine: Select an option"}
+                : nativeReady
+                  ? `Engine: Coalesce (${llmModel.trim()})`
+                  : nativePartial
+                    ? "Engine: Key and model required"
+                    : "Engine: Select an option"}
             </span>
             {!agentsOnly && <>
             <span className="setup-readiness-sep">•</span>
