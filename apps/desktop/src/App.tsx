@@ -588,15 +588,15 @@ export default function App() {
     }
   };
 
-  const handleSendMessage = async (content: string, confirmDestructive: boolean, planMode = false) => {
+  const handleSendMessage = async (content: string, planMode = false): Promise<boolean> => {
     if (needsGlobalModel(currentSession, agentSel)) {
       fail("Select a model before sending", new Error("Choose an explicit model or use Check agents to inspect configured models."));
-      return;
+      return false;
     }
     // A message with a selected server initiates its own session — never blocked.
     let session = activeSession;
     if (!session) {
-      if (!activeServer) return;
+      if (!activeServer) return false;
       const serverUuid = activeServer.uuid;
       try {
         session = await createSession(serverUuid, "New chat");
@@ -607,7 +607,7 @@ export default function App() {
         }
       } catch (err) {
         fail("Failed to create session", err);
-        return;
+        return false;
       }
     }
     const sessionId = session.id;
@@ -630,16 +630,17 @@ export default function App() {
     }
 
     try {
-      await sendMessage(sessionId, content, confirmDestructive, planMode);
+      await sendMessage(sessionId, content, false, planMode);
       if (activeSessionIdRef.current === sessionId) {
         await refreshMessages(sessionId);
       }
       await refreshSessions(originServerUuid);
       await refreshWorkspace(originServerUuid);
+      return true;
     } catch (err) {
       // A stop the operator asked for is not a failure: the daemon already
       // left a "(stopped by operator)" boundary in the transcript.
-      if (stoppedSessions.current.delete(sessionId)) return;
+      if (stoppedSessions.current.delete(sessionId)) return true;
       if (activeSessionIdRef.current === sessionId) {
         const errMsg: ChatMessage = {
           id: Date.now() + 1,
@@ -653,7 +654,9 @@ export default function App() {
       } else {
         fail("Background turn failed", err);
       }
+      return false;
     } finally {
+      stoppedSessions.current.delete(sessionId);
       setBusySession(sessionId, false);
       setLiveState((prev) => clearSessionTurnState(prev, sessionId));
     }
@@ -832,6 +835,8 @@ export default function App() {
         )}
 
         <Composer
+          sessionKey={activeSession?.id ?? null}
+          provisionalKey={activeServer?.uuid ?? null}
           onSend={handleSendMessage}
           running={activeBusy}
           onStop={handleStop}

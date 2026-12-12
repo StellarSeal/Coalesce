@@ -60,8 +60,7 @@ export function Sidebar({
     setShowAddServer(false);
   };
 
-  const toggleSelectSession = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
+  const toggleSelectSession = (id: string) => {
     setSelectedSessionIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -289,7 +288,7 @@ export function Sidebar({
             className={`sidebar-item ${activeSession?.id === sess.id ? "active" : ""}`}
             onClick={() => {
               if (multiSelectMode) {
-                toggleSelectSession(sess.id, {} as React.MouseEvent);
+                toggleSelectSession(sess.id);
               } else {
                 onSelectSession(sess);
               }
@@ -305,7 +304,10 @@ export function Sidebar({
                   type="checkbox"
                   checked={selectedSessionIds.has(sess.id)}
                   onChange={() => {}}
-                  onClick={(e) => toggleSelectSession(sess.id, e)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleSelectSession(sess.id);
+                  }}
                   style={{ cursor: "pointer" }}
                 />
               )}

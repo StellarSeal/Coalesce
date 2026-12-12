@@ -6,10 +6,13 @@
   --bg-hover: #222226;
   --bg-active: #27272a;
   --bg-input: #121214;
+  --bg-main: var(--bg-panel);
+  --bg: var(--bg-card);
   
   --border-subtle: #242428;
   --border-strong: #333338;
   --border-focus: #52525b;
+  --border: var(--border-subtle);
 
   --text-main: #f4f4f5;
   --text-muted: #a1a1aa;

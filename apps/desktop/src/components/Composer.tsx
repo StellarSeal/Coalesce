@@ -1,7 +1,12 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface ComposerProps {
-  onSend: (text: string, confirmDestructive: boolean, planMode: boolean) => void;
+  /** Session scope key so drafts and pending submissions stay isolated across switches. */
+  sessionKey?: string | null;
+  /** Provisional server key used before a server has an active session; promoted on first send. */
+  provisionalKey?: string | null;
+  /** Returns true when the turn was accepted (draft clears); false preserves the draft. */
+  onSend: (text: string, planMode: boolean) => boolean | Promise<boolean>;
   onCompact: () => void;
   /** Ask the daemon to stop the running turn (flush = checkpoint, not rollback). */
   onStop: () => void;
@@ -13,6 +18,8 @@ interface ComposerProps {
 }
 
 export function Composer({
+  sessionKey,
+  provisionalKey,
   onSend,
   onCompact,
   onStop,
@@ -21,22 +28,64 @@ export function Composer({
   contextTokens,
   maxContextTokens = 128000,
 }: ComposerProps) {
-  const [text, setText] = useState("");
-  const [confirmDestructive, setConfirmDestructive] = useState(false);
+  const key = sessionKey ?? provisionalKey ?? "__default__";
+  const isProvisional = !sessionKey && Boolean(provisionalKey);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [submittingKeys, setSubmittingKeys] = useState<Record<string, boolean>>({});
   const [planMode, setPlanMode] = useState(false);
+  const prevRef = useRef<{ key: string; provisional: boolean }>({ key, provisional: isProvisional });
+  const promotedToRef = useRef<Record<string, string>>({});
+
+  // Only promote a draft when a provisional server key becomes a real session id.
+  useEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = { key, provisional: isProvisional };
+    if (prev.provisional && !isProvisional && prev.key !== key && drafts[prev.key] && !drafts[key]) {
+      promotedToRef.current[prev.key] = key;
+      setDrafts((cur) => ({ ...cur, [key]: cur[prev.key], [prev.key]: "" }));
+    }
+  }, [key, isProvisional, drafts]);
+
+  const text = drafts[key] ?? "";
+  const submitting = Boolean(submittingKeys[key]);
+
+  const setText = (value: string) => {
+    setDrafts((prev) => ({ ...prev, [key]: value }));
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
   };
 
-  const handleSend = () => {
+  const handleSend = async () => {
     const trimmed = text.trim();
-    if (!trimmed || disabled) return;
-    onSend(trimmed, confirmDestructive, planMode);
-    setText("");
+    if (!trimmed || disabled || submitting) return;
+    const originKey = key;
+    const submittedText = text;
+    setSubmittingKeys((prev) => ({ ...prev, [originKey]: true }));
+    try {
+      const accepted = await onSend(trimmed, planMode);
+      if (accepted) {
+        const promotedKey = promotedToRef.current[originKey];
+        setDrafts((prev) => {
+          const next = { ...prev };
+          if (prev[originKey] === submittedText) next[originKey] = "";
+          if (promotedKey && prev[promotedKey] === submittedText) next[promotedKey] = "";
+          return next;
+        });
+      }
+    } finally {
+      delete promotedToRef.current[originKey];
+      setSubmittingKeys((prev) => {
+        if (!prev[originKey]) return prev;
+        const next = { ...prev };
+        delete next[originKey];
+        return next;
+      });
+    }
   };
 
   const pct = Math.min(Math.round((contextTokens / maxContextTokens) * 100), 100);
@@ -61,7 +110,7 @@ export function Composer({
             Stop
           </button>
         ) : (
-          <button className="composer-btn" onClick={handleSend} disabled={disabled || !text.trim()}>
+          <button className="composer-btn" onClick={handleSend} disabled={disabled || submitting || !text.trim()}>
             Send
           </button>
         )}
@@ -74,17 +123,6 @@ export function Composer({
         >
           <input type="checkbox" checked={planMode} onChange={(e) => setPlanMode(e.target.checked)} style={{ cursor: "pointer" }} />
           <span style={{ color: planMode ? "var(--accent, var(--warning))" : "var(--text-dim)" }}>Plan mode</span>
-        </label>
-        <label style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
-          <input
-            type="checkbox"
-            checked={confirmDestructive}
-            onChange={(e) => setConfirmDestructive(e.target.checked)}
-            style={{ cursor: "pointer" }}
-          />
-          <span style={{ color: confirmDestructive ? "var(--warning)" : "var(--text-dim)" }}>
-            Allow Destructive Actions (write_file, power)
-          </span>
         </label>
 
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
