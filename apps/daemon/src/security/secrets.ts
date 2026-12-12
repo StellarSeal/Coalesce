@@ -7,7 +7,7 @@
 // daemon always re-reads). JWT-wrapped entries also never outlive their
 // VERIFIED exp. No negative cache: a failed read is dropped, not cached.
 
-import { assertPublicCredentialTarget, readRawCredential, storeRawCredential } from "./credentials";
+import { assertPublicCredentialTarget, deleteRawCredential, readRawCredential, storeRawCredential } from "./credentials";
 import { signPayload, verifyPayload } from "./jwt";
 
 const JWT_SHAPE = /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
@@ -85,4 +85,25 @@ export async function storeSecret(target: string, secret: string): Promise<void>
 export async function getSecret(target: string): Promise<string> {
   assertPublicCredentialTarget(target);
   return cacheRead(target);
+}
+
+/** Delete a stored secret and evict its in-memory cache entry. */
+export async function deleteSecret(target: string): Promise<boolean> {
+  assertPublicCredentialTarget(target);
+  cache.delete(target);
+  const prev = storeChains.get(target) ?? Promise.resolve();
+  const next = prev.then(() => deleteRawCredential(target));
+  const tail = next.then(
+    () => undefined,
+    () => undefined
+  );
+  storeChains.set(target, tail);
+  void tail.then(() => {
+    if (storeChains.get(target) === tail) storeChains.delete(target);
+  });
+  try {
+    return await next;
+  } finally {
+    cache.delete(target);
+  }
 }

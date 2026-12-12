@@ -3,7 +3,7 @@ import { dataDirectory } from "../paths";
 // Created lazily on first use — one folder per server, no overlap.
 // files/ preserves server-root-relative paths (fetch_files).
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, join, sep } from "node:path";
 import type { Db } from "../db";
@@ -51,6 +51,41 @@ export function ensureChatDirectory(ws: Workspace, sessionId: string): string {
   mkdirSync(dir, { recursive: true });
   if (!realpathSync(dir).startsWith(chatsReal + sep)) throw new Error("conversation folder escapes server workspace");
   return dir;
+}
+
+function assertWorkspaceInsideRoot(rootPath: string): string {
+  const wsBase = workspacesRoot();
+  mkdirSync(wsBase, { recursive: true });
+  const base = realpathSync(wsBase);
+  if (lstatSync(rootPath).isSymbolicLink()) throw new Error("refusing to remove symlinked workspace folder");
+  const target = realpathSync(rootPath);
+  if (!target.startsWith(base + sep)) throw new Error("workspace folder escapes workspaces root");
+  return target;
+}
+
+/** Safely remove one conversation folder under ws.root/chats/<sessionId>. */
+export function removeChatDirectory(ws: Workspace, sessionId: string): boolean {
+  if (!/^[a-zA-Z0-9-]+$/.test(sessionId)) throw new Error("invalid conversation id");
+  if (!existsSync(ws.root)) return false;
+  const root = assertWorkspaceInsideRoot(ws.root);
+  const chats = join(root, "chats");
+  const dir = join(chats, sessionId);
+  if (!existsSync(chats) || !existsSync(dir)) return false;
+  if (lstatSync(chats).isSymbolicLink()) throw new Error("refusing to follow symlinked chats folder");
+  const chatsReal = realpathSync(chats);
+  if (!chatsReal.startsWith(root + sep)) throw new Error("conversation folder escapes server workspace");
+  if (lstatSync(dir).isSymbolicLink()) throw new Error("refusing to remove symlinked conversation folder");
+  if (!realpathSync(dir).startsWith(chatsReal + sep)) throw new Error("conversation folder escapes server workspace");
+  rmSync(dir, { recursive: true, force: true });
+  return true;
+}
+
+/** Safely remove an entire server workspace folder inside COALESCE_WORKSPACES. */
+export function removeWorkspaceDirectory(rootPath: string): boolean {
+  if (!rootPath || !existsSync(rootPath)) return false;
+  const target = assertWorkspaceInsideRoot(rootPath);
+  rmSync(target, { recursive: true, force: true });
+  return true;
 }
 
 /** Lazy-create the workspace folder + registry row. Idempotent. */

@@ -6,6 +6,8 @@
 // I3: spawns are async - the old spawnSync blocked the Bun event loop for
 // ~300ms per call and stalled every concurrent request with it.
 
+import { existsSync, rmSync } from "node:fs";
+
 const TARGET_RE = /^[A-Za-z0-9/_.-]+$/; // blocks PS injection via target
 
 // Public targets must not address the file used to persist the JWT signing key.
@@ -148,4 +150,27 @@ export async function readRawCredential(target: string): Promise<string> {
   const b64 = out.trim();
   if (!b64) throw new Error(`no credential stored for '${target}'`);
   return Buffer.from(b64, "base64").toString("utf8");
+}
+
+/** Delete a stored credential. Never permits deleting the internal JWT signing key. */
+export async function deleteRawCredential(target: string): Promise<boolean> {
+  assertPublicCredentialTarget(target);
+  if (process.platform === "darwin") {
+    try {
+      return await Bun.secrets.delete({
+        service: "vn.lucky.coalesce.credentials",
+        name: target.replace(/[/\\]/g, "_").toLowerCase(),
+      });
+    } catch {
+      throw new Error(`credential delete failed for '${target}'`);
+    }
+  }
+  const file = fileFor(target);
+  if (!existsSync(file)) return false;
+  try {
+    rmSync(file, { force: true });
+    return true;
+  } catch {
+    throw new Error(`credential delete failed for '${target}'`);
+  }
 }

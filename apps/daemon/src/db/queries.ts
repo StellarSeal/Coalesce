@@ -147,6 +147,13 @@ export function upsertServer(db: Db, input: UpsertServerInput): ServerProfile {
   return getServer(db, input.uuid)!;
 }
 
+/**
+ * Complete local purge on explicit operator server deletion: removes every
+ * server-scoped row (`chat_runs`, `chat_messages`, `chat_sessions`,
+ * `server_memories`, `execution_logs`, `server_workspaces`, `tool_approvals`,
+ * `operation_approvals`, `audit_events`) in one transaction before deleting the
+ * server profile. Callers also purge the on-disk workspace folder.
+ */
 export function deleteServer(db: Db, uuid: string): boolean {
   // FK enforcement: every child row goes before the parent — sessions cascade
   // their runs + messages first.
@@ -524,6 +531,26 @@ export function listAccessPoints(db: Db): PteroAccessPoint[] {
   return (db.query("SELECT * FROM ptero_access_points ORDER BY id").all() as AccessPointRow[]).map(
     toAccessPoint
   );
+}
+
+export function getAccessPoint(db: Db, id: number): PteroAccessPoint | null {
+  const row = db.query("SELECT * FROM ptero_access_points WHERE id = ?").get(id) as AccessPointRow | null;
+  return row ? toAccessPoint(row) : null;
+}
+
+/** True if any server profile or access point still references this credential target. */
+export function isCredentialRefInUse(db: Db, ref: string): boolean {
+  const srv = db.query("SELECT 1 FROM servers WHERE credentials_ref = ? LIMIT 1").get(ref);
+  if (srv) return true;
+  const ap = db
+    .query("SELECT 1 FROM ptero_access_points WHERE client_key_ref = ? OR app_key_ref = ? LIMIT 1")
+    .get(ref, ref);
+  return Boolean(ap);
+}
+
+/** True if any remaining server workspace row still references this directory path. */
+export function isWorkspacePathInUse(db: Db, path: string): boolean {
+  return Boolean(db.query("SELECT 1 FROM server_workspaces WHERE path = ? LIMIT 1").get(path));
 }
 
 export interface AddAccessPointInput {

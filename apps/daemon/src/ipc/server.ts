@@ -11,12 +11,12 @@ import { listSessions, createSession, deleteSessions, getSession, listMessages }
 import { setSessionTitle, setSessionPinned, getContextSettings, setContextSettings } from "../db/queries";
 import { getAgentLink } from "../db/queries";
 import { resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
-import { listAccessPoints, addAccessPoint, deleteAccessPoint, getSetting, setSetting } from "../db/queries";
+import { listAccessPoints, getAccessPoint, addAccessPoint, deleteAccessPoint, isCredentialRefInUse, isWorkspacePathInUse, getSetting, setSetting } from "../db/queries";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
 import { handleMcpApproval } from "../agent/mcp-approval";
-import { storeSecret, getSecret } from "../security/secrets";
+import { storeSecret, getSecret, deleteSecret } from "../security/secrets";
 import { fetchPanelServers } from "../api/pterodactyl";
 import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels } from "../agent/detect";
 import { runSessionTurn, compactSession, withSessionLocks, withServerDeletion, isServerDeleting, SessionBusyError } from "../session";
@@ -31,7 +31,7 @@ import {
 import { getCapability } from "../capabilities/registry";
 import { listAuditEvents } from "../capabilities/audit";
 import type { AgentModelsResponse } from "@coalesce/shared";
-import { ensureChatDirectory, ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone } from "../workspace";
+import { ensureChatDirectory, ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone, removeChatDirectory, removeWorkspaceDirectory } from "../workspace";
 
 /** Constant-time UTF-8 token comparison. Rejects empty or unequal-length tokens. */
 export function timingSafeTokenEqual(provided: string, expected: string): boolean {
@@ -88,6 +88,18 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       const cwd = ensureChatDirectory(ensureWorkspace(deps.db, session.serverUuid), id);
       const ref = link.ref ?? await cliBackend.resolveRef(link.cli, id, cwd);
       if (ref) await cliBackend.deleteBackendSession(link.cli, ref, cwd);
+    }
+  };
+  const purgeUnusedCredentials = async (refs: Array<string | null | undefined>, ctx: Record<string, unknown>) => {
+    const unique = [...new Set(refs.filter((r): r is string => Boolean(r)))];
+    for (const ref of unique) {
+      if (!isCredentialRefInUse(deps.db, ref)) {
+        try {
+          await deleteSecret(ref);
+        } catch (e) {
+          logger.warn("credential cleanup failed", { ...ctx, ref, error: String(e) });
+        }
+      }
     }
   };
   const deletionError = (e: unknown) => json({ error: e instanceof Error ? e.message : String(e) }, e instanceof SessionBusyError ? 409 : 502);
@@ -314,10 +326,13 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         },
       },
       "/access-points/:id": {
-        DELETE: (req) =>
-          deleteAccessPoint(deps.db, Number(req.params.id))
-            ? new Response(null, { status: 204 })
-            : new Response(null, { status: 404 }),
+        DELETE: async (req) => {
+          const id = Number(req.params.id);
+          const ap = getAccessPoint(deps.db, id);
+          if (!deleteAccessPoint(deps.db, id)) return new Response(null, { status: 404 });
+          if (ap) await purgeUnusedCredentials([ap.clientKeyRef, ap.appKeyRef], { accessPointId: id });
+          return new Response(null, { status: 204 });
+        },
       },
       "/sessions": {
         GET: (req) => {
@@ -344,7 +359,22 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           try {
             return await withSessionLocks(ids, async () => {
               await purgeBackends(ids);
-              return json({ data: { deleted: deleteSessions(deps.db, ids) } });
+              const targets: { id: string; wsPath: string }[] = [];
+              for (const id of ids) {
+                const s = getSession(deps.db, id);
+                if (!s) continue;
+                const ws = getWorkspace(deps.db, s.serverUuid);
+                if (ws) targets.push({ id, wsPath: ws.path });
+              }
+              const deleted = deleteSessions(deps.db, ids);
+              for (const t of targets) {
+                try {
+                  removeChatDirectory(openWorkspace(t.wsPath), t.id);
+                } catch (e) {
+                  logger.warn("chat directory cleanup failed after session delete", { id: t.id, error: String(e) });
+                }
+              }
+              return json({ data: { deleted } });
             });
           } catch (e) { return deletionError(e); }
         },
@@ -644,7 +674,25 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
               const ids = listSessions(deps.db, req.params.uuid).map((s) => s.id);
               return withSessionLocks(ids, async () => {
                 await purgeBackends(ids);
-                return new Response(null, { status: deleteServer(deps.db, req.params.uuid) ? 204 : 404 });
+                const profile = getServer(deps.db, req.params.uuid);
+                const wsRow = getWorkspace(deps.db, req.params.uuid);
+                const deleted = deleteServer(deps.db, req.params.uuid);
+                if (deleted) {
+                  if (wsRow && !isWorkspacePathInUse(deps.db, wsRow.path)) {
+                    try {
+                      removeWorkspaceDirectory(wsRow.path);
+                    } catch (e) {
+                      logger.warn("workspace directory cleanup failed after server delete", {
+                        uuid: req.params.uuid,
+                        error: String(e),
+                      });
+                    }
+                  }
+                  if (profile) {
+                    await purgeUnusedCredentials([profile.credentialsRef], { serverUuid: req.params.uuid });
+                  }
+                }
+                return new Response(null, { status: deleted ? 204 : 404 });
               });
             });
           } catch (e) { return deletionError(e); }
