@@ -73,9 +73,8 @@ export const AGENT_CLIS: AgentCliDef[] = [
     listModelsCmds: [],
   },
   {
-    // ponytail: launch flags unverified against an installed build - operational mode disabled
-    verified: false,
-    // agy 1.4.12: CLI/model listing confirmed; execution boundary and session lifecycle unverified
+    // verified against agy 1.5.30: acp stdio server, models, --sandbox, --mode plan, -p
+    verified: true,
     id: "antigravity",
     name: "Antigravity",
     cmd: "agy",
@@ -83,6 +82,7 @@ export const AGENT_CLIS: AgentCliDef[] = [
     modelArgs: (m) => ["--model", m],
     modelPos: "inline",
     listModelsCmds: [["models"]],
+    stdinArgs: ["-p", "--output-format", "text"],
   },
   // ponytail: `crush run` / model flags drift across versions — verify against local build on first use.
   {

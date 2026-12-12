@@ -132,8 +132,8 @@ export class HarnessRegistry {
 
 const defaultRegistry = new HarnessRegistry();
 for (const def of AGENT_CLIS) {
-  if (def.id === "goose" || def.id === "opencode") {
-    defaultRegistry.register(createAcpHarnessAdapter({ def }));
+  if (def.id === "goose" || def.id === "opencode" || def.id === "antigravity") {
+    defaultRegistry.register(createAcpHarnessAdapter({ def, acpArgs: ["acp"] }));
   } else {
     defaultRegistry.register(createCliAdapter(def));
   }

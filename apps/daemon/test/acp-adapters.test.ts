@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { AGENT_CLIS, type CliStreamEvent } from "../src/agent/detect";
 import { gooseAcpDelete } from "../src/agent/cli-session";
 import { createAcpHarnessAdapter } from "../src/harness/acp-adapters";
+import { turnBoundary } from "../src/agent/boundary";
 
 const prevDisableAcp = process.env.COALESCE_DISABLE_ACP;
 const cleanups: Array<() => void> = [];
@@ -144,5 +145,40 @@ describe("Goose and OpenCode ACP adapters", () => {
         args: ["run", scriptPath],
       })
     ).resolves.toBeUndefined();
+  });
+
+  test("antigravity ACP adapter and sandbox/plan-mode boundary work cleanly", async () => {
+    const { dir, scriptPath } = makeMockScript("Agy Mock");
+    const def = AGENT_CLIS.find((c) => c.id === "antigravity")!;
+    expect(def.verified).toBe(true);
+
+    const bNormal = turnBoundary("antigravity", {
+      panelUrl: "https://panel.test/",
+      credentialsRef: "ptero/p1/client",
+      dbPath: "C:/db/c.db",
+      runId: "r1",
+      serverUuid: "u1",
+    });
+    expect(bNormal.gated).toBe(true);
+    expect(bNormal.argv).toEqual(["--sandbox"]);
+    expect(bNormal.env.COALESCE_PANEL_URL).toBe("https://panel.test");
+    expect(JSON.stringify(bNormal)).not.toMatch(/ptlc_|PTERO_KEY/);
+
+    const bPlan = turnBoundary("antigravity", {
+      panelUrl: "https://panel.test",
+      credentialsRef: "ptero/p1/client",
+      planMode: true,
+    });
+    expect(bPlan.argv).toEqual(["--sandbox", "--mode", "plan"]);
+
+    const adapter = createAcpHarnessAdapter({
+      def,
+      resolveExecutable: () => process.execPath,
+      acpArgs: ["run", scriptPath],
+      findMcp: () => null,
+    });
+    const res = await adapter.runTurn!({ prompt: "hello agy", cwd: dir });
+    expect(res.reply).toBe("ACP reply OK");
+    expect(res.sessionRef).toBe("acp-sess-42");
   });
 });

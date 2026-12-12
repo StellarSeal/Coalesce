@@ -31,7 +31,7 @@ describe("harness adapter registry", () => {
 
     for (const def of AGENT_CLIS) {
       const adapter = getHarness(def.id);
-      const isAcp = def.id === "goose" || def.id === "opencode";
+      const isAcp = def.id === "goose" || def.id === "opencode" || def.id === "antigravity";
       expect(adapter).not.toBeNull();
       expect(adapter?.verified).toBe(def.verified);
       expect(adapter?.capabilities.acp).toBe(isAcp);
@@ -43,6 +43,7 @@ describe("harness adapter registry", () => {
 
     expect(getHarness("goose")?.transport).toBe("acp");
     expect(getHarness("opencode")?.transport).toBe("acp");
+    expect(getHarness("antigravity")?.transport).toBe("acp");
     expect(getHarness("claude")?.transport).toBe("cli-oneshot");
   });
 
@@ -101,7 +102,7 @@ describe("harness adapter registry", () => {
         if (!h.verified && h.installed) {
           expect(h.readiness).toBe("installed_unverified");
         }
-        expect(h.capabilities.acp).toBe(h.id === "goose" || h.id === "opencode");
+        expect(h.capabilities.acp).toBe(h.id === "goose" || h.id === "opencode" || h.id === "antigravity");
       }
     } finally {
       await server.stop(true);
