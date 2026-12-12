@@ -418,6 +418,9 @@
     width: 168px;
     min-width: 140px;
   }
+  .contextual-sidebar {
+    display: none;
+  }
 }
 
 .setup-hub-card {
@@ -478,4 +481,10 @@
   color: var(--text-main);
   border-color: var(--border-subtle);
   background: var(--bg-hover);
+}
+
+@media (max-width: 799px) {
+  aside.sidebar.contextual-sidebar {
+    display: none;
+  }
 }

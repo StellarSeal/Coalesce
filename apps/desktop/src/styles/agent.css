@@ -5,6 +5,11 @@
 
 .main-stage {
   background: var(--bg-main);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .stage-header {
@@ -133,6 +138,14 @@
   font-size: var(--fs-label);
   line-height: var(--lh-code);
   font-variant-ligatures: none;
+}
+
+.message-box.assistant pre code {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
 }
 
 .message-box.assistant code:not(pre code) {
@@ -276,7 +289,7 @@
 .agent-bar {
   display: flex;
   align-items: center;
-  gap: var(--s-2);
+  gap: 6px 10px;
   padding: 6px var(--s-4);
   background: var(--bg-sidebar);
   border-top: 1px solid var(--border-subtle);
@@ -287,6 +300,11 @@
 .agent-bar-label {
   color: var(--text-muted);
   font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+
+.console-tab {
+  white-space: nowrap;
 }
 
 .agent-bar .header-select {

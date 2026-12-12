@@ -193,7 +193,7 @@ export function KnowledgeView({
           <button
             key={tab}
             type="button"
-            className={statusTab === tab ? "btn-primary" : "btn-ghost"}
+            className={statusTab === tab ? "btn-secondary" : "btn-ghost"}
             onClick={() => {
               setStatusTab(tab);
               setSearchHits(null);
@@ -235,10 +235,11 @@ export function KnowledgeView({
                 key={doc.id}
                 type="button"
                 className="shell-nav-item"
+                title={doc.title}
                 aria-current={selected?.id === doc.id ? "page" : undefined}
                 onClick={() => setSelected(doc)}
               >
-                <span className="shell-nav-label">{doc.title}</span>
+                <span className="shell-nav-label" style={{ whiteSpace: "normal", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden", lineHeight: 1.3, padding: "4px 0" }}>{doc.title}</span>
                 <span className="status-pill">{doc.status}</span>
               </button>
             ))}
@@ -299,16 +300,18 @@ export function KnowledgeView({
                       </div>
                       <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
                         <span className="status-pill">{claim.status}</span>
-                        <button
-                          type="button"
-                          className="btn-ghost"
-                          onClick={async () => {
-                            await reviewKnowledgeClaim(server.uuid, claim.id, "verified");
-                            setClaims(await listKnowledgeClaims(server.uuid, selected.id));
-                          }}
-                        >
-                          Verify
-                        </button>
+                        {claim.status !== "verified" && (
+                          <button
+                            type="button"
+                            className="btn-ghost"
+                            onClick={async () => {
+                              await reviewKnowledgeClaim(server.uuid, claim.id, "verified");
+                              setClaims(await listKnowledgeClaims(server.uuid, selected.id));
+                            }}
+                          >
+                            Verify
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn-ghost"

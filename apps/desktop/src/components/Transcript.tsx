@@ -126,11 +126,15 @@ export function Transcript({
 
   const jumpToLatest = () => {
     setPinned(true);
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
   };
 
   useEffect(() => {
-    if (pinned) bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (pinned && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
   }, [messages, loading, liveText, thoughts, pinned]);
 
   return (

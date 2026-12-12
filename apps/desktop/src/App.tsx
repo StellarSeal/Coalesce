@@ -741,8 +741,10 @@ export default function App() {
           style={{
             display: activeView === "agent" ? "flex" : "none",
             flex: 1,
+            height: "100%",
             minHeight: 0,
             minWidth: 0,
+            overflow: "hidden",
           }}
         >
           <Sidebar

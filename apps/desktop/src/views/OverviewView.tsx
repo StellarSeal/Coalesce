@@ -104,7 +104,9 @@ export function OverviewView({
           <div className="shell-metric-value metric">{docCount ?? "—"}</div>
           {candidateCount !== null && candidateCount > 0 && (
             <div style={{ marginTop: 6 }}>
-              <span className="status-pill status-pill--warning">{candidateCount} candidates</span>
+              <span className="status-pill status-pill--warning">
+                {candidateCount} {candidateCount === 1 ? "candidate" : "candidates"}
+              </span>
             </div>
           )}
         </div>

@@ -1587,7 +1587,7 @@ button {
 .hljs-title,
 .hljs-title.function_,
 .hljs-section {
-  color: #7aa2f7;
+  color: var(--accent-text);
 }
 
 .hljs-built_in,

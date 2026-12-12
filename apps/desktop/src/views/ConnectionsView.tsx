@@ -129,6 +129,7 @@ export function ConnectionsView({
               <button
                 type="button"
                 className="btn-ghost"
+                style={{ color: "var(--danger)" }}
                 onClick={async () => {
                   await deleteAccessPoint(ap.id);
                   setAccessPoints(await listAccessPoints());

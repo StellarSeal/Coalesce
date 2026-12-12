@@ -95,7 +95,7 @@ export function Composer({
       <div className="composer-input-row">
         <textarea
           className="composer-input"
-          placeholder="Instruct agent (e.g., 'Check latest crash logs and fix the plugin config')..."
+          placeholder="Ask Coalesce…"
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -126,23 +126,24 @@ export function Composer({
         </label>
 
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <span style={{ color: pct >= 80 ? "var(--warning)" : "var(--text-dim)" }}>
-            Context: {contextTokens} / {maxContextTokens} tok ({pct}%)
+          <span className="metric" style={{ color: pct >= 80 ? "var(--warning)" : "var(--text-dim)", whiteSpace: "nowrap" }}>
+            {(contextTokens / 1000).toFixed(1)}k / {Math.round(maxContextTokens / 1000)}k · {pct}%
           </span>
           <button
             onClick={onCompact}
             disabled={disabled}
             style={{
               fontSize: "11px",
-              padding: "2px 6px",
+              padding: "2px 8px",
               background: "var(--bg-card)",
               border: "1px solid var(--border-subtle)",
               borderRadius: "4px",
               color: "var(--text-muted)",
+              whiteSpace: "nowrap",
             }}
             title="Compact older session history using goose-style summarization"
           >
-            Compact Now
+            Compact
           </button>
         </div>
       </div>

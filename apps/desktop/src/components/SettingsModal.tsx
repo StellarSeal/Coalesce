@@ -12,7 +12,7 @@ export interface ClientPrefs {
 export const DEFAULT_PREFS: ClientPrefs = {
   fontFamily: "JetBrains Mono",
   fontSize: 13,
-  accent: "#7aa2f7",
+  accent: "#A17AFF",
   bg: "#0a0a0a",
 };
 
