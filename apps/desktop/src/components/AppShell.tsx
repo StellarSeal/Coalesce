@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ServerProfile } from "@coalesce/shared";
 import { NAV_ITEMS, viewForAltDigit, type AppViewId } from "../lib/navigation";
 import { CoalesceMark, NavIcon, StatusDot } from "./Icons";
@@ -13,6 +13,7 @@ export interface AppShellProps {
   runningCount: number;
   pendingApprovalCount: number;
   onOpenSettings?: () => void;
+  shortcutsDisabled?: boolean;
   inert?: boolean;
   children: ReactNode;
 }
@@ -27,25 +28,43 @@ export function AppShell({
   runningCount,
   pendingApprovalCount,
   onOpenSettings,
+  shortcutsDisabled = false,
   inert,
   children,
 }: AppShellProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  const closePalette = () => {
+    setPaletteOpen(false);
+    const prev = previousFocusRef.current;
+    previousFocusRef.current = null;
+    if (prev && typeof prev.focus === "function") {
+      requestAnimationFrame(() => prev.focus());
+    }
+  };
+
+  const openPalette = () => {
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setPaletteOpen(true);
+    setPaletteQuery("");
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (shortcutsDisabled) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setPaletteOpen((prev) => !prev);
-        setPaletteQuery("");
+        if (paletteOpen) closePalette();
+        else openPalette();
         return;
       }
       if (e.key === "Escape") {
         if (paletteOpen) {
           e.preventDefault();
-          setPaletteOpen(false);
+          closePalette();
         } else if (drawerOpen) {
           e.preventDefault();
           setDrawerOpen(false);
@@ -63,7 +82,7 @@ export function AppShell({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [paletteOpen, drawerOpen, onSelectView]);
+  }, [paletteOpen, drawerOpen, shortcutsDisabled, onSelectView]);
 
   const primaryItems = NAV_ITEMS.filter((i) => i.group === "primary");
   const opsItems = NAV_ITEMS.filter((i) => i.group === "operations");
@@ -164,10 +183,7 @@ export function AppShell({
             type="button"
             className="btn-ghost"
             aria-label="Open command search"
-            onClick={() => {
-              setPaletteOpen(true);
-              setPaletteQuery("");
-            }}
+            onClick={openPalette}
           >
             <span>Jump</span>
             <span className="kbd-hint">Ctrl+K</span>
@@ -222,7 +238,7 @@ export function AppShell({
           aria-modal="true"
           aria-label="Command palette"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setPaletteOpen(false);
+            if (e.target === e.currentTarget) closePalette();
           }}
         >
           <div className="shell-palette">
@@ -242,7 +258,7 @@ export function AppShell({
                   className="shell-palette-item"
                   onClick={() => {
                     onSelectView(item.id);
-                    setPaletteOpen(false);
+                    closePalette();
                   }}
                 >
                   <NavIcon name={item.icon} />

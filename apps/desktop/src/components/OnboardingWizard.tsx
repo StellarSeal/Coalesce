@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { PteroAccessPoint, PteroServerSummary, AgentCliInfo } from "@coalesce/shared";
+import { CoalesceMark } from "./Icons";
 import {
   rescanAgents,
   currentAgent,
@@ -176,7 +177,10 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
         <div className="setup-hub-header">
           <div className="setup-hub-brand">
             <span className="setup-badge">COALESCE CORE</span>
-            <h2 className="setup-hub-title">{agentsOnly ? "Check agents" : "System Initialization"}</h2>
+            <h2 className="setup-hub-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <CoalesceMark size={20} />
+              <span>{agentsOnly ? "Check agents" : "System Initialization"}</span>
+            </h2>
             <p className="setup-hub-desc">
               {agentsOnly ? "Installed agents and their configured models." : "Connect autonomous runtime engines and Pterodactyl infrastructure."}
             </p>

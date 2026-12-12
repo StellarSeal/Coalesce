@@ -378,6 +378,15 @@
   .shell-view-scroll {
     padding: var(--s-4);
   }
+  .sidebar {
+    width: 220px;
+    min-width: 180px;
+  }
+}
+
+.setup-hub-card {
+  max-height: 90dvh;
+  overflow-y: auto;
 }
 
 @media (max-width: 799px) {
@@ -410,4 +419,13 @@
   .shell-view-scroll {
     padding: var(--s-4);
   }
+  .sidebar {
+    width: 220px;
+    min-width: 180px;
+  }
+}
+
+.setup-hub-card {
+  max-height: 90dvh;
+  overflow-y: auto;
 }

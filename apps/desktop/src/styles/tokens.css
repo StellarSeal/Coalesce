@@ -1051,8 +1051,7 @@ button {
   color: var(--text-main);
   font-size: 12px;
   font-family: var(--font-mono);
-  outline: none;
-  transition: border-color 0.15s ease;
+  transition: border-color var(--duration-fast) var(--ease-out);
 }
 
 .setup-field-input:focus {
@@ -1069,7 +1068,7 @@ button {
 .setup-btn-primary {
   padding: 8px 16px;
   background: var(--accent);
-  color: #fff;
+  color: var(--text-inverse);
   border: none;
   border-radius: 6px;
   font-size: 12px;
@@ -1164,13 +1163,13 @@ button {
 .setup-btn-launch {
   padding: 8px 18px;
   background: var(--accent);
-  color: #fff;
+  color: var(--text-inverse);
   border: none;
   border-radius: 6px;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
 }
 
 .setup-btn-launch:hover:not(:disabled) {
@@ -1406,7 +1405,7 @@ button {
 
 .approval-btn.approve {
   background: var(--success);
-  color: #fff;
+  color: var(--text-inverse);
   border: none;
 }
 
@@ -1751,7 +1750,6 @@ button {
 .btn.primary { background: var(--text-main); color: #000; font-weight: 600; border-color: transparent; }
 .btn.primary.danger { background: var(--danger); }
 .btn:disabled { opacity: 0.5; cursor: default; }
-button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 
 .context-menu {
   position: fixed; z-index: 200; min-width: 160px; padding: 4px;
@@ -1762,7 +1760,7 @@ button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 .context-menu-item {
   text-align: left; padding: 6px 10px; border-radius: 4px; background: transparent; cursor: pointer;
 }
-.context-menu-item:hover, .context-menu-item:focus-visible { background: var(--bg-hover); outline: none; }
+.context-menu-item:hover, .context-menu-item:focus-visible { background: var(--bg-hover); }
 .context-menu-item.danger { color: var(--danger); }
 
 .toast {

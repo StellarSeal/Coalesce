@@ -62,6 +62,7 @@ import { ActivityView } from "./views/ActivityView";
 import { KnowledgeView } from "./views/KnowledgeView";
 import { FilesSftpView } from "./views/FilesSftpView";
 import { TasksView } from "./views/TasksView";
+import { ConnectionsView } from "./views/ConnectionsView";
 import type { AppViewId } from "./lib/navigation";
 
 /** Read-only side pane used when two sessions are tiled side-by-side. */
@@ -717,6 +718,9 @@ export default function App() {
   };
 
   const allPendingApprovals = Object.values(liveState.approvals).flat();
+  const hasModalOpen = Boolean(
+    showSetupModal || showDocsModal || showSettings || showWizard || showAgentCheck || booting
+  );
 
   return (
     <>
@@ -730,34 +734,42 @@ export default function App() {
         runningCount={busy.size}
         pendingApprovalCount={allPendingApprovals.length}
         onOpenSettings={() => setShowSettings(true)}
+        shortcutsDisabled={hasModalOpen}
         inert={booting && !bootExiting}
       >
-        {activeView === "agent" ? (
-          <div style={{ display: "flex", flex: 1, minHeight: 0, minWidth: 0 }}>
-            <Sidebar
-              servers={servers}
-              activeServer={activeServer}
-              onSelectServer={setActiveServer}
-              onAddPanel={handleAddPanel}
-              sessions={sessions}
-              activeSession={activeSession}
-              onSelectSession={setActiveSession}
-              onCreateSession={handleCreateSession}
-              onDeleteSessions={handleDeleteSessions}
-              onRenameSession={(id, title) => handleUpdateSession(id, { title })}
-              onPinSession={(id, pinned) => handleUpdateSession(id, { pinned })}
-              onOpenDocs={() => setShowDocsModal(true)}
-              onOpenSetup={() => setShowSetupModal(true)}
-              onOpenSettings={() => setShowSettings(true)}
-            />
+        <div
+          style={{
+            display: activeView === "agent" ? "flex" : "none",
+            flex: 1,
+            minHeight: 0,
+            minWidth: 0,
+          }}
+        >
+          <Sidebar
+            servers={servers}
+            activeServer={activeServer}
+            onSelectServer={setActiveServer}
+            onAddPanel={handleAddPanel}
+            sessions={sessions}
+            activeSession={activeSession}
+            onSelectSession={setActiveSession}
+            onCreateSession={handleCreateSession}
+            onDeleteSessions={handleDeleteSessions}
+            onRenameSession={(id, title) => handleUpdateSession(id, { title })}
+            onPinSession={(id, pinned) => handleUpdateSession(id, { pinned })}
+            onOpenDocs={() => setShowDocsModal(true)}
+            onOpenSetup={() => setShowSetupModal(true)}
+            onOpenSettings={() => setShowSettings(true)}
+          />
 
-            <div className="main-stage" style={{ flex: 1, minWidth: 0 }}>
-              <ApprovalInboxBanner
-                approvals={allPendingApprovals}
-                serverName={activeServer?.name ?? null}
-                onApprove={handleGrantApproval}
-                onDeny={handleDenyApproval}
-              />
+          <div className="main-stage" style={{ flex: 1, minWidth: 0 }}>
+            <ApprovalInboxBanner
+              approvals={allPendingApprovals}
+              servers={servers}
+              sessions={sessions}
+              onApprove={handleGrantApproval}
+              onDeny={handleDenyApproval}
+            />
 
               <header className="stage-header">
                 <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -934,9 +946,10 @@ export default function App() {
             setAgentEvents([]);
           }}
         />
-            </div>
           </div>
-        ) : activeView === "overview" ? (
+        </div>
+
+        {activeView === "overview" ? (
           <OverviewView
             server={activeServer}
             daemonOnline={daemonOnline}
@@ -955,27 +968,16 @@ export default function App() {
           <KnowledgeView server={activeServer} />
         ) : activeView === "files" ? (
           <FilesSftpView
+            key={activeServer?.uuid ?? "none"}
             server={activeServer}
             onOpenDocs={() => setShowDocsModal(true)}
             onOpenSetup={() => setShowSetupModal(true)}
           />
         ) : activeView === "tasks" ? (
           <TasksView server={activeServer} />
-        ) : (
-          <div className="shell-view-scroll">
-            <div className="shell-view-header">
-              <div>
-                <h1 className="shell-view-title">{activeView}</h1>
-                <p className="shell-view-subtitle">
-                  {activeServer ? activeServer.name : "Select a server to inspect operational data"}
-                </p>
-              </div>
-              <button type="button" className="btn-primary" onClick={() => setActiveView("agent")}>
-                Open Agent
-              </button>
-            </div>
-          </div>
-        )}
+        ) : activeView === "connections" ? (
+          <ConnectionsView onAddPanel={() => setShowWizard(true)} />
+        ) : null}
       </AppShell>
 
       {showSetupModal && activeServer && (
