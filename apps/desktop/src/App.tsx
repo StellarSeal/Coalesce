@@ -1,5 +1,14 @@
 import { lazy, memo, Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
-import type { ServerProfile, ChatSession, ChatMessage, AgentCliInfo, AgentCurrent } from "@coalesce/shared";
+import {
+  detectKnowledgeFetchIntent,
+  type ServerProfile,
+  type ChatSession,
+  type ChatMessage,
+  type AgentCliInfo,
+  type AgentCurrent,
+  type KnowledgeOrchestratorConfig,
+  type KnowledgeOrchestratorStatus,
+} from "@coalesce/shared";
 import {
   listServers,
   upsertServer,
@@ -28,6 +37,9 @@ import {
   panelSlug,
   updateSession,
   getContextSettings,
+  getKnowledgeOrchestratorConfig,
+  saveKnowledgeOrchestratorConfig,
+  runDiscoverySwarm,
   type AgentEventPayload,
   type WorkspaceInfo,
 } from "./lib/ipc";
@@ -69,6 +81,9 @@ const SetupModal = lazy(() =>
 );
 const DocsViewerModal = lazy(() =>
   import("./components/DocsViewerModal").then((m) => ({ default: m.DocsViewerModal }))
+);
+const KnowledgeFetchModal = lazy(() =>
+  import("./components/KnowledgeFetchModal").then((m) => ({ default: m.KnowledgeFetchModal }))
 );
 const OverviewView = lazy(() =>
   import("./views/OverviewView").then((m) => ({ default: m.OverviewView }))
@@ -165,6 +180,14 @@ export default function App() {
   const [contextLimit, setContextLimit] = useState(128000);
   const [toast, setToast] = useState<string | null>(null);
   const clearToast = useCallback(() => setToast(null), []);
+  const [pendingKnowledgeFetch, setPendingKnowledgeFetch] = useState<{
+    content: string;
+    planMode: boolean;
+    reason: string;
+    shards: string[];
+    status: KnowledgeOrchestratorStatus;
+  } | null>(null);
+  const [knowledgeFetchBusy, setKnowledgeFetchBusy] = useState(false);
   const fail = useCallback(
     (what: string, err: unknown) =>
       setToast(`${what}: ${err instanceof Error ? err.message : String(err)}`),
@@ -699,7 +722,38 @@ export default function App() {
     }
   };
 
-  const handleSendMessage = useCallback(async (content: string, planMode = false): Promise<boolean> => {
+  const handleSendMessage = useCallback(async (content: string, planMode = false, bypassOrchestrator = false): Promise<boolean> => {
+    const targetServer = activeServerRef.current;
+    if (!bypassOrchestrator && targetServer) {
+      const detection = detectKnowledgeFetchIntent(content);
+      if (detection.detected) {
+        try {
+          const status = await getKnowledgeOrchestratorConfig();
+          if (status.config.harnessId && status.config.model && status.config.autoRoute) {
+            setToast(`Running knowledge discovery via ${status.config.harnessId} (${status.config.model})...`);
+            const res = await runDiscoverySwarm(targetServer.uuid, {
+              shards: detection.suggestedShards,
+              harnessId: status.config.harnessId,
+              model: status.config.model,
+            });
+            setToast(`Discovery swarm created ${res.createdDocIds.length} candidate doc(s).`);
+            setActiveView("knowledge");
+            return true;
+          }
+          setPendingKnowledgeFetch({
+            content,
+            planMode,
+            reason: detection.reason,
+            shards: detection.suggestedShards,
+            status,
+          });
+          return false;
+        } catch (err) {
+          fail("Knowledge orchestrator check failed", err);
+          return false;
+        }
+      }
+    }
     if (needsGlobalModel(currentSessionRef.current, agentSelRef.current)) {
       fail("Select a model before sending", new Error("Choose an explicit model or use Check agents to inspect configured models."));
       return false;
@@ -1103,6 +1157,41 @@ export default function App() {
 
         {showSettings && (
           <SettingsModal onClose={() => setShowSettings(false)} onContextSaved={(c) => setContextLimit(c.limit)} />
+        )}
+
+        {pendingKnowledgeFetch && activeServer && (
+          <KnowledgeFetchModal
+            serverName={activeServer.name}
+            reason={pendingKnowledgeFetch.reason}
+            promptText={pendingKnowledgeFetch.content}
+            detectedShards={pendingKnowledgeFetch.shards}
+            status={pendingKnowledgeFetch.status}
+            busy={knowledgeFetchBusy}
+            onCancel={() => setPendingKnowledgeFetch(null)}
+            onSendInChat={() => {
+              const p = pendingKnowledgeFetch;
+              setPendingKnowledgeFetch(null);
+              void handleSendMessage(p.content, p.planMode, true);
+            }}
+            onSaveAndRun={async (cfg: KnowledgeOrchestratorConfig, shards: string[]) => {
+              setKnowledgeFetchBusy(true);
+              try {
+                const saved = await saveKnowledgeOrchestratorConfig(cfg);
+                const res = await runDiscoverySwarm(activeServer.uuid, {
+                  shards,
+                  harnessId: saved.harnessId,
+                  model: saved.model,
+                });
+                setPendingKnowledgeFetch(null);
+                setToast(`Discovery swarm created ${res.createdDocIds.length} candidate doc(s).`);
+                setActiveView("knowledge");
+              } catch (err) {
+                fail("Knowledge fetch failed", err);
+              } finally {
+                setKnowledgeFetchBusy(false);
+              }
+            }}
+          />
         )}
       </Suspense>
 

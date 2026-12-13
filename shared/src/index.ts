@@ -379,3 +379,78 @@ export interface SwarmAuditReport {
   warnings: string[];
   duplicatePaths: string[][];
 }
+
+// --- Knowledge-fetch orchestration & low-cost worker routing ---
+
+export interface KnowledgeOrchestratorConfig {
+  harnessId: string | null;
+  model: string | null;
+  autoRoute: boolean;
+}
+
+export interface LowCostModelCandidate {
+  harnessId: string;
+  harnessName: string;
+  model: string;
+  tier: "low-cost" | "standard";
+  reason: string;
+}
+
+export interface KnowledgeFetchDetection {
+  detected: boolean;
+  confidence: "high" | "medium" | "none";
+  reason: string;
+  suggestedShards: string[];
+}
+
+export interface KnowledgeOrchestratorStatus {
+  config: KnowledgeOrchestratorConfig;
+  harnesses: HarnessInfo[];
+  modelsByHarness: Record<string, string[]>;
+  suggestions: LowCostModelCandidate[];
+}
+
+const ALL_DISCOVERY_SHARDS = ["overview", "plugins", "configs", "economy", "items", "raids", "roadmap"];
+
+const KNOWLEDGE_HIGH_RE =
+  /\b(?:fetch|gather|build|update|populate|refresh|index|crawl|sync|generate|collect)\b.{0,32}\b(?:knowledge(?:\s*(?:bank|base|docs?))?|wiki|server\s*docs?)\b/i;
+const DISCOVERY_HIGH_RE =
+  /\b(?:run\s+(?:a\s+)?discovery(?:\s+swarm)?|discovery\s+swarm|discover\s+(?:the\s+|this\s+)?server|scan\s+all\s+(?:plugins|configs))\b/i;
+const CATALOG_MED_RE =
+  /\b(?:catalog|inventory|audit\s+and\s+document)\b.{0,28}\b(?:plugins?|configs?|economy|items?|raids?|bosses|server)\b/i;
+
+const SHARD_KEYWORDS: Array<[string, RegExp]> = [
+  ["overview", /\b(?:overview|version|runtime|limits?|egg)\b/i],
+  ["plugins", /\b(?:plugins?|deps?|dependencies)\b/i],
+  ["configs", /\b(?:configs?|configuration|properties|yaml|yml)\b/i],
+  ["economy", /\b(?:economy|shops?|auction|tax(?:es)?|currenc(?:y|ies))\b/i],
+  ["items", /\b(?:items?|crates?|progression|tiers?)\b/i],
+  ["raids", /\b(?:raids?|boss(?:es)?|dungeons?|events?)\b/i],
+  ["roadmap", /\b(?:roadmap|risks?|debt|anomalies)\b/i],
+];
+
+/** Detect whether a prompt requests a knowledge-fetch / server-discovery run. */
+export function detectKnowledgeFetchIntent(text: string): KnowledgeFetchDetection {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { detected: false, confidence: "none", reason: "", suggestedShards: [] };
+  }
+  let confidence: KnowledgeFetchDetection["confidence"] = "none";
+  let reason = "";
+  if (DISCOVERY_HIGH_RE.test(trimmed)) {
+    confidence = "high";
+    reason = "Detected server discovery swarm request";
+  } else if (KNOWLEDGE_HIGH_RE.test(trimmed)) {
+    confidence = "high";
+    reason = "Detected knowledge bank fetch/update request";
+  } else if (CATALOG_MED_RE.test(trimmed)) {
+    confidence = "medium";
+    reason = "Detected server cataloging request";
+  }
+  if (confidence === "none") {
+    return { detected: false, confidence: "none", reason: "", suggestedShards: [] };
+  }
+  const matched = SHARD_KEYWORDS.filter(([, re]) => re.test(trimmed)).map(([id]) => id);
+  const suggestedShards = matched.length > 0 ? matched : [...ALL_DISCOVERY_SHARDS];
+  return { detected: true, confidence, reason, suggestedShards };
+}

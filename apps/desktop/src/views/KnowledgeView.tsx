@@ -1,17 +1,32 @@
 // Knowledge Bank view: FTS5 search, status filters, document reader, claim review, and discovery swarm trigger.
 
-import { useEffect, useState } from "react";
-import type { KnowledgeClaim, KnowledgeDocument, KnowledgeSearchHit, KnowledgeStatus, ServerProfile, SwarmAuditReport } from "@coalesce/shared";
+import { lazy, Suspense, useEffect, useState } from "react";
+import type {
+  KnowledgeClaim,
+  KnowledgeDocument,
+  KnowledgeOrchestratorConfig,
+  KnowledgeOrchestratorStatus,
+  KnowledgeSearchHit,
+  KnowledgeStatus,
+  ServerProfile,
+  SwarmAuditReport,
+} from "@coalesce/shared";
 import {
   approveSwarm,
   auditSwarm,
+  getKnowledgeOrchestratorConfig,
   listKnowledgeClaims,
   listKnowledgeDocs,
   reviewKnowledgeClaim,
   runDiscoverySwarm,
+  saveKnowledgeOrchestratorConfig,
   searchKnowledgeDocs,
   transitionKnowledgeDoc,
 } from "../lib/ipc";
+
+const KnowledgeFetchModal = lazy(() =>
+  import("../components/KnowledgeFetchModal").then((m) => ({ default: m.KnowledgeFetchModal }))
+);
 
 const STATUS_TABS: ("all" | KnowledgeStatus)[] = ["all", "published", "reviewed", "candidate"];
 
@@ -31,6 +46,8 @@ export function KnowledgeView({
   const [audit, setAudit] = useState<SwarmAuditReport | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [workerStatus, setWorkerStatus] = useState<KnowledgeOrchestratorStatus | null>(null);
+  const [showWorkerModal, setShowWorkerModal] = useState(false);
 
   const loadDocs = async () => {
     if (!server) return;
@@ -50,6 +67,11 @@ export function KnowledgeView({
     void loadDocs().catch((e) => setMessage(String(e instanceof Error ? e.message : e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [server?.uuid, statusTab]);
+
+  useEffect(() => {
+    if (initialDocs) return;
+    void getKnowledgeOrchestratorConfig().then(setWorkerStatus).catch(() => {});
+  }, [initialDocs]);
 
   useEffect(() => {
     if (!server || !selected) {
@@ -85,11 +107,15 @@ export function KnowledgeView({
     }
   };
 
-  const handleSwarm = async () => {
+  const executeSwarm = async (cfg: KnowledgeOrchestratorConfig, shards?: string[]) => {
     setBusy(true);
     setMessage(null);
     try {
-      const res = await runDiscoverySwarm(server.uuid);
+      const res = await runDiscoverySwarm(server.uuid, {
+        shards,
+        harnessId: cfg.harnessId,
+        model: cfg.model,
+      });
       setMessage(`Discovery swarm created ${res.createdDocIds.length} candidate docs.`);
       setStatusTab("candidate");
       await loadDocs();
@@ -98,6 +124,28 @@ export function KnowledgeView({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleOpenWorkerModal = async () => {
+    setBusy(true);
+    try {
+      const fresh = await getKnowledgeOrchestratorConfig();
+      setWorkerStatus(fresh);
+      setShowWorkerModal(true);
+    } catch (e) {
+      setMessage(String(e instanceof Error ? e.message : e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSwarm = async () => {
+    const cfg = workerStatus?.config;
+    if (!cfg?.harnessId || !cfg?.model) {
+      await handleOpenWorkerModal();
+      return;
+    }
+    await executeSwarm(cfg);
   };
 
   const handleAudit = async () => {
@@ -129,7 +177,15 @@ export function KnowledgeView({
           <h1 className="shell-view-title">Knowledge Bank</h1>
           <p className="shell-view-subtitle">{server.name} · FTS5 search, provenance claims, and candidate review</p>
         </div>
-        <div style={{ display: "flex", gap: "var(--s-2)" }}>
+        <div style={{ display: "flex", gap: "var(--s-2)", alignItems: "center", flexWrap: "wrap" }}>
+          <span className="status-pill" title="Knowledge-fetch worker harness and model">
+            {workerStatus?.config.harnessId && workerStatus.config.model
+              ? `Worker: ${workerStatus.config.harnessId} · ${workerStatus.config.model}`
+              : "Worker: Not configured"}
+          </span>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void handleOpenWorkerModal()}>
+            Configure
+          </button>
           <button type="button" className="btn-secondary" disabled={busy} onClick={() => void handleAudit()}>
             Audit candidates
           </button>
@@ -330,6 +386,28 @@ export function KnowledgeView({
             </div>
           )}
         </div>
+      )}
+
+      {showWorkerModal && workerStatus && (
+        <Suspense fallback={null}>
+          <KnowledgeFetchModal
+            serverName={server.name}
+            detectedShards={["overview", "plugins", "configs", "economy", "items", "raids", "roadmap"]}
+            status={workerStatus}
+            busy={busy}
+            onCancel={() => setShowWorkerModal(false)}
+            onSaveAndRun={async (cfg, shards) => {
+              try {
+                const saved = await saveKnowledgeOrchestratorConfig(cfg);
+                setWorkerStatus((prev) => (prev ? { ...prev, config: saved } : prev));
+                setShowWorkerModal(false);
+                await executeSwarm(saved, shards);
+              } catch (e) {
+                setMessage(String(e instanceof Error ? e.message : e));
+              }
+            }}
+          />
+        </Suspense>
       )}
     </div>
   );

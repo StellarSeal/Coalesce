@@ -43,6 +43,13 @@ import {
 } from "../orchestrator/scheduler";
 import { DISCOVERY_SHARDS, runDiscoverySwarm, type DiscoveryShardId } from "../swarm/discovery";
 import { approveSwarmBatch, auditSwarmCandidates, rejectSwarmBatch } from "../swarm/audit";
+import {
+  createHarnessDiscoveryRunner,
+  getKnowledgeOrchestratorConfig,
+  setKnowledgeOrchestratorConfig,
+  suggestLowCostModels,
+} from "../orchestrator/knowledge-router";
+import { detectKnowledgeFetchIntent } from "@coalesce/shared";
 import { buildAgentContext, providerStatus, checkProviderConnection } from "../agent";
 import { buildSessionSystemPrompt } from "../session/index";
 import { buildCliContextPrefix } from "../agent/policy";
@@ -1111,6 +1118,66 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
             : new Response(null, { status: 404 });
         },
       },
+      "/orchestrator/knowledge-config": {
+        GET: async () => {
+          const config = getKnowledgeOrchestratorConfig(deps.db);
+          const harnesses = await probeHarnesses();
+          const modelsByHarness: Record<string, string[]> = {};
+          await Promise.all(
+            harnesses
+              .filter((h) => h.installed && h.verified && h.readiness === "ready")
+              .map(async (h) => {
+                try {
+                  modelsByHarness[h.id] = await listAgentModels(h.id);
+                } catch {
+                  modelsByHarness[h.id] = [];
+                }
+              })
+          );
+          const suggestions = suggestLowCostModels(harnesses, modelsByHarness);
+          return json({ data: { config, harnesses, modelsByHarness, suggestions } });
+        },
+        PUT: async (req) => {
+          const body = (await req.json().catch(() => null)) as {
+            harnessId?: unknown;
+            model?: unknown;
+            autoRoute?: unknown;
+          } | null;
+          if (!body || typeof body !== "object") {
+            return json({ error: "json body required" }, 400);
+          }
+          if (body.harnessId !== undefined && body.harnessId !== null && typeof body.harnessId !== "string") {
+            return json({ error: "harnessId must be string or null" }, 400);
+          }
+          if (body.model !== undefined && body.model !== null && typeof body.model !== "string") {
+            return json({ error: "model must be string or null" }, 400);
+          }
+          if (body.autoRoute !== undefined && typeof body.autoRoute !== "boolean") {
+            return json({ error: "autoRoute must be boolean" }, 400);
+          }
+          const saved = setKnowledgeOrchestratorConfig(deps.db, {
+            harnessId: typeof body.harnessId === "string" ? body.harnessId : null,
+            model: typeof body.model === "string" ? body.model : null,
+            autoRoute: body.autoRoute === true,
+          });
+          return json({ data: saved });
+        },
+      },
+      "/orchestrator/detect-knowledge-fetch": {
+        POST: async (req) => {
+          const body = (await req.json().catch(() => null)) as { text?: unknown } | null;
+          const text = typeof body?.text === "string" ? body.text : "";
+          const detection = detectKnowledgeFetchIntent(text);
+          const cfg = getKnowledgeOrchestratorConfig(deps.db);
+          return json({
+            data: {
+              detection,
+              configured: Boolean(cfg.harnessId && cfg.model),
+              config: cfg,
+            },
+          });
+        },
+      },
       "/servers/:uuid/swarm/discover": {
         POST: async (req) => {
           const profile = getServer(deps.db, req.params.uuid);
@@ -1119,6 +1186,9 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const body = (await req.json().catch(() => null)) as {
             shards?: unknown;
             harnessId?: unknown;
+            model?: unknown;
+            dryRun?: unknown;
+            useLiveHarness?: unknown;
             maxConcurrency?: unknown;
             maxDurationMs?: unknown;
             maxOutputChars?: unknown;
@@ -1126,22 +1196,45 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const shards = Array.isArray(body?.shards)
             ? (body.shards.filter((s): s is DiscoveryShardId => typeof s === "string"))
             : DISCOVERY_SHARDS.map((s) => s.id);
+          const savedCfg = getKnowledgeOrchestratorConfig(deps.db);
+          const effectiveHarnessId =
+            typeof body?.harnessId === "string" && body.harnessId.trim()
+              ? body.harnessId.trim()
+              : savedCfg.harnessId;
+          const effectiveModel =
+            typeof body?.model === "string" && body.model.trim()
+              ? body.model.trim()
+              : savedCfg.model;
+          const adapter = effectiveHarnessId ? getHarness(effectiveHarnessId) : null;
+          const useLive =
+            body?.dryRun !== true &&
+            body?.useLiveHarness !== false &&
+            Boolean(effectiveHarnessId && effectiveModel && adapter?.runTurn);
           try {
             const report = await runDiscoverySwarm(deps.db, {
               serverUuid: profile.uuid,
               serverId: profile.serverId || profile.uuid,
               workspacePath: ws?.path,
               shards,
-              harnessId: typeof body?.harnessId === "string" ? body.harnessId : null,
+              harnessId: effectiveHarnessId ?? null,
               budget: {
                 maxConcurrency: typeof body?.maxConcurrency === "number" ? body.maxConcurrency : undefined,
                 maxDurationMs: typeof body?.maxDurationMs === "number" ? body.maxDurationMs : undefined,
                 maxOutputChars: typeof body?.maxOutputChars === "number" ? body.maxOutputChars : undefined,
               },
-              runner: async (shard) => ({
-                title: shard.title,
-                content: `# ${shard.title}\n\n- [inferred] Pending live harness discovery for shard \`${shard.id}\`.`,
-              }),
+              runner: useLive
+                ? createHarnessDiscoveryRunner({
+                    db: deps.db,
+                    server: profile,
+                    harnessId: effectiveHarnessId!,
+                    model: effectiveModel,
+                    ipcPort: config.ipcPort,
+                    workspacePath: ws?.path,
+                  })
+                : async (shard) => ({
+                    title: shard.title,
+                    content: `# ${shard.title}\n\n- [inferred] Pending live harness discovery for shard \`${shard.id}\`.`,
+                  }),
             });
             return json({ data: report }, 201);
           } catch (e) {

@@ -14,6 +14,8 @@ import type {
   KnowledgeClassification,
   KnowledgeDocument,
   KnowledgeFormat,
+  KnowledgeOrchestratorConfig,
+  KnowledgeOrchestratorStatus,
   KnowledgeScope,
   KnowledgeSearchHit,
   KnowledgeStatus,
@@ -820,15 +822,31 @@ export async function deleteScheduledTask(id: string): Promise<void> {
   await req(`/scheduler/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+export async function getKnowledgeOrchestratorConfig(): Promise<KnowledgeOrchestratorStatus> {
+  const res = await req<{ data: KnowledgeOrchestratorStatus }>("/orchestrator/knowledge-config");
+  return res.data;
+}
+
+export async function saveKnowledgeOrchestratorConfig(
+  cfg: KnowledgeOrchestratorConfig
+): Promise<KnowledgeOrchestratorConfig> {
+  const res = await req<{ data: KnowledgeOrchestratorConfig }>("/orchestrator/knowledge-config", {
+    method: "PUT",
+    body: JSON.stringify(cfg),
+  });
+  return res.data;
+}
+
 export async function runDiscoverySwarm(
   serverUuid: string,
-  shards?: string[]
+  opts?: string[] | { shards?: string[]; harnessId?: string | null; model?: string | null }
 ): Promise<{ jobId: string; sourceRef: string; status: string; createdDocIds: string[] }> {
+  const body = Array.isArray(opts) ? { shards: opts } : (opts ?? {});
   const res = await req<{
     data: { jobId: string; sourceRef: string; status: string; createdDocIds: string[] };
   }>(`/servers/${encodeURIComponent(serverUuid)}/swarm/discover`, {
     method: "POST",
-    body: JSON.stringify({ shards }),
+    body: JSON.stringify(body),
   });
   return res.data;
 }
