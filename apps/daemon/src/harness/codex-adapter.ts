@@ -1,9 +1,13 @@
 // Codex CLI harness adapter (verified against codex-cli 0.177.3).
-// Uses `exec --json --sandbox read-only --skip-git-repo-check -` (and `exec resume <id>`)
-// with JSONL event parsing and strict env scrubbing.
+// Prefers external `codex-acp` ACP bridge when available, automatically falling
+// back to `codex exec --json` with JSONL parsing and strict env scrubbing.
 
 import type { HarnessCapabilities, HarnessInfo } from "@coalesce/shared";
 import { detectAgents, killTree, resolveCmd, scrubCoalesceEnv, type CliStreamEvent } from "../agent/detect";
+import { findMcpExe } from "../agent/boundary";
+import { logger } from "../log";
+import { isAcpDisabled, resolveCodexAcpCmd, runAcpTurn } from "./acp-adapters";
+import type { AcpPermissionHandler } from "./acp-client";
 import type { HarnessAdapter, HarnessTurnRequest, HarnessTurnResult } from "./types";
 
 export interface ParsedCodexLine {
@@ -92,31 +96,66 @@ const CODEX_CAPABILITIES: HarnessCapabilities = {
 
 export function createCodexHarnessAdapter(opts?: {
   resolveExecutable?: () => string | null;
+  resolveAcpExecutable?: () => string | null;
+  acpArgs?: string[];
+  findMcp?: () => string | null;
+  permissionHandler?: AcpPermissionHandler;
 }): HarnessAdapter {
   const resolveExe = opts?.resolveExecutable ?? (() => resolveCmd("codex"));
+  const resolveAcpExe = opts?.resolveAcpExecutable ?? resolveCodexAcpCmd;
+  const acpArgs = opts?.acpArgs ?? [];
+  const findMcp = opts?.findMcp ?? findMcpExe;
+  const hasAcp = () => !isAcpDisabled() && Boolean(resolveAcpExe());
 
   return {
     id: "codex",
     name: "Codex",
-    transport: "cli-stream",
+    get transport() {
+      return hasAcp() ? "acp" : "cli-stream";
+    },
     verified: true,
-    capabilities: { ...CODEX_CAPABILITIES },
+    get capabilities() {
+      return { ...CODEX_CAPABILITIES, acp: hasAcp() };
+    },
     async probe(): Promise<HarnessInfo> {
       const detected = (await detectAgents()).find((a) => a.id === "codex");
-      const installed = detected?.installed === true;
+      const acpExe = isAcpDisabled() ? null : resolveAcpExe();
+      const installed = detected?.installed === true || Boolean(acpExe);
       return {
         id: "codex",
         name: "Codex",
-        transport: "cli-stream",
+        transport: acpExe ? "acp" : "cli-stream",
         installed,
         verified: true,
         readiness: installed ? "ready" : "missing",
         version: detected?.version ?? null,
-        path: detected?.path ?? null,
-        capabilities: { ...CODEX_CAPABILITIES },
+        path: acpExe ?? detected?.path ?? null,
+        capabilities: { ...CODEX_CAPABILITIES, acp: Boolean(acpExe) },
       };
     },
     async runTurn(req: HarnessTurnRequest): Promise<HarnessTurnResult> {
+      if (!isAcpDisabled()) {
+        const acpExe = resolveAcpExe();
+        if (acpExe) {
+          const outcome = await runAcpTurn({
+            command: acpExe,
+            args: acpArgs,
+            req,
+            env: { ...(req.env ?? {}) },
+            findMcp,
+            permissionHandler: opts?.permissionHandler,
+          });
+          if (outcome.ok) return outcome.result;
+          if (!outcome.handshakeComplete && !req.signal?.aborted) {
+            logger.warn("codex acp unavailable; falling back to codex cli-stream", {
+              reason: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+            });
+          } else {
+            throw outcome.error;
+          }
+        }
+      }
+
       const exe = resolveExe();
       if (!exe) throw new Error("codex executable not found");
 

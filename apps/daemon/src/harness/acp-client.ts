@@ -80,7 +80,12 @@ function allowOutcome(options?: AcpPermissionOption[]): AcpPermissionOutcome {
 
 function extractChunkText(update: Record<string, unknown>): string {
   const content = update.content;
-  if (content && typeof content === "object" && !Array.isArray(content)) {
+  if (Array.isArray(content)) {
+    return content
+      .map((c) => (c && typeof c === "object" && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : ""))
+      .join("");
+  }
+  if (content && typeof content === "object") {
     const text = (content as { text?: unknown }).text;
     if (typeof text === "string") return text;
   }

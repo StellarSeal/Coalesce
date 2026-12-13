@@ -140,9 +140,9 @@ function classifyRisk(name: string, requiresApproval: boolean): CapabilityRisk {
   return "read";
 }
 
-/** Strip MCP server prefixes (`coalesce__` / `coalesce_`) so CLI and native names resolve identically. */
+/** Strip MCP server prefixes (`mcp__coalesce__` / `coalesce__` / `coalesce_` / `coalesce/` / `coalesce:`) so CLI and native names resolve identically. */
 export function normalizeCapabilityName(name: string): string {
-  return name.trim().replace(/^coalesce(?:__|_)([a-z0-9_]+)$/i, "$1");
+  return name.trim().replace(/^(?:mcp__)?coalesce(?:__|_|\/|:)([a-z0-9_]+)$/i, "$1");
 }
 
 function buildRegistry(): {

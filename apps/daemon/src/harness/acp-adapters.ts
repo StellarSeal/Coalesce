@@ -1,6 +1,8 @@
-// ACP-capable harness adapters for Goose and OpenCode with automatic legacy CLI fallback.
-// Set COALESCE_DISABLE_ACP=1 to force the legacy CLI path.
+// Shared ACP-turn helper and ACP-capable harness adapters (Goose, OpenCode, Antigravity,
+// plus optional codex-acp / claude-agent-acp bridges) with automatic CLI fallback.
+// Set COALESCE_DISABLE_ACP=1 to force the non-ACP CLI path.
 
+import { existsSync } from "node:fs";
 import type { HarnessCapabilities, HarnessInfo } from "@coalesce/shared";
 import { detectAgents, listAgentModels, resolveCmd, runCliAgent, type AgentCliDef } from "../agent/detect";
 import { backendSessionExists, deleteBackendSession, gooseAcpDelete, resolveRef } from "../agent/cli-session";
@@ -22,9 +24,29 @@ export interface AcpAdapterConfig {
   findMcp?: () => string | null;
 }
 
-const isAcpDisabled = (): boolean => process.env.COALESCE_DISABLE_ACP === "1";
+export const isAcpDisabled = (): boolean => process.env.COALESCE_DISABLE_ACP === "1";
 
-function buildMcpServers(
+function resolveEnvOverride(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return existsSync(trimmed) ? trimmed : resolveCmd(trimmed);
+}
+
+/** Resolve external `codex-acp` bridge binary (or COALESCE_CODEX_ACP_CMD override). */
+export function resolveCodexAcpCmd(): string | null {
+  return resolveEnvOverride(process.env.COALESCE_CODEX_ACP_CMD) ?? resolveCmd("codex-acp");
+}
+
+/** Resolve external `claude-agent-acp` / `claude-code-acp` bridge binary (or COALESCE_CLAUDE_ACP_CMD override). */
+export function resolveClaudeAcpCmd(): string | null {
+  return (
+    resolveEnvOverride(process.env.COALESCE_CLAUDE_ACP_CMD) ??
+    resolveCmd("claude-agent-acp") ??
+    resolveCmd("claude-code-acp")
+  );
+}
+
+export function buildMcpServers(
   env: Record<string, string> | undefined,
   findMcp: () => string | null
 ): AcpMcpServerConfig[] {
@@ -34,6 +56,62 @@ function buildMcpServers(
     .filter(([k]) => k.startsWith("COALESCE_"))
     .map(([name, value]) => ({ name, value }));
   return [{ name: "coalesce", command: mcpExe, args: [], env: forwarded }];
+}
+
+export type RunAcpTurnOutcome =
+  | { ok: true; result: HarnessTurnResult }
+  | { ok: false; handshakeComplete: boolean; error: unknown };
+
+/** Execute one ACP stdio turn with session resume fallback and guaranteed child cleanup. */
+export async function runAcpTurn(opts: {
+  command: string;
+  args: string[];
+  req: HarnessTurnRequest;
+  env: Record<string, string>;
+  findMcp: () => string | null;
+  permissionHandler?: AcpPermissionHandler;
+}): Promise<RunAcpTurnOutcome> {
+  const { command, args, req, env, findMcp, permissionHandler } = opts;
+  const mcpServers = buildMcpServers(env, findMcp);
+  const cwd = req.cwd ?? process.cwd();
+
+  const client = new AcpClient({
+    command,
+    args,
+    cwd,
+    env,
+    permissionHandler: req.permissionHandler ?? permissionHandler,
+    defaultTimeoutMs: req.timeoutMs,
+  });
+
+  let sessionId: string | null = req.sessionRef ?? null;
+  let handshakeComplete = false;
+  try {
+    await client.initialize();
+    if (sessionId) {
+      try {
+        await client.loadSession({ sessionId, cwd, mcpServers });
+      } catch {
+        sessionId = (await client.newSession({ cwd, mcpServers })).sessionId;
+      }
+    } else {
+      sessionId = (await client.newSession({ cwd, mcpServers })).sessionId;
+    }
+    if (req.model) {
+      await client.setModel(sessionId, req.model).catch(() => {});
+    }
+    handshakeComplete = true;
+    const { reply } = await client.prompt(sessionId, req.prompt, {
+      onEvent: req.onEvent,
+      signal: req.signal,
+      timeoutMs: req.timeoutMs,
+    });
+    return { ok: true, result: { reply, sessionRef: sessionId } };
+  } catch (error) {
+    return { ok: false, handshakeComplete, error };
+  } finally {
+    await client.close();
+  }
 }
 
 export function createAcpHarnessAdapter(cfg: AcpAdapterConfig): HarnessAdapter {
@@ -112,49 +190,20 @@ export function createAcpHarnessAdapter(cfg: AcpAdapterConfig): HarnessAdapter {
       if (def.id === "opencode" && !env.OPENCODE_PERMISSION) {
         env.OPENCODE_PERMISSION = JSON.stringify(OPENCODE_DENY);
       }
-      const mcpServers = buildMcpServers(env, findMcp);
-      const cwd = req.cwd ?? process.cwd();
 
-      const client = new AcpClient({
+      const outcome = await runAcpTurn({
         command: exe,
         args: baseAcpArgs,
-        cwd,
+        req,
         env,
+        findMcp,
         permissionHandler: cfg.permissionHandler,
-        defaultTimeoutMs: req.timeoutMs,
       });
-
-      let sessionId: string | null = req.sessionRef ?? null;
-      let handshakeComplete = false;
-      try {
-        await client.initialize();
-        if (sessionId) {
-          try {
-            await client.loadSession({ sessionId, cwd, mcpServers });
-          } catch {
-            sessionId = (await client.newSession({ cwd, mcpServers })).sessionId;
-          }
-        } else {
-          sessionId = (await client.newSession({ cwd, mcpServers })).sessionId;
-        }
-        if (req.model) {
-          await client.setModel(sessionId, req.model).catch(() => {});
-        }
-        handshakeComplete = true;
-        const { reply } = await client.prompt(sessionId, req.prompt, {
-          onEvent: req.onEvent,
-          signal: req.signal,
-          timeoutMs: req.timeoutMs,
-        });
-        return { reply, sessionRef: sessionId };
-      } catch (e) {
-        if (!handshakeComplete && !req.signal?.aborted) {
-          return runFallback(e instanceof Error ? e.message : String(e));
-        }
-        throw e;
-      } finally {
-        await client.close();
+      if (outcome.ok) return outcome.result;
+      if (!outcome.handshakeComplete && !req.signal?.aborted) {
+        return runFallback(outcome.error instanceof Error ? outcome.error.message : String(outcome.error));
       }
+      throw outcome.error;
     },
     sessionExists: (ref: string, cwd?: string) => backendSessionExists(def.id, ref, cwd),
     resolveSessionRef: (sessionId: string, cwd?: string) => resolveRef(def.id, sessionId, cwd),

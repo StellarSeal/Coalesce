@@ -1,8 +1,13 @@
 // Claude Code harness adapter (verified against claude 2.1.345).
-// Uses `-p --output-format stream-json --verbose` over stdin with NDJSON parsing.
+// Prefers external `claude-agent-acp` / `claude-code-acp` ACP bridge when available,
+// automatically falling back to `-p --output-format stream-json --verbose` over stdin.
 
 import type { HarnessCapabilities, HarnessInfo } from "@coalesce/shared";
 import { detectAgents, killTree, resolveCmd, scrubCoalesceEnv, type CliStreamEvent } from "../agent/detect";
+import { findMcpExe } from "../agent/boundary";
+import { logger } from "../log";
+import { isAcpDisabled, resolveClaudeAcpCmd, runAcpTurn } from "./acp-adapters";
+import type { AcpPermissionHandler } from "./acp-client";
 import type { HarnessAdapter, HarnessTurnRequest, HarnessTurnResult } from "./types";
 
 export interface ParsedClaudeLine {
@@ -79,31 +84,66 @@ const CLAUDE_CAPABILITIES: HarnessCapabilities = {
 
 export function createClaudeHarnessAdapter(opts?: {
   resolveExecutable?: () => string | null;
+  resolveAcpExecutable?: () => string | null;
+  acpArgs?: string[];
+  findMcp?: () => string | null;
+  permissionHandler?: AcpPermissionHandler;
 }): HarnessAdapter {
   const resolveExe = opts?.resolveExecutable ?? (() => resolveCmd("claude"));
+  const resolveAcpExe = opts?.resolveAcpExecutable ?? resolveClaudeAcpCmd;
+  const acpArgs = opts?.acpArgs ?? [];
+  const findMcp = opts?.findMcp ?? findMcpExe;
+  const hasAcp = () => !isAcpDisabled() && Boolean(resolveAcpExe());
 
   return {
     id: "claude",
     name: "Claude Code",
-    transport: "cli-stream",
+    get transport() {
+      return hasAcp() ? "acp" : "cli-stream";
+    },
     verified: true,
-    capabilities: { ...CLAUDE_CAPABILITIES },
+    get capabilities() {
+      return { ...CLAUDE_CAPABILITIES, acp: hasAcp() };
+    },
     async probe(): Promise<HarnessInfo> {
       const detected = (await detectAgents()).find((a) => a.id === "claude");
-      const installed = detected?.installed === true;
+      const acpExe = isAcpDisabled() ? null : resolveAcpExe();
+      const installed = detected?.installed === true || Boolean(acpExe);
       return {
         id: "claude",
         name: "Claude Code",
-        transport: "cli-stream",
+        transport: acpExe ? "acp" : "cli-stream",
         installed,
         verified: true,
         readiness: installed ? "ready" : "missing",
         version: detected?.version ?? null,
-        path: detected?.path ?? null,
-        capabilities: { ...CLAUDE_CAPABILITIES },
+        path: acpExe ?? detected?.path ?? null,
+        capabilities: { ...CLAUDE_CAPABILITIES, acp: Boolean(acpExe) },
       };
     },
     async runTurn(req: HarnessTurnRequest): Promise<HarnessTurnResult> {
+      if (!isAcpDisabled()) {
+        const acpExe = resolveAcpExe();
+        if (acpExe) {
+          const outcome = await runAcpTurn({
+            command: acpExe,
+            args: acpArgs,
+            req,
+            env: { ...(req.env ?? {}) },
+            findMcp,
+            permissionHandler: opts?.permissionHandler,
+          });
+          if (outcome.ok) return outcome.result;
+          if (!outcome.handshakeComplete && !req.signal?.aborted) {
+            logger.warn("claude acp unavailable; falling back to claude cli-stream", {
+              reason: outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
+            });
+          } else {
+            throw outcome.error;
+          }
+        }
+      }
+
       const exe = resolveExe();
       if (!exe) throw new Error("claude executable not found");
 
