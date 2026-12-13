@@ -15,3 +15,17 @@ test("maintenance refreshes every component and checks sidecar locks before copy
   expect(wix).toContain('Id="REINSTALL" Value="ALL"');
   expect(wix).toContain('Installed AND NOT REMOVE');
 });
+
+test("NSIS finish launch and WiX launch avoid blocking RunAsUser freeze", () => {
+  const nsis = readFileSync(new URL("../src-tauri/installer/coalesce.nsi", import.meta.url), "utf8");
+  const runMain = nsis.slice(nsis.indexOf("Function RunMainBinary"), nsis.indexOf("; Uninstaller Pages"));
+  expect(runMain).toContain('SetOutPath "$INSTDIR"');
+  expect(runMain).toContain("Exec ");
+  expect(runMain).not.toContain("nsis_tauri_utils::RunAsUser");
+
+  const onSuccess = nsis.slice(nsis.indexOf("Function .onInstSuccess"), nsis.indexOf("Function un.onInit"));
+  expect(onSuccess).not.toContain("nsis_tauri_utils::RunAsUser");
+
+  const wix = readFileSync(new URL("../src-tauri/installer/coalesce.wxs", import.meta.url), "utf8");
+  expect(wix).toContain('Id="LaunchApplication" Impersonate="yes" FileKey="Path" ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait"');
+});

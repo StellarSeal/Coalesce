@@ -149,6 +149,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; Installer header image
 !if "${HEADERIMAGE}" != ""
   !define MUI_HEADERIMAGE_BITMAP "${HEADERIMAGE}"
+  !define MUI_HEADERIMAGE_RIGHT
 !endif
 
 ; Uninstaller header image
@@ -432,6 +433,8 @@ Var AppStartMenuFolder
 ; Don't auto jump to finish page after installation page,
 ; because the installation page has useful info that can be used debug any issues with the installer.
 !define MUI_FINISHPAGE_NOAUTOCLOSE
+!define MUI_FINISHPAGE_TITLE "Coalesce is Ready"
+!define MUI_FINISHPAGE_TEXT "Coalesce has been installed on your computer.$\r$\n$\r$\nClick Finish to close Setup and launch your local operations workspace."
 ; Use show readme button in the finish page as a button create a desktop shortcut
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
@@ -443,7 +446,12 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_FINISH
 
 Function RunMainBinary
-  nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+  SetOutPath "$INSTDIR"
+  !if "${INSTALLMODE}" == "currentUser"
+    Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
+  !else
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${MAINBINARYNAME}.exe"'
+  !endif
 FunctionEnd
 
 ; Uninstaller Pages
@@ -803,7 +811,12 @@ Function .onInstSuccess
     ${GetOptions} $CMDLINE "/R" $R0
     ${IfNot} ${Errors}
       ${GetOptions} $CMDLINE "/ARGS" $R0
-      nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
+      SetOutPath "$INSTDIR"
+      !if "${INSTALLMODE}" == "currentUser"
+        Exec '"$INSTDIR\${MAINBINARYNAME}.exe" $R0'
+      !else
+        Exec '"$WINDIR\explorer.exe" "$INSTDIR\${MAINBINARYNAME}.exe"'
+      !endif
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -1037,10 +1050,13 @@ Function CreateOrUpdateDesktopShortcut
   !insertmacro SetLnkAppUserModelId "$DESKTOP\${PRODUCTNAME}.lnk"
 FunctionEnd
 ; ---
-; Coalesce custom welcome page: brand panel + title + feature list.
+; Coalesce custom welcome page: Obsidian brand panel + crisp typography + feature summary.
 ; Replaces the stock MUI welcome page; header/sidebar bitmaps still apply.
 Var WelcomeImage
 Var WelcomeImageHandle
+Var WelcomeTitleFont
+Var WelcomeSubFont
+Var WelcomeBodyFont
 
 Function CoalesceWelcomePage
   ${If} $PassiveMode = 1
@@ -1052,20 +1068,38 @@ Function CoalesceWelcomePage
   ${If} $0 == error
     Abort
   ${EndIf}
+  SetCtlColors $0 0x111114 0xFFFFFF
 
   !if "${SIDEBARIMAGE}" != ""
-    ${NSD_CreateBitmap} 0 0 140u 130u ""
+    ${NSD_CreateBitmap} 0 0 110u 193u ""
     Pop $0
     StrCpy $WelcomeImage $0
     ${NSD_SetImage} $WelcomeImage "$PLUGINSDIR\coalesce-welcome.bmp" $WelcomeImageHandle
   !endif
 
-  ${NSD_CreateLabel} 150u 18u 145u 24u "Welcome to ${PRODUCTNAME}"
+  CreateFont $WelcomeTitleFont "Segoe UI" 15 700
+  CreateFont $WelcomeSubFont "Segoe UI" 10 400
+  CreateFont $WelcomeBodyFont "Segoe UI" 9 400
+
+  ${NSD_CreateLabel} 124u 22u 166u 26u "Welcome to ${PRODUCTNAME}"
   Pop $0
-  ${NSD_CreateLabel} 150u 46u 145u 20u "A focused workspace for your servers."
+  SetCtlColors $0 0x111114 0xFFFFFF
+  SendMessage $0 ${WM_SETFONT} $WelcomeTitleFont 0
+
+  ${NSD_CreateLabel} 124u 52u 166u 28u "Local operations console and harness bridge for Pterodactyl servers."
   Pop $0
-  ${NSD_CreateLabel} 150u 78u 145u 45u "Fast local control$\r$\nSecure daemon integration$\r$\nSeamless updates"
+  SetCtlColors $0 0x52525B 0xFFFFFF
+  SendMessage $0 ${WM_SETFONT} $WelcomeSubFont 0
+
+  ${NSD_CreateLabel} 124u 90u 166u 64u "• ACP & CLI agent harnesses with approval gates$\r$\n• 58 capability-gated MCP tools across panels$\r$\n• Native SFTP transfers & FTS5 knowledge bank"
   Pop $0
+  SetCtlColors $0 0x27272A 0xFFFFFF
+  SendMessage $0 ${WM_SETFONT} $WelcomeBodyFont 0
+
+  ${NSD_CreateLabel} 124u 166u 166u 16u "Version ${VERSION}  ·  Click Next to continue"
+  Pop $0
+  SetCtlColors $0 0x71717A 0xFFFFFF
+  SendMessage $0 ${WM_SETFONT} $WelcomeBodyFont 0
 
   nsDialogs::Show
 
