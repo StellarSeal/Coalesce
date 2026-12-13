@@ -1,6 +1,6 @@
 <div align="center">
   <br />
-  <img src="public/images/logo.png" alt="Coalesce Logo" width="340" />
+  <img src="public/images/logo.png" alt="Coalesce" width="320" />
   <h1>Coalesce</h1>
   <p><strong>Local operations console and harness bridge for Pterodactyl Minecraft servers</strong></p>
 
@@ -107,8 +107,8 @@ Existing `.stellabot`-style knowledge directories can be imported non-destructiv
 | **Goose** | ACP (CLI fallback) | Verified | Stdio ACP, permission bridge, MCP-only extension isolation |
 | **OpenCode** | ACP (CLI fallback) | Verified | Stdio ACP, permission bridge, host shell/edit denied per run |
 | **Antigravity** | ACP | Verified | Stdio ACP, sandboxed plan mode, model listing (`agy models`) |
-| **Claude Code** | CLI stream | Verified | Headless stream-json, disallowed host tools, strict MCP config |
-| **Codex** | CLI stream | Verified | Read-only JSONL exec sandbox, thread resume |
+| **Claude Code** | ACP (`claude-agent-acp`) / CLI stream | Verified | Permission bridge, disallowed host tools, strict MCP config |
+| **Codex** | ACP (`codex-acp`) / CLI stream | Verified | Permission bridge, read-only sandbox, thread resume |
 
 Register `coalesce-mcp` into any supported harness without writing plaintext API keys:
 
