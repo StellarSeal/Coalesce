@@ -125,7 +125,11 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
       await addAccessPoint({ name: s, panelUrl: url, clientKeyRef, appKeyRef });
       listAccessPoints().then(setAccessPoints).catch(() => {});
       setConnectOk(true);
-      setConnectMsg(`${r.servers.length} server(s) imported via bridge`);
+      setConnectMsg(
+        appKeyRef && r.appKeyError
+          ? `${r.servers.length} server(s) imported (app key failed: ${r.appKeyError})`
+          : `${r.servers.length} server(s) imported via bridge`
+      );
     } catch (e) {
       setConnectOk(false);
       setConnectMsg(e instanceof Error ? e.message : String(e));
@@ -368,7 +372,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                     />
                   </div>
                   <div className="setup-field-group" style={{ flex: 1 }}>
-                    <label className="setup-field-label" htmlFor="onboard-app-key">Application Key (ptla_, optional metadata unlocker)</label>
+                    <label className="setup-field-label" htmlFor="onboard-app-key">Application API Key (ptla_, optional — imports all panel servers as admin)</label>
                     <input
                       id="onboard-app-key"
                       className="setup-field-input"

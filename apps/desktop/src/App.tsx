@@ -624,6 +624,9 @@ export default function App() {
       }
       await addAccessPoint({ name: s, panelUrl: url, clientKeyRef, appKeyRef });
       await refreshServers();
+      if (appKeyRef && r.appKeyError) {
+        fail("Application API key warning (imported client servers only)", new Error(r.appKeyError));
+      }
     } catch (err) {
       fail("Panel connect failed", err);
     }

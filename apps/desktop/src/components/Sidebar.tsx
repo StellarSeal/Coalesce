@@ -231,7 +231,7 @@ export const Sidebar = memo(function Sidebar({
                 style={{ padding: "4px 8px", background: "var(--bg-input)" }}
               />
               <input
-                placeholder="Application API Key (ptla_, optional metadata unlocker)"
+                placeholder="Application API Key (ptla_, optional — imports all panel servers as admin)"
                 type="password"
                 value={appKey}
                 onChange={(e) => setAppKey(e.target.value)}

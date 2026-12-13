@@ -440,7 +440,7 @@ export async function listClientServers(
     }));
 }
 
-/** The client key defines access; the optional application key only enriches visible servers. */
+/** The client key verifies reachability; when an admin application key is supplied, merge all panel servers. */
 export async function fetchPanelServers(
   panelUrl: string,
   clientKey: string,
@@ -455,9 +455,22 @@ export async function fetchPanelServers(
   const servers = await listClientServers(panelUrl, clientKey);
   if (!appKey) return { servers, appKeyUsed: false };
   try {
-    const metadata = new Map((await listAllApplicationServers(panelUrl, appKey)).map(s => [s.uuid, s]));
+    const appServers = await listAllApplicationServers(panelUrl, appKey);
+    const byUuid = new Map<string, PteroServerSummary>();
+    for (const s of servers) byUuid.set(s.uuid, { ...s });
+    for (const appSrv of appServers) {
+      const existing = byUuid.get(appSrv.uuid);
+      if (existing) {
+        byUuid.set(appSrv.uuid, {
+          ...existing,
+          nodeId: appSrv.nodeId ?? existing.nodeId,
+        });
+      } else {
+        byUuid.set(appSrv.uuid, { ...appSrv });
+      }
+    }
     return {
-      servers: servers.map(s => ({ ...s, nodeId: metadata.get(s.uuid)?.nodeId ?? s.nodeId })),
+      servers: [...byUuid.values()],
       appKeyUsed: true,
     };
   } catch (e) {

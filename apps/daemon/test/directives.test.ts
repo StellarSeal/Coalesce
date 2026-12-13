@@ -27,9 +27,15 @@ test("client-only lists only client-visible servers", async () => {
   expect((await fetchPanelServers("https://panel.test", "client")).servers.map(s => s.uuid)).toEqual(["visible"]);
   expect(calls).toEqual(["/api/client"]);
 });
-test("application key enriches metadata without widening access", async () => {
+test("application key merges all admin servers with client servers", async () => {
   panel();
-  expect(await fetchPanelServers("https://panel.test", "client", "application")).toEqual({ servers: [{ uuid: "visible", name: "Client name", nodeId: 7 }], appKeyUsed: true });
+  expect(await fetchPanelServers("https://panel.test", "client", "application")).toEqual({
+    servers: [
+      { uuid: "visible", name: "Client name", nodeId: 7 },
+      { uuid: "hidden", name: "Hidden", nodeId: null },
+    ],
+    appKeyUsed: true,
+  });
 });
 for (const status of [401, 403, 404, 500]) test(`client failure ${status} never falls back to application key`, async () => {
   const calls = panel(status);
