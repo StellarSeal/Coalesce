@@ -505,6 +505,39 @@ export async function addAccessPoint(input: AddAccessPointInput): Promise<PteroA
   return res.data;
 }
 
+export interface UpdateAccessPointInput {
+  name?: string;
+  panelUrl?: string;
+  clientKeyRef?: string;
+  appKeyRef?: string | null;
+}
+
+export async function updateAccessPoint(
+  id: number,
+  patch: UpdateAccessPointInput
+): Promise<PteroAccessPoint> {
+  const res = await req<{ data: PteroAccessPoint }>(`/access-points/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(patch),
+  });
+  return res.data;
+}
+
+export interface RefreshAccessPointResult {
+  accessPoint: PteroAccessPoint;
+  servers: PteroServerSummary[];
+  imported: number;
+  appKeyUsed: boolean;
+  appKeyError?: string;
+}
+
+export async function refreshAccessPoint(id: number): Promise<RefreshAccessPointResult> {
+  const res = await req<{ data: RefreshAccessPointResult }>(`/access-points/${id}/refresh`, {
+    method: "POST",
+  });
+  return res.data;
+}
+
 export async function deleteAccessPoint(id: number): Promise<boolean> {
   await req(`/access-points/${id}`, { method: "DELETE" });
   return true;

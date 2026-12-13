@@ -682,6 +682,7 @@ export default function App() {
   const handleOpenDocs = useCallback(() => setShowDocsModal(true), []);
   const handleOpenSetup = useCallback(() => setShowSetupModal(true), []);
   const handleOpenSettings = useCallback(() => setShowSettings(true), []);
+  const handleOpenWizard = useCallback(() => setShowWizard(true), []);
   const handleTile = useCallback((sessionId: string, side: TileState["side"]) => setTile({ sessionId, side }), []);
   const handleUntile = useCallback(() => setTile(null), []);
 
@@ -1076,7 +1077,7 @@ export default function App() {
           ) : activeView === "tasks" ? (
             <TasksView server={activeServer} />
           ) : activeView === "connections" ? (
-            <ConnectionsView onAddPanel={() => setShowWizard(true)} />
+            <ConnectionsView onAddPanel={handleOpenWizard} onServersChanged={refreshServers} />
           ) : null}
         </Suspense>
       </AppShell>
