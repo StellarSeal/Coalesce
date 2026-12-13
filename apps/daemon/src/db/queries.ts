@@ -583,6 +583,30 @@ export function addAccessPoint(db: Db, input: AddAccessPointInput): PteroAccessP
   return toAccessPoint(row);
 }
 
+export interface UpdateAccessPointInput {
+  name?: string;
+  panelUrl?: string;
+  clientKeyRef?: string;
+  appKeyRef?: string | null;
+}
+
+export function updateAccessPoint(
+  db: Db,
+  id: number,
+  patch: UpdateAccessPointInput
+): PteroAccessPoint | null {
+  const existing = getAccessPoint(db, id);
+  if (!existing) return null;
+  const name = patch.name ?? existing.name;
+  const panelUrl = patch.panelUrl ?? existing.panelUrl;
+  const clientKeyRef = patch.clientKeyRef ?? existing.clientKeyRef;
+  const appKeyRef = patch.appKeyRef === undefined ? existing.appKeyRef : patch.appKeyRef;
+  db.query(
+    "UPDATE ptero_access_points SET name = ?, panel_url = ?, client_key_ref = ?, app_key_ref = ? WHERE id = ?"
+  ).run(name, panelUrl, clientKeyRef, appKeyRef, id);
+  return getAccessPoint(db, id);
+}
+
 export function deleteAccessPoint(db: Db, id: number): boolean {
   return db.query("DELETE FROM ptero_access_points WHERE id = ?").run(id).changes > 0;
 }

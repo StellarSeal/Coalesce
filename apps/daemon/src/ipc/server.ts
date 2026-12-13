@@ -11,7 +11,7 @@ import { listSessions, createSession, deleteSessions, getSession, listMessages }
 import { setSessionTitle, setSessionPinned, getContextSettings, setContextSettings } from "../db/queries";
 import { getAgentLink } from "../db/queries";
 import { resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
-import { listAccessPoints, getAccessPoint, addAccessPoint, deleteAccessPoint, getSftpConfig, upsertSftpConfig, deleteSftpConfig, listKnownHosts, deleteKnownHost, isCredentialRefInUse, isWorkspacePathInUse, getSetting, setSetting } from "../db/queries";
+import { listAccessPoints, getAccessPoint, addAccessPoint, updateAccessPoint, deleteAccessPoint, getSftpConfig, upsertSftpConfig, deleteSftpConfig, listKnownHosts, deleteKnownHost, isCredentialRefInUse, isWorkspacePathInUse, getSetting, setSetting } from "../db/queries";
 import { sftpCredentialRef } from "../sftp/client";
 import {
   buildMcpRegistrationEnv,
@@ -381,12 +381,96 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         },
       },
       "/access-points/:id": {
+        PATCH: async (req) => {
+          const id = Number(req.params.id);
+          const existing = getAccessPoint(deps.db, id);
+          if (!existing) return new Response(null, { status: 404 });
+          const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          if (!body) return json({ error: "invalid JSON body" }, 400);
+          const bad = (msg: string) => json({ error: msg }, 400);
+          const patch: {
+            name?: string;
+            panelUrl?: string;
+            clientKeyRef?: string;
+            appKeyRef?: string | null;
+          } = {};
+          if ("name" in body) {
+            if (typeof body.name !== "string" || !body.name.trim()) return bad("name must be non-empty string");
+            patch.name = body.name.trim();
+          }
+          if ("panelUrl" in body) {
+            if (typeof body.panelUrl !== "string" || !/^https?:\/\//.test(body.panelUrl)) {
+              return bad("panelUrl must be http(s)");
+            }
+            patch.panelUrl = body.panelUrl.replace(/\/+$/, "");
+          }
+          if ("clientKeyRef" in body) {
+            if (typeof body.clientKeyRef !== "string" || !body.clientKeyRef.trim()) {
+              return bad("clientKeyRef must be non-empty string");
+            }
+            patch.clientKeyRef = body.clientKeyRef.trim();
+          }
+          if ("appKeyRef" in body) {
+            if (body.appKeyRef !== null && (typeof body.appKeyRef !== "string" || !body.appKeyRef.trim())) {
+              return bad("appKeyRef must be non-empty string or null");
+            }
+            patch.appKeyRef = typeof body.appKeyRef === "string" ? body.appKeyRef.trim() : null;
+          }
+          const updated = updateAccessPoint(deps.db, id, patch);
+          if (!updated) return new Response(null, { status: 404 });
+          const replaced: Array<string | null> = [];
+          if (existing.clientKeyRef !== updated.clientKeyRef) replaced.push(existing.clientKeyRef);
+          if (existing.appKeyRef && existing.appKeyRef !== updated.appKeyRef) replaced.push(existing.appKeyRef);
+          if (replaced.length > 0) await purgeUnusedCredentials(replaced, { accessPointId: id });
+          return json({ data: updated });
+        },
         DELETE: async (req) => {
           const id = Number(req.params.id);
           const ap = getAccessPoint(deps.db, id);
           if (!deleteAccessPoint(deps.db, id)) return new Response(null, { status: 404 });
           if (ap) await purgeUnusedCredentials([ap.clientKeyRef, ap.appKeyRef], { accessPointId: id });
           return new Response(null, { status: 204 });
+        },
+      },
+      "/access-points/:id/refresh": {
+        POST: async (req) => {
+          const id = Number(req.params.id);
+          const ap = getAccessPoint(deps.db, id);
+          if (!ap) return new Response(null, { status: 404 });
+          try {
+            const clientKey = await getSecret(ap.clientKeyRef);
+            let appKey: string | undefined;
+            let appKeyLookupError: string | undefined;
+            if (ap.appKeyRef) {
+              try {
+                appKey = await getSecret(ap.appKeyRef);
+              } catch (e) {
+                appKey = undefined;
+                appKeyLookupError = e instanceof Error ? e.message : String(e);
+              }
+            }
+            const r = await fetchPanelServers(ap.panelUrl, clientKey, appKey);
+            for (const srv of r.servers) {
+              upsertServer(deps.db, {
+                name: srv.name,
+                panelUrl: ap.panelUrl,
+                uuid: srv.uuid,
+                credentialsRef: ap.clientKeyRef,
+                nodeId: srv.nodeId,
+              });
+            }
+            return json({
+              data: {
+                accessPoint: ap,
+                servers: r.servers,
+                imported: r.servers.length,
+                appKeyUsed: r.appKeyUsed,
+                appKeyError: r.appKeyError ?? appKeyLookupError,
+              },
+            });
+          } catch (e) {
+            return json({ error: e instanceof Error ? e.message : String(e) }, 400);
+          }
         },
       },
       "/sessions": {
