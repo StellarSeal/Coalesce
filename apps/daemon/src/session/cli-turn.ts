@@ -131,13 +131,21 @@ export async function runCliSessionTurn(
     let turnStarted = false;
 
     try {
+      const ipcUrl = `http://127.0.0.1:${ipcPort}`;
+      turnToken = issueTurnToken({ serverUuid, serverId, sessionId, runId, planMode });
       const boundary = turnBoundary(cli, {
         panelUrl: liveServer.panelUrl,
         credentialsRef: liveServer.credentialsRef,
         serverUuid,
         runId,
         planMode,
+        ipcUrl,
+        turnToken,
       });
+      if (boundary.refused || !boundary.gated) {
+        revokeTurnToken(turnToken);
+        turnToken = "";
+      }
       if (boundary.refused) {
         logger.warn("cli turn refused: gate unavailable", { id: sessionId, cli, reason: boundary.refused });
         doneSummary = boundary.refused.slice(0, 500);
@@ -168,11 +176,8 @@ export async function runCliSessionTurn(
       const stopSignal = beginSessionTurn(sessionId);
       turnStarted = true;
       const combinedSignal = combineSignals(signal, stopSignal);
-      turnToken = boundary.gated
-        ? issueTurnToken({ serverUuid, serverId, sessionId, runId, planMode })
-        : "";
       const turnEnv = turnToken
-        ? { ...boundary.env, COALESCE_IPC_URL: `http://127.0.0.1:${ipcPort}`, COALESCE_TURN_TOKEN: turnToken }
+        ? { ...boundary.env, COALESCE_IPC_URL: ipcUrl, COALESCE_TURN_TOKEN: turnToken }
         : boundary.env;
 
       const onEvent = (ev: CliStreamEvent) => {

@@ -4,7 +4,7 @@
 // cancellation, and deterministic child-tree cleanup.
 
 import type { Db } from "../db";
-import { scrubCoalesceEnv, killTree, type CliStreamEvent } from "../agent/detect";
+import { buildChildEnv, killTree, type CliStreamEvent } from "../agent/detect";
 import { requestInteractiveApproval } from "../agent/approval";
 import { getCapability } from "../capabilities/registry";
 
@@ -26,6 +26,7 @@ export interface AcpPermissionRequest {
   toolCall?: {
     toolCallId?: string;
     title?: string;
+    name?: string;
     kind?: string;
     rawInput?: unknown;
   };
@@ -125,7 +126,7 @@ export class AcpClient {
         ? ["cmd", "/c", opts.command, ...opts.args]
         : [opts.command, ...opts.args];
 
-    const env = scrubCoalesceEnv({ ...process.env, ...opts.env });
+    const env = buildChildEnv(opts.env);
     this.proc = Bun.spawn(argv, {
       stdin: "pipe",
       stdout: "pipe",
@@ -471,8 +472,29 @@ export interface CoalescePermissionBridgeCtx {
  */
 export function createCoalescePermissionBridge(ctx: CoalescePermissionBridgeCtx): AcpPermissionHandler {
   return async (req: AcpPermissionRequest): Promise<AcpPermissionOutcome> => {
-    const toolName = req.toolCall?.title || req.toolCall?.kind || "";
-    const cap = toolName ? getCapability(toolName) : null;
+    const candidates: string[] = [];
+    if (req.toolCall?.title) candidates.push(req.toolCall.title);
+    if (req.toolCall?.name) candidates.push(req.toolCall.name);
+    if (req.toolCall?.kind) candidates.push(req.toolCall.kind);
+    const rawInput = req.toolCall?.rawInput;
+    if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
+      const rec = rawInput as Record<string, unknown>;
+      const srv = rec.ServerName ?? rec.server;
+      if (srv === "coalesce") {
+        const inner = rec.ToolName ?? rec.tool;
+        if (typeof inner === "string" && inner) candidates.push(inner);
+      }
+    }
+    let toolName = "";
+    let cap = null;
+    for (const candidate of candidates) {
+      const found = getCapability(candidate);
+      if (found) {
+        toolName = candidate;
+        cap = found;
+        break;
+      }
+    }
     if (!cap) {
       return rejectOutcome(req.options);
     }

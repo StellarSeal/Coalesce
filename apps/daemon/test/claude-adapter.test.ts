@@ -22,6 +22,24 @@ describe("Claude Code harness adapter", () => {
     expect(refused.refused).toBeTruthy();
     expect(refused.argv).toEqual([]);
 
+    const bNormal = turnBoundary("claude", {
+      panelUrl: "https://panel.test/",
+      credentialsRef: "ptero/p1/client",
+      dbPath: "C:/db/coalesce.db",
+      mcpExe: "C:/bin/coalesce-mcp.exe",
+      runId: "run-9",
+      serverUuid: "srv-9",
+      ipcUrl: "http://127.0.0.1:8787",
+      turnToken: "tok-normal",
+      planMode: false,
+    });
+    expect(bNormal.gated).toBe(true);
+    const normalAllowIdx = bNormal.argv.indexOf("--allowedTools");
+    expect(normalAllowIdx).toBeGreaterThan(-1);
+    expect(bNormal.argv[normalAllowIdx + 1]).toBe("mcp__coalesce__*");
+    expect(bNormal.env.COALESCE_IPC_URL).toBe("http://127.0.0.1:8787");
+    expect(bNormal.env.COALESCE_TURN_TOKEN).toBe("tok-normal");
+
     const b = turnBoundary("claude", {
       panelUrl: "https://panel.test/",
       credentialsRef: "ptero/p1/client",
@@ -29,11 +47,17 @@ describe("Claude Code harness adapter", () => {
       mcpExe: "C:/bin/coalesce-mcp.exe",
       runId: "run-9",
       serverUuid: "srv-9",
+      ipcUrl: "http://127.0.0.1:8787",
+      turnToken: "tok-plan",
       planMode: true,
     });
     expect(b.gated).toBe(true);
     expect(b.argv).toContain("--disallowedTools");
     expect(b.argv).toContain("Bash,Edit,Write,NotebookEdit");
+    expect(b.argv).toContain("--allowedTools");
+    const planAllow = b.argv[b.argv.indexOf("--allowedTools") + 1];
+    expect(planAllow).toContain("mcp__coalesce__file_read");
+    expect(planAllow).not.toContain("mcp__coalesce__file_write");
     expect(b.argv).toContain("--strict-mcp-config");
     expect(b.argv).toContain("--permission-mode");
     expect(b.argv).toContain("plan");
@@ -43,6 +67,9 @@ describe("Claude Code harness adapter", () => {
     expect(cfg.mcpServers.coalesce.command).toBe("C:/bin/coalesce-mcp.exe");
     expect(cfg.mcpServers.coalesce.env.COALESCE_PANEL_URL).toBe("https://panel.test");
     expect(cfg.mcpServers.coalesce.env.COALESCE_PLAN_MODE).toBe("1");
+    expect(cfg.mcpServers.coalesce.env.COALESCE_IPC_URL).toBe("http://127.0.0.1:8787");
+    expect(cfg.mcpServers.coalesce.env.COALESCE_TURN_TOKEN).toBe("tok-plan");
+    expect(b.env.COALESCE_TURN_TOKEN).toBe("tok-plan");
   });
 
   test("parseClaudeStreamLine extracts thoughts, tool calls/results, text, sessionId, and resultText", () => {

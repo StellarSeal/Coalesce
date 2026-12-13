@@ -7,7 +7,7 @@ import { upsertServer } from "../src/db/queries";
 import { ensureWorkspace } from "../src/workspace";
 import { TOOLS } from "../src/agent/tools";
 import { redact } from "../src/security/redact";
-import { scrubCoalesceEnv } from "../src/agent/detect";
+import { buildChildEnv, scrubCoalesceEnv } from "../src/agent/detect";
 import { matchesServerScope, filterScopedServers, filterServerListResponse } from "../src/mcp/scope";
 import { timingSafeTokenEqual } from "../src/ipc/server";
 import type { PterodactylClient } from "../src/api/pterodactyl";
@@ -65,6 +65,34 @@ describe("daemon security hardening", () => {
     expect(env.PATH).toBe("C:\\Windows\\System32");
     expect(env.COALESCE_SERVER_UUID).toBe("a1b2c3d4");
     expect(env.CUSTOM_KEEP).toBe("ok");
+  });
+
+  test("buildChildEnv preserves explicit COALESCE_CRED_REF while stripping raw secrets", () => {
+    const env = buildChildEnv(
+      {
+        COALESCE_CRED_REF: "ptero/panel/client",
+        COALESCE_PANEL_URL: "https://panel.test",
+        COALESCE_TURN_TOKEN: "tok-1",
+        COALESCE_PTERO_KEY: "ptlc_must_be_dropped",
+        COALESCE_IPC_TOKEN: "ipc-must-be-dropped",
+        COALESCE_JWT_SECRET: "jwt-must-be-dropped",
+        COALESCE_LLM_API_KEY: "llm-must-be-dropped",
+      },
+      {
+        PATH: "C:\\Windows\\System32",
+        COALESCE_CRED_REF: "host-ref-dropped",
+        COALESCE_IPC_TOKEN: "host-ipc-dropped",
+        COALESCE_JWT_SECRET: "host-jwt-dropped",
+      }
+    );
+    expect(env.COALESCE_CRED_REF).toBe("ptero/panel/client");
+    expect(env.COALESCE_PANEL_URL).toBe("https://panel.test");
+    expect(env.COALESCE_TURN_TOKEN).toBe("tok-1");
+    expect(env.COALESCE_PTERO_KEY).toBeUndefined();
+    expect(env.COALESCE_IPC_TOKEN).toBeUndefined();
+    expect(env.COALESCE_JWT_SECRET).toBeUndefined();
+    expect(env.COALESCE_LLM_API_KEY).toBeUndefined();
+    expect(env.PATH).toBe("C:\\Windows\\System32");
   });
 
   test("redact and native memory_write strip secrets before persisting", async () => {

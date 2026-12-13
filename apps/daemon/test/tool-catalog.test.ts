@@ -130,7 +130,12 @@ describe("CLI execution boundary", () => {
     const b = turnBoundary("opencode", input);
     expect(b.gated).toBe(true);
     expect(b.argv).not.toContain("--auto");
-    expect(JSON.parse(b.env.OPENCODE_PERMISSION)).toEqual({ bash: "deny", edit: "deny", external_directory: "deny" });
+    expect(JSON.parse(b.env.OPENCODE_PERMISSION)).toEqual({
+      bash: "deny",
+      edit: "deny",
+      external_directory: "deny",
+      "coalesce_*": "allow",
+    });
   });
 
   test("an unknown CLI is not presented as gated", () => {

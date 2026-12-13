@@ -88,9 +88,15 @@ describe("plan mode boundaries", () => {
     expect(turnBoundary("goose", input).env.COALESCE_PLAN_MODE).toBe("1");
     expect(turnBoundary("goose", { ...input, planMode: false }).env.COALESCE_PLAN_MODE).toBeUndefined();
     const deny = JSON.parse(turnBoundary("opencode", input).env.OPENCODE_PERMISSION);
+    expect(deny["coalesce_*"]).toBe("allow");
     for (const t of MCP_TOOLS.filter((x) => x.destructive)) expect(deny["coalesce_" + t.name]).toBe("deny");
     expect(deny.coalesce_get_server).toBeUndefined();
-    expect(turnBoundary("opencode", { ...input, planMode: false }).env.OPENCODE_PERMISSION).not.toContain("coalesce_");
+    const normalPerm = JSON.parse(turnBoundary("opencode", { ...input, planMode: false }).env.OPENCODE_PERMISSION);
+    expect(normalPerm["coalesce_*"]).toBe("allow");
+    for (const t of MCP_TOOLS.filter((x) => x.destructive)) expect(normalPerm["coalesce_" + t.name]).toBeUndefined();
+    const ocConfig = JSON.parse(turnBoundary("opencode", { ...input, planMode: false }).env.OPENCODE_CONFIG_CONTENT);
+    expect(ocConfig.mcp.coalesce.command).toEqual(["C:/b/mcp.exe"]);
+    expect(ocConfig.permission["coalesce_*"]).toBe("allow");
   });
 
   test("an unrestricted CLI is told plan mode is advisory only", () => {

@@ -57,9 +57,21 @@ describe("shared MCP provider registration", () => {
         expect(content).not.toContain("ptlc_");
       }
 
-      // Codex idempotency: only one [mcp_servers.coalesce] header
+      // Codex idempotency: only one [mcp_servers.coalesce] header and enabled = true
       const codexRaw = readFileSync(getProviderConfigPath("codex", { homeDir: home }), "utf8");
       expect(codexRaw.match(/\[mcp_servers\.coalesce\]/g)).toHaveLength(1);
+      expect(codexRaw).toContain("enabled = true");
+
+      // OpenCode grants coalesce_* permission
+      const ocRaw = JSON.parse(readFileSync(getProviderConfigPath("opencode", { homeDir: home }), "utf8"));
+      expect(ocRaw.permission?.["coalesce_*"]).toBe("allow");
+
+      // Antigravity writes ~/.gemini/config/mcp_config.json
+      const agyPath = getProviderConfigPath("antigravity", { homeDir: home });
+      expect(agyPath).toContain(".gemini");
+      expect(agyPath).toContain("mcp_config.json");
+      const agyRaw = JSON.parse(readFileSync(agyPath, "utf8"));
+      expect(agyRaw.mcpServers?.coalesce?.command).toBe("C:/bin/coalesce-mcp.exe");
 
       // macOS Goose path check
       const macGoose = getProviderConfigPath("goose", { homeDir: home, platform: "darwin" });
@@ -67,12 +79,13 @@ describe("shared MCP provider registration", () => {
       expect(macGoose).toContain("Application Support");
       expect(macGoose).toContain("config.yaml");
 
-      // Inspection reports all 5 registered
+      // Inspection reports all 6 registered
       const status = inspectProviderRegistrations({
         homeDir: home,
         appDataDir: appData,
         platform: "win32",
       });
+      expect(status).toHaveLength(MCP_PROVIDERS.length);
       expect(status.every((s) => s.registered)).toBe(true);
     } finally {
       rmSync(home, { recursive: true, force: true });

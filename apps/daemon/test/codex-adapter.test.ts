@@ -12,20 +12,35 @@ afterEach(() => {
 });
 
 describe("Codex CLI harness adapter", () => {
-  test("turnBoundary('codex') configures read-only sandbox without leaking raw panel key", () => {
+  test("turnBoundary('codex') configures read-only sandbox and MCP overrides without leaking raw panel key", () => {
     const b = turnBoundary("codex", {
       panelUrl: "https://panel.test/",
       credentialsRef: "ptero/p1/client",
       dbPath: "C:/db/coalesce.db",
+      mcpExe: "C:/bin/coalesce-mcp.exe",
       runId: "r-codex",
       serverUuid: "u-codex",
+      ipcUrl: "http://127.0.0.1:8787",
+      turnToken: "tok-codex",
       planMode: true,
     });
     expect(b.gated).toBe(true);
-    expect(b.argv).toEqual(["--sandbox", "read-only", "--skip-git-repo-check"]);
+    expect(b.argv.slice(0, 3)).toEqual(["--sandbox", "read-only", "--skip-git-repo-check"]);
+    expect(b.argv).toContain('mcp_servers.coalesce.command="C:/bin/coalesce-mcp.exe"');
+    expect(b.argv).toContain("mcp_servers.coalesce.enabled=true");
+    expect(b.argv).toContain('approval_policy="never"');
     expect(b.env.COALESCE_PANEL_URL).toBe("https://panel.test");
     expect(b.env.COALESCE_PLAN_MODE).toBe("1");
+    expect(b.env.COALESCE_TURN_TOKEN).toBe("tok-codex");
     expect(JSON.stringify(b)).not.toMatch(/ptlc_|PTERO_KEY/);
+
+    const newArgs = buildCodexArgs({ prompt: "hi", model: "gpt-5", extraArgs: b.argv });
+    expect(newArgs).toContain("-c");
+    expect(newArgs).toContain("mcp_servers.coalesce.enabled=true");
+    const resumeArgs = buildCodexArgs({ prompt: "follow-up", sessionRef: "thr-1", model: "gpt-5", extraArgs: b.argv });
+    expect(resumeArgs).toContain("-c");
+    expect(resumeArgs).toContain("mcp_servers.coalesce.enabled=true");
+    expect(resumeArgs).not.toContain("--sandbox");
   });
 
   test("buildCodexArgs handles new vs resume sessions", () => {

@@ -3,7 +3,7 @@
 // automatically falling back to `-p --output-format stream-json --verbose` over stdin.
 
 import type { HarnessCapabilities, HarnessInfo } from "@coalesce/shared";
-import { detectAgents, killTree, resolveCmd, scrubCoalesceEnv, type CliStreamEvent } from "../agent/detect";
+import { buildChildEnv, detectAgents, killTree, resolveCmd, type CliStreamEvent } from "../agent/detect";
 import { findMcpExe } from "../agent/boundary";
 import { logger } from "../log";
 import { isAcpDisabled, resolveClaudeAcpCmd, runAcpTurn } from "./acp-adapters";
@@ -152,7 +152,7 @@ export function createClaudeHarnessAdapter(opts?: {
         process.platform === "win32" && /\.(cmd|bat)$/i.test(exe)
           ? ["cmd", "/c", exe, ...args]
           : [exe, ...args];
-      const env = scrubCoalesceEnv({ ...process.env, ...req.env });
+      const env = buildChildEnv(req.env);
       const proc = Bun.spawn(argv, {
         stdin: "pipe",
         stdout: "pipe",

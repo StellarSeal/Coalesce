@@ -461,10 +461,29 @@ function killOrphanChildren(pid: number): void {
 /** Scrub Coalesce credentials from child CLI env so external agents never
  * inherit panel keys, credential refs, IPC tokens, or the JWT signing secret. */
 const SENSITIVE_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|CRED_REF|IPC_TOKEN|JWT_SECRET))$/i;
+const RAW_SECRET_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|IPC_TOKEN|JWT_SECRET))$/i;
 export function scrubCoalesceEnv(sourceEnv: Record<string, string | undefined> = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(sourceEnv)) {
     if (SENSITIVE_COALESCE.test(k) || v === undefined) continue;
+    env[k] = v;
+  }
+  return env;
+}
+
+/**
+ * Scrub sensitive Coalesce host env first, then layer explicit per-turn vars
+ * (such as opaque COALESCE_CRED_REF and turn-scoped tokens) while still
+ * refusing raw secret keys.
+ */
+export function buildChildEnv(
+  turnEnv?: Record<string, string>,
+  baseEnv: Record<string, string | undefined> = process.env
+): Record<string, string> {
+  const env = scrubCoalesceEnv(baseEnv);
+  if (!turnEnv) return env;
+  for (const [k, v] of Object.entries(turnEnv)) {
+    if (RAW_SECRET_COALESCE.test(k) || v === undefined) continue;
     env[k] = v;
   }
   return env;

@@ -7,9 +7,9 @@ import { dirname, join, resolve } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { databasePath } from "../paths";
 
-export type McpProvider = "claude" | "codex" | "opencode" | "goose" | "crush";
+export type McpProvider = "claude" | "codex" | "opencode" | "goose" | "crush" | "antigravity";
 
-export const MCP_PROVIDERS: McpProvider[] = ["claude", "codex", "opencode", "goose", "crush"];
+export const MCP_PROVIDERS: McpProvider[] = ["claude", "codex", "opencode", "goose", "crush", "antigravity"];
 
 const SERVER_NAME = "coalesce";
 
@@ -102,6 +102,8 @@ export function getProviderConfigPath(provider: McpProvider, opts: RegisterPaths
         : join(home, ".config", "opencode", "opencode.json");
     case "crush":
       return join(home, ".config", "crush", "crushrc");
+    case "antigravity":
+      return join(home, ".gemini", "config", "mcp_config.json");
     case "goose": {
       if (platform === "win32") {
         const appData = opts.appDataDir ?? process.env.APPDATA ?? join(home, "AppData", "Roaming");
@@ -166,6 +168,7 @@ function registerCodex(opts: RegisterOptions): string {
     `[mcp_servers.${SERVER_NAME}]`,
     `command = "${tomlEscape(cmd[0])}"`,
     `args = [${argsToml}]`,
+    `enabled = true`,
     "",
     `[mcp_servers.${SERVER_NAME}.env]`,
     envEntries,
@@ -189,6 +192,9 @@ function registerOpencode(opts: RegisterOptions): string {
   const mcp = (cfg.mcp ?? {}) as Record<string, unknown>;
   mcp[SERVER_NAME] = { type: "local", command: cmd, environment: opts.env, enabled: true };
   cfg.mcp = mcp;
+  const permission = (cfg.permission ?? {}) as Record<string, unknown>;
+  permission["coalesce_*"] = "allow";
+  cfg.permission = permission;
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
   return file;
@@ -238,6 +244,22 @@ function registerGoose(opts: RegisterOptions): string {
   return file;
 }
 
+function registerAntigravity(opts: RegisterOptions): string {
+  const file = getProviderConfigPath("antigravity", opts);
+  const cmd = opts.mcpCommand ?? resolveDefaultMcpCommand();
+  const cfg = readJsonObject(file);
+  const mcpServers = (cfg.mcpServers ?? {}) as Record<string, unknown>;
+  mcpServers[SERVER_NAME] = {
+    command: cmd[0],
+    args: cmd.slice(1),
+    env: opts.env,
+  };
+  cfg.mcpServers = mcpServers;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+  return file;
+}
+
 export function registerMcpProvider(provider: McpProvider, opts: RegisterOptions): string {
   assertNoPlaintextKeys(opts.env);
   switch (provider) {
@@ -251,6 +273,8 @@ export function registerMcpProvider(provider: McpProvider, opts: RegisterOptions
       return registerCrush(opts);
     case "goose":
       return registerGoose(opts);
+    case "antigravity":
+      return registerAntigravity(opts);
   }
 }
 
@@ -282,6 +306,11 @@ export function inspectProviderRegistrations(opts: RegisterPathsOptions = {}): P
           case "goose": {
             const doc = (parseYaml(raw) ?? {}) as { extensions?: Record<string, unknown> };
             registered = Boolean(doc.extensions?.[SERVER_NAME]);
+            break;
+          }
+          case "antigravity": {
+            const cfg = JSON.parse(raw) as { mcpServers?: Record<string, unknown> };
+            registered = Boolean(cfg.mcpServers?.[SERVER_NAME]);
             break;
           }
         }

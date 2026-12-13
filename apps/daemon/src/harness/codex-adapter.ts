@@ -3,7 +3,7 @@
 // back to `codex exec --json` with JSONL parsing and strict env scrubbing.
 
 import type { HarnessCapabilities, HarnessInfo } from "@coalesce/shared";
-import { detectAgents, killTree, resolveCmd, scrubCoalesceEnv, type CliStreamEvent } from "../agent/detect";
+import { buildChildEnv, detectAgents, killTree, resolveCmd, type CliStreamEvent } from "../agent/detect";
 import { findMcpExe } from "../agent/boundary";
 import { logger } from "../log";
 import { isAcpDisabled, resolveCodexAcpCmd, runAcpTurn } from "./acp-adapters";
@@ -164,7 +164,7 @@ export function createCodexHarnessAdapter(opts?: {
         process.platform === "win32" && /\.(cmd|bat)$/i.test(exe)
           ? ["cmd", "/c", exe, ...args]
           : [exe, ...args];
-      const env = scrubCoalesceEnv({ ...process.env, ...req.env });
+      const env = buildChildEnv(req.env);
       const proc = Bun.spawn(argv, {
         stdin: "pipe",
         stdout: "pipe",

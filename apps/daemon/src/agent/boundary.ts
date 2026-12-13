@@ -33,6 +33,10 @@ export interface TurnBoundaryInput {
   serverUuid?: string;
   /** Read-only turn: destructive Coalesce tools are refused for this turn. */
   planMode?: boolean;
+  /** Per-turn approval IPC endpoint forwarded to the MCP sidecar. */
+  ipcUrl?: string;
+  /** Per-turn ephemeral approval grant token (never the IPC bearer token). */
+  turnToken?: string;
   /** Override for tests; otherwise the Windows 8.3 short path. */
   shortPath?: (path: string) => string | null;
 }
@@ -121,16 +125,58 @@ function gooseSafeExe(exe: string, shortPath: (p: string) => string | null): str
   return alias && !/\s/.test(alias) ? alias : null;
 }
 
+function tomlEscape(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+}
+
+function buildMcpEnv(input: TurnBoundaryInput): Record<string, string> {
+  const env: Record<string, string> = {};
+  if (input.panelUrl && input.credentialsRef) {
+    env.COALESCE_PANEL_URL = input.panelUrl.replace(/\/+$/, "");
+    env.COALESCE_CRED_REF = input.credentialsRef;
+    env.COALESCE_DB_PATH = input.dbPath ?? defaultDbPath();
+  }
+  if (input.runId) env.COALESCE_RUN_ID = input.runId;
+  if (input.serverUuid) env.COALESCE_SERVER_UUID = input.serverUuid;
+  if (input.planMode) env.COALESCE_PLAN_MODE = "1";
+  if (input.ipcUrl) env.COALESCE_IPC_URL = input.ipcUrl;
+  if (input.turnToken) env.COALESCE_TURN_TOKEN = input.turnToken;
+  return env;
+}
+
 /** Per-turn boundary. Unknown CLIs come back ungated; a verified CLI whose gate cannot be built is refused. */
 export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundary {
   const plan = input.planMode ? "\n" + PLAN_MODE_NOTICE : "";
   if (cli === "opencode") {
-    const deny = { ...OPENCODE_DENY, ...(input.planMode ? opencodePlanDeny() : {}) };
+    const permission: Record<string, string> = {
+      ...OPENCODE_DENY,
+      "coalesce_*": "allow",
+      ...(input.planMode ? opencodePlanDeny() : {}),
+    };
+    const mcpEnv = buildMcpEnv(input);
+    const env: Record<string, string> = {
+      ...mcpEnv,
+      OPENCODE_PERMISSION: JSON.stringify(permission),
+    };
+    const found = input.mcpExe === undefined ? findMcpExe() : input.mcpExe;
+    if (found && input.panelUrl && input.credentialsRef) {
+      env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
+        mcp: {
+          coalesce: {
+            type: "local",
+            command: [found],
+            environment: mcpEnv,
+            enabled: true,
+          },
+        },
+        permission,
+      });
+    }
     return {
       gated: true,
       mechanism: "permission-deny",
       argv: [],
-      env: { OPENCODE_PERMISSION: JSON.stringify(deny) },
+      env,
       disclosure: OPENCODE_GATED + plan,
     };
   }
@@ -140,14 +186,7 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
     const exe = gooseSafeExe(found, input.shortPath ?? windowsShortPath);
     if (!exe) return refused(`Coalesce MCP sidecar path contains spaces and has no short alias (${found}); goose cannot be restricted, so the turn was not run. Install Coalesce to a path without spaces.`);
     if (!input.panelUrl || !input.credentialsRef) return refused("Server profile has no panel URL or credential reference; goose cannot be restricted, so the turn was not run.");
-    const env: Record<string, string> = {
-      COALESCE_PANEL_URL: input.panelUrl.replace(/\/+$/, ""),
-      COALESCE_CRED_REF: input.credentialsRef,
-      COALESCE_DB_PATH: input.dbPath ?? defaultDbPath(),
-    };
-    if (input.runId) env.COALESCE_RUN_ID = input.runId;
-    if (input.serverUuid) env.COALESCE_SERVER_UUID = input.serverUuid;
-    if (input.planMode) env.COALESCE_PLAN_MODE = "1";
+    const env = buildMcpEnv(input);
     return {
       gated: true,
       mechanism: "extension-isolation",
@@ -157,20 +196,31 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
     };
   }
   if (cli === "codex") {
-    const env: Record<string, string> = {};
-    if (input.panelUrl && input.credentialsRef) {
-      env.COALESCE_PANEL_URL = input.panelUrl.replace(/\/+$/, "");
-      env.COALESCE_CRED_REF = input.credentialsRef;
-      env.COALESCE_DB_PATH = input.dbPath ?? defaultDbPath();
+    const mcpEnv = buildMcpEnv(input);
+    const found = input.mcpExe === undefined ? findMcpExe() : input.mcpExe;
+    const argv = ["--sandbox", "read-only", "--skip-git-repo-check"];
+    if (found && input.panelUrl && input.credentialsRef) {
+      const envInline = Object.entries(mcpEnv)
+        .map(([k, v]) => `${k}="${tomlEscape(v)}"`)
+        .join(",");
+      argv.push(
+        "-c",
+        `mcp_servers.coalesce.command="${tomlEscape(found)}"`,
+        "-c",
+        "mcp_servers.coalesce.args=[]",
+        "-c",
+        "mcp_servers.coalesce.enabled=true",
+        "-c",
+        `mcp_servers.coalesce.env={${envInline}}`,
+        "-c",
+        'approval_policy="never"'
+      );
     }
-    if (input.runId) env.COALESCE_RUN_ID = input.runId;
-    if (input.serverUuid) env.COALESCE_SERVER_UUID = input.serverUuid;
-    if (input.planMode) env.COALESCE_PLAN_MODE = "1";
     return {
       gated: true,
       mechanism: "permission-deny",
-      argv: ["--sandbox", "read-only", "--skip-git-repo-check"],
-      env,
+      argv,
+      env: mcpEnv,
       disclosure:
         "Codex runs with a read-only host sandbox. Use Coalesce MCP tools for all server work. Destructive Coalesce tools may be blocked pending operator approval." +
         plan,
@@ -184,14 +234,7 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
     if (!input.panelUrl || !input.credentialsRef) {
       return refused("Server profile has no panel URL or credential reference; claude cannot be restricted, so the turn was not run.");
     }
-    const mcpEnv: Record<string, string> = {
-      COALESCE_PANEL_URL: input.panelUrl.replace(/\/+$/, ""),
-      COALESCE_CRED_REF: input.credentialsRef,
-      COALESCE_DB_PATH: input.dbPath ?? defaultDbPath(),
-    };
-    if (input.runId) mcpEnv.COALESCE_RUN_ID = input.runId;
-    if (input.serverUuid) mcpEnv.COALESCE_SERVER_UUID = input.serverUuid;
-    if (input.planMode) mcpEnv.COALESCE_PLAN_MODE = "1";
+    const mcpEnv = buildMcpEnv(input);
     const mcpConfigJson = JSON.stringify({
       mcpServers: {
         coalesce: {
@@ -201,9 +244,16 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
         },
       },
     });
+    const allowedTools = input.planMode
+      ? MCP_TOOLS.filter((t) => !t.destructive)
+          .map((t) => `mcp__coalesce__${t.name}`)
+          .join(",")
+      : "mcp__coalesce__*";
     const argv = [
       "--disallowedTools",
       "Bash,Edit,Write,NotebookEdit",
+      "--allowedTools",
+      allowedTools,
       "--strict-mcp-config",
       "--mcp-config",
       mcpConfigJson,
@@ -213,27 +263,19 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
       gated: true,
       mechanism: "permission-deny",
       argv,
-      env: {},
+      env: mcpEnv,
       disclosure:
         "Host shell and file-edit tools are disabled for this turn. Use the Coalesce MCP tools for all server work. Destructive Coalesce tools may be blocked pending operator approval." +
         plan,
     };
   }
   if (cli === "antigravity") {
-    const env: Record<string, string> = {};
-    if (input.panelUrl && input.credentialsRef) {
-      env.COALESCE_PANEL_URL = input.panelUrl.replace(/\/+$/, "");
-      env.COALESCE_CRED_REF = input.credentialsRef;
-      env.COALESCE_DB_PATH = input.dbPath ?? defaultDbPath();
-    }
-    if (input.runId) env.COALESCE_RUN_ID = input.runId;
-    if (input.serverUuid) env.COALESCE_SERVER_UUID = input.serverUuid;
-    if (input.planMode) env.COALESCE_PLAN_MODE = "1";
+    const mcpEnv = buildMcpEnv(input);
     return {
       gated: true,
       mechanism: "permission-deny",
       argv: input.planMode ? ["--sandbox", "--mode", "plan"] : ["--sandbox"],
-      env,
+      env: mcpEnv,
       disclosure:
         "Antigravity runs with sandbox restrictions enabled. Use Coalesce tools for all server work. Destructive Coalesce tools may be blocked pending operator approval." +
         plan,
