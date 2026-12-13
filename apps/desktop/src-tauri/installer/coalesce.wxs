@@ -115,11 +115,11 @@
         <Binary Id="coalesce_dialog.bmp" SourceFile="{{dialog_image_path}}" />
         <UI>
             <Dialog Id="CoalesceWelcomeDlg" Width="493" Height="312" Title="Coalesce Setup">
-                <Control Id="BrandPanel" Type="Bitmap" X="0" Y="0" Width="147" Height="312" TabSkip="yes" Text="coalesce_dialog.bmp" />
-                <Control Id="Title" Type="Text" X="168" Y="32" Width="300" Height="30" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Bigger}Welcome to Coalesce" />
-                <Control Id="Subtitle" Type="Text" X="168" Y="68" Width="300" Height="36" Transparent="yes" NoPrefix="yes" Text="Local operations console and harness bridge for Pterodactyl servers." />
-                <Control Id="Features" Type="Text" X="168" Y="116" Width="300" Height="78" Transparent="yes" NoPrefix="yes" Text="• ACP &amp; CLI agent harnesses with approval gates&#xD;&#xA;• 58 capability-gated MCP tools across panels&#xD;&#xA;• Native SFTP transfers &amp; FTS5 knowledge bank" />
-                <Control Id="VersionNote" Type="Text" X="168" Y="224" Width="300" Height="20" Transparent="yes" NoPrefix="yes" Text="Version {{version}} · Click Next to configure installation." />
+                <Control Id="BrandPanel" Type="Bitmap" X="0" Y="0" Width="493" Height="312" TabSkip="yes" Text="coalesce_dialog.bmp" />
+                <Control Id="Title" Type="Text" X="168" Y="36" Width="300" Height="30" Transparent="yes" NoPrefix="yes" Text="{\WixUI_Font_Bigger}Welcome to Coalesce" />
+                <Control Id="Subtitle" Type="Text" X="168" Y="72" Width="300" Height="34" Transparent="yes" NoPrefix="yes" Text="Manage your Pterodactyl servers from one local workspace." />
+                <Control Id="Features" Type="Text" X="168" Y="120" Width="300" Height="78" Transparent="yes" NoPrefix="yes" Text="• Run AI agents with operator approvals.&#xD;&#xA;• Transfer files securely over SFTP.&#xD;&#xA;• Build searchable server knowledge." />
+                <Control Id="VersionNote" Type="Text" X="168" Y="224" Width="300" Height="20" Transparent="yes" NoPrefix="yes" Text="Version {{version}} · Select Next to continue." />
                 <Control Id="Next" Type="PushButton" X="350" Y="275" Width="62" Height="20" Default="yes" Text="!(loc.WixUINext)">
                     <Publish Event="NewDialog" Value="InstallDirDlg">1</Publish>
                 </Control>

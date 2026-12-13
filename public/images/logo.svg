@@ -1,27 +1,15 @@
-<svg viewBox="0 0 540 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 375 120" width="375" height="120" fill="none">
   <defs>
-    <!-- Dynamic Ribbon Linear Gradient -->
-    <linearGradient id="coalesceGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#FF5E97" />
-      <stop offset="33%" stop-color="#FF2A4B" />
-      <stop offset="66%" stop-color="#E024C3" />
-      <stop offset="100%" stop-color="#8A2BE2" />
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#141419" />
+      <stop offset="100%" stop-color="#0A0A0A" />
     </linearGradient>
-    <style>
-      @import url('https://fonts.googleapis.com/css2?family=Mea+Culpa&amp;display=swap');
-      .brand-text {
-        font-family: 'Mea Culpa', cursive;
-        font-size: 90px;
-        fill: #FFFFFF;
-      }
-    </style>
   </defs>
-
-  <!-- Vector-traced icon (scaled to fit 200px height) -->
-  <g transform="translate(10, 10) scale(0.823)">
-    <path d="coalesceGrad" fill="url(#coalesceGrad)" fill-rule="evenodd" stroke="url(#coalesceGrad)" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" />
+  <rect x="1" y="1" width="373" height="118" rx="22" fill="url(#plate)" stroke="#23232B" stroke-width="2" />
+  <g transform="translate(24 20) scale(3.3333)">
+    <path d="M19 6 14 3H9L3 9v6l6 6h5l5-3" stroke="#C4A7FF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="m8 8 4 4-4 4" stroke="#9366FF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="m16 8 4 4-4 4-4-4Z" fill="#A17AFF" />
   </g>
-
-  <!-- "Coalesce" Text Display -->
-  <text x="270" y="135" class="brand-text">Coalesce</text>
+  <text x="122" y="80" fill="#EDEDEF" font-family="Inter, 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif" font-size="60" font-weight="600" letter-spacing="-1.8">Coalesce</text>
 </svg>

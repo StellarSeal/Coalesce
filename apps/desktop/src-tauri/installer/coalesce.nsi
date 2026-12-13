@@ -433,8 +433,8 @@ Var AppStartMenuFolder
 ; Don't auto jump to finish page after installation page,
 ; because the installation page has useful info that can be used debug any issues with the installer.
 !define MUI_FINISHPAGE_NOAUTOCLOSE
-!define MUI_FINISHPAGE_TITLE "Coalesce is Ready"
-!define MUI_FINISHPAGE_TEXT "Coalesce has been installed on your computer.$\r$\n$\r$\nClick Finish to close Setup and launch your local operations workspace."
+!define MUI_FINISHPAGE_TITLE "Coalesce is ready"
+!define MUI_FINISHPAGE_TEXT "Installation is complete. Open Coalesce to connect your first server."
 ; Use show readme button in the finish page as a button create a desktop shortcut
 !define MUI_FINISHPAGE_SHOWREADME
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "$(createDesktop)"
@@ -1086,17 +1086,17 @@ Function CoalesceWelcomePage
   SetCtlColors $0 0x111114 0xFFFFFF
   SendMessage $0 ${WM_SETFONT} $WelcomeTitleFont 0
 
-  ${NSD_CreateLabel} 124u 52u 166u 28u "Local operations console and harness bridge for Pterodactyl servers."
+  ${NSD_CreateLabel} 124u 52u 166u 28u "Manage your Pterodactyl servers from one local workspace."
   Pop $0
   SetCtlColors $0 0x52525B 0xFFFFFF
   SendMessage $0 ${WM_SETFONT} $WelcomeSubFont 0
 
-  ${NSD_CreateLabel} 124u 90u 166u 64u "• ACP & CLI agent harnesses with approval gates$\r$\n• 58 capability-gated MCP tools across panels$\r$\n• Native SFTP transfers & FTS5 knowledge bank"
+  ${NSD_CreateLabel} 124u 90u 166u 64u "• Run AI agents with operator approvals.$\r$\n• Transfer files securely over SFTP.$\r$\n• Build searchable server knowledge."
   Pop $0
   SetCtlColors $0 0x27272A 0xFFFFFF
   SendMessage $0 ${WM_SETFONT} $WelcomeBodyFont 0
 
-  ${NSD_CreateLabel} 124u 166u 166u 16u "Version ${VERSION}  ·  Click Next to continue"
+  ${NSD_CreateLabel} 124u 166u 166u 16u "Version ${VERSION} · Select Next to continue."
   Pop $0
   SetCtlColors $0 0x71717A 0xFFFFFF
   SendMessage $0 ${WM_SETFONT} $WelcomeBodyFont 0
