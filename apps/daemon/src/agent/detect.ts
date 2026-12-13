@@ -241,6 +241,12 @@ export function resolveCmd(cmd: string): string | null {
   // ("Goose", "Goose-win32-x64") and the per-user bin lands in %LOCALAPPDATA%\Goose\bin.
   const cands = [
     ...(cmd === "agy" ? [join(process.env.LOCALAPPDATA ?? "", "agy", "bin", "agy.exe")] : []),
+    join(homedir(), ".local", "bin", `${cmd}.exe`),
+    join(process.env.LOCALAPPDATA ?? "", "Programs", "OpenAI", "Codex", "bin", `${cmd}.exe`),
+    join(homedir(), ".bun", "bin", `${cmd}.exe`),
+    join(homedir(), ".bun", "bin", `${cmd}.cmd`),
+    join(homedir(), ".cargo", "bin", `${cmd}.exe`),
+    join(process.env.APPDATA ?? "", "npm", `${cmd}.exe`),
     join(process.env.ProgramFiles ?? "", "Goose", "dist-windows", "resources", "bin", `${cmd}.exe`),
     join(process.env.ProgramFiles ?? "", "Goose-win32-x64", "dist-windows", "resources", "bin", `${cmd}.exe`),
     join(process.env.LOCALAPPDATA ?? "", "Goose", "bin", `${cmd}.exe`),

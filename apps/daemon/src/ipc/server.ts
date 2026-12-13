@@ -53,6 +53,7 @@ import { detectAgents, refreshAgents, runCliAgent, AGENT_CLIS, listAgentModels }
 import { probeHarnesses } from "../harness/registry";
 import { runSessionTurn, compactSession, withSessionLocks, withServerDeletion, isServerDeleting, SessionBusyError } from "../session";
 import { runCliSessionTurn } from "../session/cli-turn";
+import { getHarness } from "../harness/registry";
 import { stopSessionTurn } from "../session/abort";
 import {
   listPendingApprovals,
@@ -114,11 +115,17 @@ const json = (data: unknown, status = 200): Response => Response.json(data, { st
 export interface IpcDeps {
   db: Db;
   shutdown: (reason: string) => void;
-  cli?: { resolveRef: typeof resolveRef; deleteBackendSession: typeof deleteBackendSession; backendSessionExists: typeof backendSessionExists; runCliAgent: typeof runCliAgent };
+  cli?: {
+    resolveRef: typeof resolveRef;
+    deleteBackendSession: typeof deleteBackendSession;
+    backendSessionExists: typeof backendSessionExists;
+    runCliAgent: typeof runCliAgent;
+    getHarness?: typeof getHarness;
+  };
 }
 
 export function startIpcServer(config: Config, deps: IpcDeps) {
-  const cliBackend = deps.cli ?? { resolveRef, deleteBackendSession, backendSessionExists, runCliAgent };
+  const cliBackend = deps.cli ?? { resolveRef, deleteBackendSession, backendSessionExists, runCliAgent, getHarness };
   const purgeBackends = async (ids: string[]) => {
     for (const id of ids) {
       const link = getAgentLink(deps.db, id);

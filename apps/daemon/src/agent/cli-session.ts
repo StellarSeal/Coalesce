@@ -64,6 +64,7 @@ async function listSessions(cli: string, cwd?: string): Promise<{ id: string; na
 
 /** Resolve only sessions confirmed by a successful, complete listing. */
 export async function resolveRef(cli: string, sessionId: string, cwd?: string): Promise<string | null> {
+  if (cli !== "goose" && cli !== "opencode") return null;
   const session = (await listSessions(cli, cwd)).find((s) => s.name === backendName(sessionId));
   return session ? (cli === "goose" ? session.name : session.id) : null;
 }
@@ -88,6 +89,7 @@ export async function gooseAcpDelete(
 
 /** Delete a mirrored session; a confirmed absence is already purged. */
 export async function deleteBackendSession(cli: string, ref: string, cwd?: string): Promise<void> {
+  if (cli !== "goose" && cli !== "opencode") return;
   const session = (await listSessions(cli, cwd)).find((s) => cli === "goose" ? s.name === ref : s.id === ref);
   if (!session) return;
   if (cli === "goose") await gooseAcpDelete(session.id, cwd);
@@ -96,5 +98,6 @@ export async function deleteBackendSession(cli: string, ref: string, cwd?: strin
 
 /** Does the backend still hold this session? */
 export async function backendSessionExists(cli: string, ref: string, cwd?: string): Promise<boolean> {
+  if (cli !== "goose" && cli !== "opencode") return Boolean(ref && ref.trim());
   return (await listSessions(cli, cwd)).some((s) => cli === "goose" ? s.name === ref : s.id === ref);
 }

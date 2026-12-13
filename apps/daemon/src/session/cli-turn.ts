@@ -12,7 +12,9 @@ import { turnBoundary } from "../agent/boundary";
 import { issueTurnToken, revokeTurnToken } from "../agent/mcp-approval";
 import { sessionArgs, resolveRef, deleteBackendSession, backendSessionExists } from "../agent/cli-session";
 import { warmupCli, warmupState } from "../agent/warmup";
-import { runCliAgent } from "../agent/detect";
+import { runCliAgent, type CliStreamEvent } from "../agent/detect";
+import { createCoalescePermissionBridge } from "../harness/acp-client";
+import type { HarnessAdapter } from "../harness/types";
 import { redact } from "../security/redact";
 import {
   addMessage,
@@ -35,6 +37,7 @@ export interface CliBackend {
   deleteBackendSession: typeof deleteBackendSession;
   backendSessionExists: typeof backendSessionExists;
   runCliAgent: typeof runCliAgent;
+  getHarness?: (id: string) => HarnessAdapter | null;
 }
 
 export interface CliSessionTurnDeps {
@@ -172,72 +175,106 @@ export async function runCliSessionTurn(
         ? { ...boundary.env, COALESCE_IPC_URL: `http://127.0.0.1:${ipcPort}`, COALESCE_TURN_TOKEN: turnToken }
         : boundary.env;
 
+      const onEvent = (ev: CliStreamEvent) => {
+        if (ev.kind === "tool") {
+          const callId = ev.callId || `cli-call-${++callSeq}`;
+          if (!ev.callId) {
+            const queue = pendingCallIds.get(ev.name) ?? [];
+            queue.push(callId);
+            pendingCallIds.set(ev.name, queue);
+          }
+          addMessage(
+            db,
+            sessionId,
+            "assistant",
+            JSON.stringify({
+              text: pendingThought ? redact(pendingThought) : null,
+              tool_calls: [{ id: callId, type: "function", function: { name: ev.name, arguments: redact(ev.argsPreview) } }],
+            }),
+            true,
+            runId
+          );
+          pendingThought = "";
+          emitAgentEvent({
+            type: "agent:tool",
+            taskId: sessionId,
+            tool: ev.name,
+            argsPreview: ev.argsPreview,
+            toolCallId: callId,
+          });
+        } else if (ev.kind === "tool_result") {
+          const callId = ev.callId || pendingCallIds.get(ev.name)?.shift() || `cli-call-${callSeq}`;
+          addMessage(
+            db,
+            sessionId,
+            "tool",
+            JSON.stringify({
+              tool_call_id: callId,
+              content: ev.ok ? `${ev.name} succeeded` : `${ev.name} failed`,
+              ok: ev.ok,
+            }),
+            true,
+            runId
+          );
+          emitAgentEvent({
+            type: "agent:tool_result",
+            taskId: sessionId,
+            tool: ev.name,
+            ok: ev.ok,
+            toolCallId: callId,
+          });
+        } else if (ev.kind === "thought") {
+          pendingThought = pendingThought ? `${pendingThought}\n${ev.text}` : ev.text;
+          emitAgentEvent({ type: "agent:thought", taskId: sessionId, text: ev.text });
+        } else {
+          emitAgentEvent({ type: "agent:text_delta", taskId: sessionId, text: ev.text });
+        }
+      };
+
+      const extraArgs = [...boundary.argv, ...sessionArgs(cli, sessionId, ref)];
+      const adapter = cliBackend.getHarness?.(cli);
+
       try {
-        reply = await cliBackend.runCliAgent(
-          cli,
-          prompt,
-          model || undefined,
-          undefined,
-          (ev) => {
-            if (ev.kind === "tool") {
-              const callId = ev.callId || `cli-call-${++callSeq}`;
-              if (!ev.callId) {
-                const queue = pendingCallIds.get(ev.name) ?? [];
-                queue.push(callId);
-                pendingCallIds.set(ev.name, queue);
-              }
-              addMessage(
-                db,
-                sessionId,
-                "assistant",
-                JSON.stringify({
-                  text: pendingThought ? redact(pendingThought) : null,
-                  tool_calls: [{ id: callId, type: "function", function: { name: ev.name, arguments: redact(ev.argsPreview) } }],
-                }),
-                true,
-                runId
-              );
-              pendingThought = "";
-              emitAgentEvent({
-                type: "agent:tool",
-                taskId: sessionId,
-                tool: ev.name,
-                argsPreview: ev.argsPreview,
-                toolCallId: callId,
-              });
-            } else if (ev.kind === "tool_result") {
-              const callId = ev.callId || pendingCallIds.get(ev.name)?.shift() || `cli-call-${callSeq}`;
-              addMessage(
-                db,
-                sessionId,
-                "tool",
-                JSON.stringify({
-                  tool_call_id: callId,
-                  content: ev.ok ? `${ev.name} succeeded` : `${ev.name} failed`,
-                  ok: ev.ok,
-                }),
-                true,
-                runId
-              );
-              emitAgentEvent({
-                type: "agent:tool_result",
-                taskId: sessionId,
-                tool: ev.name,
-                ok: ev.ok,
-                toolCallId: callId,
-              });
-            } else if (ev.kind === "thought") {
-              pendingThought = pendingThought ? `${pendingThought}\n${ev.text}` : ev.text;
-              emitAgentEvent({ type: "agent:thought", taskId: sessionId, text: ev.text });
-            } else {
-              emitAgentEvent({ type: "agent:text_delta", taskId: sessionId, text: ev.text });
-            }
-          },
-          [...boundary.argv, ...sessionArgs(cli, sessionId, ref)],
-          cwd,
-          turnEnv,
-          combinedSignal
-        );
+        if (adapter?.runTurn) {
+          const permissionHandler = createCoalescePermissionBridge({
+            db,
+            serverUuid,
+            serverId,
+            sessionId,
+            runId,
+            planMode,
+            signal: combinedSignal,
+          });
+          const turnRes = await adapter.runTurn({
+            prompt,
+            model: model || undefined,
+            cwd,
+            env: turnEnv,
+            extraArgs,
+            sessionRef: ref,
+            sessionId,
+            signal: combinedSignal,
+            onEvent,
+            permissionHandler,
+          });
+          reply = turnRes.reply;
+          if (turnRes.sessionRef && turnRes.sessionRef !== ref) {
+            setAgentLink(db, sessionId, cli, turnRes.sessionRef, model);
+            ref = turnRes.sessionRef;
+          }
+        } else {
+          reply = await cliBackend.runCliAgent(
+            cli,
+            prompt,
+            model || undefined,
+            undefined,
+            onEvent,
+            extraArgs,
+            cwd,
+            turnEnv,
+            combinedSignal
+          );
+        }
         if (wasStopped(sessionId) || signal?.aborted) {
           runState = "interrupted";
           if (!reply) reply = "(stopped by operator)";

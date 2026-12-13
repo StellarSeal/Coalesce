@@ -2,6 +2,7 @@
 
 import type { HarnessCapabilities, HarnessInfo, HarnessTransport } from "@coalesce/shared";
 import type { CliStreamEvent } from "../agent/detect";
+import type { AcpPermissionHandler } from "./acp-client";
 
 export type HarnessEventCallback = (ev: CliStreamEvent) => void;
 
@@ -16,6 +17,7 @@ export interface HarnessTurnRequest {
   timeoutMs?: number;
   signal?: AbortSignal;
   onEvent?: HarnessEventCallback;
+  permissionHandler?: AcpPermissionHandler;
 }
 
 export interface HarnessTurnResult {

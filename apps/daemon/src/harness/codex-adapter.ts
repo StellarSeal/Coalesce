@@ -64,7 +64,18 @@ export function buildCodexArgs(req: HarnessTurnRequest): string[] {
     ? ["exec", "resume", req.sessionRef, "--json", "--skip-git-repo-check"]
     : ["exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check"];
   if (req.model) args.push("-m", req.model);
-  if (req.extraArgs?.length) args.push(...req.extraArgs);
+  if (req.extraArgs?.length) {
+    for (let i = 0; i < req.extraArgs.length; i++) {
+      const flag = req.extraArgs[i];
+      if (flag === "--skip-git-repo-check") continue;
+      if (flag === "--sandbox") {
+        // Already emitted for new sessions and invalid on `codex exec resume`.
+        i += 1;
+        continue;
+      }
+      args.push(flag);
+    }
+  }
   args.push("-");
   return args;
 }
