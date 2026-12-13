@@ -901,6 +901,36 @@ button {
   border-radius: 10px;
 }
 
+.setup-step-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.setup-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.setup-step-pill.active {
+  border-color: var(--accent);
+  background: var(--accent-muted);
+  color: var(--text-main);
+}
+
+.setup-step-pill.done {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  color: var(--success);
+}
+
 .setup-hub-body {
   padding: 20px 24px;
   min-height: 260px;
