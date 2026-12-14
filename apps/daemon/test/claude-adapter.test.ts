@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CliStreamEvent } from "../src/agent/detect";
@@ -63,7 +63,9 @@ describe("Claude Code harness adapter", () => {
     expect(b.argv).toContain("plan");
     expect(JSON.stringify(b)).not.toMatch(/ptlc_|PTERO_KEY/);
     const cfgIdx = b.argv.indexOf("--mcp-config") + 1;
-    const cfg = JSON.parse(b.argv[cfgIdx]);
+    const cfgPath = b.argv[cfgIdx];
+    cleanups.push(() => b.cleanup?.());
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf8"));
     expect(cfg.mcpServers.coalesce.command).toBe("C:/bin/coalesce-mcp.exe");
     expect(cfg.mcpServers.coalesce.env.COALESCE_PANEL_URL).toBe("https://panel.test");
     expect(cfg.mcpServers.coalesce.env.COALESCE_PLAN_MODE).toBe("1");

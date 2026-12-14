@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fetchPanelServers, PterodactylClient } from "../src/api/pterodactyl";
 import { openWorkspace, readServerFile } from "../src/workspace";
+import { decryptBytes } from "../src/security/envelope";
 import { PIPELINE } from "../src/agent/policy";
 import { MCP_TOOLS } from "../src/agent/mcp-catalog";
 
@@ -65,7 +66,7 @@ test("large files cache locally and return bounded slices", async () => {
     expect(result).toContain("Cached in workspace files/config.yml");
     expect(result).toContain("1001: line 1001\n1002: line 1002");
     expect(result).not.toContain("1003: line 1003");
-    expect(readFileSync(join(ws.filesDir, "config.yml"), "utf8")).toBe(content);
+    expect(decryptBytes(readFileSync(join(ws.filesDir, "config.yml")), "workspace.file").toString("utf8")).toBe(content);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 test("cache failure returns bounded evidence, not a false success", async () => {

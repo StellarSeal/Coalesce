@@ -67,6 +67,10 @@ function activeKey(): Buffer {
  * the 32-byte master key in the OS vault. Safe for concurrent calls.
  */
 export async function initDataEncryption(opts: { allowBootstrap?: boolean } = {}): Promise<void> {
+  if (!isCompiledSidecar() && process.env.COALESCE_TEST_EPHEMERAL_KEY === "1") {
+    activeKey();
+    return;
+  }
   if (cachedKey && !initPromise) return;
   if (initPromise) return initPromise;
 

@@ -6,6 +6,7 @@ import { initDb } from "../src/db";
 import { upsertServer } from "../src/db/queries";
 import { listKnowledgeClaims, searchKnowledge, upsertKnowledgeDocument } from "../src/knowledge/bank";
 import { ensureKnowledgeLayout } from "../src/knowledge/layout";
+import { readOpsLog } from "../src/knowledge/lifecycle";
 import { approveSwarmBatch, auditSwarmCandidates, rejectSwarmBatch } from "../src/swarm/audit";
 
 describe("swarm evidence audit and human review gate", () => {
@@ -78,7 +79,9 @@ describe("swarm evidence audit and human review gate", () => {
       expect(approved.verifiedClaims).toBe(1);
       expect(searchKnowledge(db, "srv-alpha", "LuckPerms")).toHaveLength(1);
 
-      const opsLog = readFileSync(ensureKnowledgeLayout(ws).opsLogPath, "utf8");
+      const rawOpsLog = readFileSync(ensureKnowledgeLayout(ws).opsLogPath, "utf8");
+      expect(rawOpsLog.startsWith("enc:v1:")).toBe(true);
+      const opsLog = readOpsLog(ws);
       expect(opsLog).toContain("knowledge.publish");
       expect(opsLog).toContain("candidates/swarm/plugins.md");
 

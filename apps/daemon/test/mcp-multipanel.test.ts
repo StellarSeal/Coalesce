@@ -69,7 +69,7 @@ describe("multi-panel MCP resolution", () => {
 
     const serverScript = join(import.meta.dir, "../src/mcp/server.ts");
     const child = spawn("bun", ["run", serverScript], {
-      env: { ...process.env, COALESCE_DB_PATH: dbPath, COALESCE_PANEL_URL: "", COALESCE_PTERO_KEY: "", COALESCE_CRED_REF: "" },
+      env: { ...process.env, COALESCE_DB_PATH: dbPath, COALESCE_PANEL_URL: "", COALESCE_PTERO_KEY: "", COALESCE_CRED_REF: "", COALESCE_TEST_EPHEMERAL_KEY: "1" },
       stdio: ["pipe", "pipe", "pipe"],
     });
 
@@ -97,6 +97,10 @@ describe("multi-panel MCP resolution", () => {
         child.on("error", (err) => {
           clearTimeout(timer);
           reject(err);
+        });
+        child.on("exit", (code) => {
+          clearTimeout(timer);
+          reject(new Error(`MCP server exited early with code ${code}`));
         });
         child.stdin.write(
           JSON.stringify({
