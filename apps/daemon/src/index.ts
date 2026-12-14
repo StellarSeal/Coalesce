@@ -7,6 +7,7 @@ import { startIpcServer } from "./ipc/server";
 import { warmupAll } from "./agent/warmup";
 import { runAgent } from "./agent";
 import { watchParent } from "./watchdog";
+import { sweepStaleRunConfigs } from "./agent/boundary";
 import { sweepStaleWorkspaceFiles } from "./workspace";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -66,6 +67,7 @@ warmupTimer.unref?.();
 
 const sweepTimer = setTimeout(() => {
   try {
+    sweepStaleRunConfigs();
     const swept = sweepStaleWorkspaceFiles();
     if (swept > 0) logger.info("swept expired workspace files", { count: swept });
   } catch (e) {

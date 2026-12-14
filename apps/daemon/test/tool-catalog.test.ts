@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TOOLS, toolCatalog, destructiveToolNames } from "../src/agent/tools";
 import { MCP_TOOLS, parseMcpRegistry, renderCatalog } from "../src/agent/mcp-catalog";
@@ -143,6 +144,52 @@ describe("CLI execution boundary", () => {
     expect(b.gated).toBe(false);
     expect(b.argv).toEqual([]);
     expect(b.disclosure.length).toBeGreaterThan(20);
+  });
+
+  test("claude and codex never expose COALESCE_TURN_TOKEN or credentialsRef in argv and clean up ephemeral config", () => {
+    const appData = mkdtempSync(join(tmpdir(), "coalesce-boundary-"));
+    const prevAppData = process.env.APPDATA;
+    process.env.APPDATA = appData;
+    try {
+      const secretInput = {
+        ...input,
+        mcpExe: "C:/bin/coalesce-mcp.exe",
+        ipcUrl: "http://127.0.0.1:8787",
+        turnToken: "turn-secret-token-value-12345",
+      };
+
+      const claudeB = turnBoundary("claude", secretInput);
+      expect(claudeB.gated).toBe(true);
+      const idx = claudeB.argv.indexOf("--mcp-config");
+      expect(idx).toBeGreaterThanOrEqual(0);
+      const cfgFile = claudeB.argv[idx + 1]!;
+      expect(existsSync(cfgFile)).toBe(true);
+      expect(claudeB.argv.join(" ")).not.toContain(secretInput.turnToken);
+      expect(claudeB.argv.join(" ")).not.toContain(secretInput.credentialsRef);
+      expect(claudeB.argv.join(" ")).not.toContain(secretInput.ipcUrl);
+      const parsedCfg = JSON.parse(readFileSync(cfgFile, "utf8")) as { mcpServers?: { coalesce?: { env?: Record<string, string> } } };
+      expect(parsedCfg.mcpServers?.coalesce?.env?.COALESCE_TURN_TOKEN).toBe(secretInput.turnToken);
+      claudeB.cleanup?.();
+      expect(existsSync(cfgFile)).toBe(false);
+
+      const codexB = turnBoundary("codex", secretInput);
+      expect(codexB.gated).toBe(true);
+      expect(codexB.argv.join(" ")).toContain("mcp_servers.coalesce.env_vars=");
+      expect(codexB.argv.join(" ")).not.toContain("mcp_servers.coalesce.env={");
+      expect(codexB.argv.join(" ")).not.toContain(secretInput.turnToken);
+      expect(codexB.argv.join(" ")).not.toContain(secretInput.credentialsRef);
+      expect(codexB.env.COALESCE_TURN_TOKEN).toBe(secretInput.turnToken);
+
+      for (const cliId of ["opencode", "goose", "antigravity"]) {
+        const b = turnBoundary(cliId, secretInput);
+        expect(b.argv.join(" ")).not.toContain(secretInput.turnToken);
+        expect(b.argv.join(" ")).not.toContain(secretInput.credentialsRef);
+      }
+    } finally {
+      if (prevAppData === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = prevAppData;
+      rmSync(appData, { recursive: true, force: true });
+    }
   });
 });
 

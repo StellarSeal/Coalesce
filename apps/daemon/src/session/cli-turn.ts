@@ -132,6 +132,7 @@ export async function runCliSessionTurn(
     let taskStarted = false;
     let turnToken = "";
     let turnStarted = false;
+    let boundaryCleanup: (() => void) | undefined;
 
     try {
       const ipcUrl = `http://127.0.0.1:${ipcPort}`;
@@ -145,6 +146,7 @@ export async function runCliSessionTurn(
         ipcUrl,
         turnToken,
       });
+      boundaryCleanup = boundary.cleanup;
       if (boundary.refused || !boundary.gated) {
         revokeTurnToken(turnToken);
         turnToken = "";
@@ -331,6 +333,7 @@ export async function runCliSessionTurn(
       }
       throw e;
     } finally {
+      boundaryCleanup?.();
       if (turnToken) revokeTurnToken(turnToken);
       denyPendingForRun(runId);
       finishRun(db, runId, runState);

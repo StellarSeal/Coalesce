@@ -468,10 +468,9 @@ function killOrphanChildren(pid: number): void {
   );
 }
 
-/** Scrub Coalesce credentials from child CLI env so external agents never
- * inherit panel keys, credential refs, IPC tokens, or the JWT signing secret. */
-const SENSITIVE_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|CRED_REF|IPC_TOKEN|JWT_SECRET))$/i;
-const RAW_SECRET_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|IPC_TOKEN|JWT_SECRET))$/i;
+/** Scrub Coalesce credentials and unsafe override flags from child CLI env. */
+const SENSITIVE_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|CRED_REF|IPC_TOKEN|JWT_SECRET|DATA_KEY|MCP_ALLOW_DESTRUCTIVE|DEV_NO_AUTH))$/i;
+const RAW_SECRET_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|IPC_TOKEN|JWT_SECRET|DATA_KEY|MCP_ALLOW_DESTRUCTIVE|DEV_NO_AUTH))$/i;
 export function scrubCoalesceEnv(sourceEnv: Record<string, string | undefined> = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(sourceEnv)) {
@@ -546,7 +545,7 @@ export async function runCliAgent(
     stdout: "pipe",
     stderr: "pipe",
     stdin: "pipe",
-    env: { ...scrubCoalesceEnv(), ...extraEnv },
+    env: buildChildEnv(extraEnv),
     cwd,
   });
   let timedOut = false;

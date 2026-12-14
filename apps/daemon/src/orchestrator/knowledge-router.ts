@@ -150,6 +150,7 @@ export function createHarnessDiscoveryRunner(opts: HarnessDiscoveryRunnerOptions
       runId,
       planMode: true,
     });
+    let boundaryCleanup: (() => void) | undefined;
     try {
       const boundary = turnBoundary(opts.harnessId, {
         panelUrl: opts.server.panelUrl,
@@ -160,6 +161,7 @@ export function createHarnessDiscoveryRunner(opts: HarnessDiscoveryRunnerOptions
         ipcUrl,
         turnToken,
       });
+      boundaryCleanup = boundary.cleanup;
       if (boundary.refused) {
         throw new Error(boundary.refused);
       }
@@ -198,6 +200,7 @@ export function createHarnessDiscoveryRunner(opts: HarnessDiscoveryRunnerOptions
         content: content || `# ${shard.title}\n\n- [inferred] No output returned by \`${opts.harnessId}\` for shard \`${shard.id}\`.`,
       };
     } finally {
+      boundaryCleanup?.();
       revokeTurnToken(turnToken);
     }
   };

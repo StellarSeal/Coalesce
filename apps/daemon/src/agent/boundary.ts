@@ -1,4 +1,4 @@
-import { databasePath } from "../paths";
+import { dataDirectory, databasePath } from "../paths";
 // CLI execution boundary (N2b/N2-R, operator chose Option B: keep CLI tools, gate them).
 //
 // A CLI agent brings host tools (shell, file edit). Coalesce's destructive gate
@@ -16,7 +16,7 @@ import { databasePath } from "../paths";
 // A verified CLI whose gate cannot be built (MCP exe missing, unusable path) is
 // refused, never run ungated and never faked as gated.
 
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { dlopen, FFIType, ptr } from "bun:ffi";
 import { MCP_TOOLS } from "./mcp-catalog";
@@ -53,6 +53,8 @@ export interface TurnBoundary {
   env: Record<string, string>;
   /** Statement shipped to the model so it plans around the boundary. */
   disclosure: string;
+  /** Optional cleanup hook removing temporary per-turn config files after child exit. */
+  cleanup?: () => void;
 }
 
 const UNGATED =
@@ -129,6 +131,35 @@ function tomlEscape(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
 }
 
+export function runConfigDir(): string {
+  return join(dataDirectory(), "run");
+}
+
+/** Sweep orphaned ephemeral per-turn MCP config files left by crashed CLI runs. */
+export function sweepStaleRunConfigs(maxAgeMs = 60 * 60 * 1000, dir = runConfigDir()): number {
+  if (!existsSync(dir)) return 0;
+  let removed = 0;
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || entry.isSymbolicLink() || !/^mcp-.*\.json$/i.test(entry.name)) continue;
+      const full = join(dir, entry.name);
+      try {
+        if (lstatSync(full).isSymbolicLink()) continue;
+        if (statSync(full).mtimeMs < cutoff) {
+          rmSync(full, { force: true });
+          removed++;
+        }
+      } catch {
+        // ignore transient file locks
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return removed;
+}
+
 function buildMcpEnv(input: TurnBoundaryInput): Record<string, string> {
   const env: Record<string, string> = {};
   if (input.panelUrl && input.credentialsRef) {
@@ -200,8 +231,8 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
     const found = input.mcpExe === undefined ? findMcpExe() : input.mcpExe;
     const argv = ["--sandbox", "read-only", "--skip-git-repo-check"];
     if (found && input.panelUrl && input.credentialsRef) {
-      const envInline = Object.entries(mcpEnv)
-        .map(([k, v]) => `${k}="${tomlEscape(v)}"`)
+      const envVarsToml = Object.keys(mcpEnv)
+        .map((k) => `"${tomlEscape(k)}"`)
         .join(",");
       argv.push(
         "-c",
@@ -211,7 +242,7 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
         "-c",
         "mcp_servers.coalesce.enabled=true",
         "-c",
-        `mcp_servers.coalesce.env={${envInline}}`,
+        `mcp_servers.coalesce.env_vars=[${envVarsToml}]`,
         "-c",
         'approval_policy="never"'
       );
@@ -235,6 +266,9 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
       return refused("Server profile has no panel URL or credential reference; claude cannot be restricted, so the turn was not run.");
     }
     const mcpEnv = buildMcpEnv(input);
+    const cfgDir = runConfigDir();
+    mkdirSync(cfgDir, { recursive: true, mode: 0o700 });
+    const configPath = join(cfgDir, `mcp-${crypto.randomUUID()}.json`);
     const mcpConfigJson = JSON.stringify({
       mcpServers: {
         coalesce: {
@@ -244,6 +278,7 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
         },
       },
     });
+    writeFileSync(configPath, mcpConfigJson, { encoding: "utf8", mode: 0o600 });
     const allowedTools = input.planMode
       ? MCP_TOOLS.filter((t) => !t.destructive)
           .map((t) => `mcp__coalesce__${t.name}`)
@@ -256,7 +291,7 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
       allowedTools,
       "--strict-mcp-config",
       "--mcp-config",
-      mcpConfigJson,
+      configPath,
       ...(input.planMode ? ["--permission-mode", "plan"] : []),
     ];
     return {
@@ -264,6 +299,13 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
       mechanism: "permission-deny",
       argv,
       env: mcpEnv,
+      cleanup: () => {
+        try {
+          rmSync(configPath, { force: true });
+        } catch {
+          // ignore cleanup failures
+        }
+      },
       disclosure:
         "Host shell and file-edit tools are disabled for this turn. Use the Coalesce MCP tools for all server work. Destructive Coalesce tools may be blocked pending operator approval." +
         plan,

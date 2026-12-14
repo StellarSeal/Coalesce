@@ -78,12 +78,18 @@ describe("daemon security hardening", () => {
         COALESCE_IPC_TOKEN: "ipc-must-be-dropped",
         COALESCE_JWT_SECRET: "jwt-must-be-dropped",
         COALESCE_LLM_API_KEY: "llm-must-be-dropped",
+        COALESCE_DATA_KEY: "data-key-must-be-dropped",
+        COALESCE_MCP_ALLOW_DESTRUCTIVE: "1",
+        COALESCE_DEV_NO_AUTH: "1",
       },
       {
         PATH: "C:\\Windows\\System32",
         COALESCE_CRED_REF: "host-ref-dropped",
         COALESCE_IPC_TOKEN: "host-ipc-dropped",
         COALESCE_JWT_SECRET: "host-jwt-dropped",
+        COALESCE_MCP_ALLOW_DESTRUCTIVE: "1",
+        COALESCE_DATA_KEY: "host-data-key-dropped",
+        COALESCE_DEV_NO_AUTH: "1",
       }
     );
     expect(env.COALESCE_CRED_REF).toBe("ptero/panel/client");
@@ -93,6 +99,9 @@ describe("daemon security hardening", () => {
     expect(env.COALESCE_IPC_TOKEN).toBeUndefined();
     expect(env.COALESCE_JWT_SECRET).toBeUndefined();
     expect(env.COALESCE_LLM_API_KEY).toBeUndefined();
+    expect(env.COALESCE_DATA_KEY).toBeUndefined();
+    expect(env.COALESCE_MCP_ALLOW_DESTRUCTIVE).toBeUndefined();
+    expect(env.COALESCE_DEV_NO_AUTH).toBeUndefined();
     expect(env.PATH).toBe("C:\\Windows\\System32");
   });
 
