@@ -77,6 +77,7 @@ import type {
   KnowledgeFormat,
   KnowledgeScope,
   KnowledgeStatus,
+  PermissionMode,
 } from "@coalesce/shared";
 import { ensureChatDirectory, ensureWorkspace, openWorkspace, readSetup, writeSetup, listDocs, readDoc, writeDoc, setSetupDone, removeChatDirectory, removeWorkspaceDirectory } from "../workspace";
 
@@ -573,6 +574,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           const globalModel = getSetting(deps.db, "agent.model");
           const cli = linked?.cli ?? globalCli;
           const model = linked ? linked.model : globalModel; // null = backend default, not current global model
+          const permissionMode: PermissionMode = body.permissionMode === "autonomous" ? "autonomous" : "ask";
           if (cli) {
             if (!getServer(deps.db, session.serverUuid)) {
               return json({ error: `no server profile for uuid ${session.serverUuid}` }, 404);
@@ -587,6 +589,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
                   model: model ?? null,
                   content: body.content,
                   planMode: body.planMode === true,
+                  permissionMode,
                   signal: req.signal,
                 }
               );
@@ -605,6 +608,7 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           }
           const { provider, ctx } = built;
           ctx.planMode = body.planMode === true;
+          ctx.permissionMode = permissionMode;
           let result;
           try {
             result = await runSessionTurn(

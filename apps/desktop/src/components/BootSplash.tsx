@@ -50,7 +50,9 @@ export function BootSplash({
         if (exiting && e.target === e.currentTarget) finish();
       }}
     >
-      <CoalesceMark size={36} />
+      <div className={`boot-mark${error ? " boot-mark-idle" : ""}`}>
+        <CoalesceMark size={36} />
+      </div>
       <div className="boot-logo">Coalesce</div>
       <div className="boot-sub">server operations, unified</div>
       <div className="boot-status">

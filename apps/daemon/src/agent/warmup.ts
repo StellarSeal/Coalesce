@@ -105,8 +105,15 @@ async function warmupPanel(db: Db, uuid: string, panelUrl: string, credentialsRe
 /** Passive probes only; never throws - each probe records its own outcome. */
 export async function warmupAll(db: Db): Promise<void> {
   const t0 = Date.now();
-  const jobs: Promise<unknown>[] = [warmupNative(db)];
-  for (const s of listServers(db)) jobs.push(warmupPanel(db, s.uuid, s.panelUrl, s.credentialsRef));
-  await Promise.all(jobs);
+  const servers = listServers(db);
+  const concurrency = Math.min(2, servers.length);
+  let cursor = 0;
+  const runPanels = Array.from({ length: concurrency }, async () => {
+    while (cursor < servers.length) {
+      const s = servers[cursor++];
+      await warmupPanel(db, s.uuid, s.panelUrl, s.credentialsRef);
+    }
+  });
+  await Promise.all([warmupNative(db), ...runPanels]);
   logger.info("warmup complete", { probes: states.size, ms: Date.now() - t0 });
 }

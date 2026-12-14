@@ -700,8 +700,24 @@ button {
   justify-content: center;
   gap: 14px;
   opacity: 1;
+  contain: strict;
+  will-change: opacity;
   transition: opacity 260ms ease-out;
-  animation: fade-in 180ms ease-out both;
+}
+
+.boot-mark {
+  display: inline-flex;
+  will-change: transform, opacity;
+  animation: boot-mark-pulse 2s ease-in-out infinite;
+}
+
+.boot-mark-idle {
+  animation: none;
+}
+
+@keyframes boot-mark-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.92; }
+  50% { transform: scale(1.04); opacity: 1; }
 }
 
 .boot-splash.boot-exit {
@@ -785,6 +801,13 @@ button {
 @keyframes boot-indeterminate {
   from { transform: translateX(-100%); }
   to { transform: translateX(250%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .boot-mark,
+  .boot-bar-fill {
+    animation: none;
+  }
 }
 
 /* App stays mounted (inert) under the splash and settles in when it leaves. */

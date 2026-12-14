@@ -9,10 +9,11 @@
 // approval of a destructive tool on this server, while this turn runs), it dies
 // when the turn ends, and a plan-mode turn can never be approved.
 
+import type { PermissionMode } from "@coalesce/shared";
 import type { Db } from "../db";
 import { getServer } from "../db/queries";
 import { isDestructiveMcpTool } from "../capabilities/registry";
-import { requestInteractiveApproval, denyPendingForRun } from "./approval";
+import { autoApproveForRun, requestInteractiveApproval, denyPendingForRun } from "./approval";
 
 interface TurnGrant {
   serverUuid: string;
@@ -20,6 +21,7 @@ interface TurnGrant {
   sessionId?: string;
   runId: string;
   planMode: boolean;
+  permissionMode?: PermissionMode;
 }
 
 const grants = new Map<string, TurnGrant>();
@@ -64,6 +66,17 @@ export async function handleMcpApproval(db: Db, input: unknown, timeoutMs = 60_0
   const target = (args as Record<string, unknown>).uuid;
   if (typeof target !== "string" || !sameServer(profile.uuid, target)) {
     return no(403, "call targets a different server than this turn is bound to");
+  }
+  if (grant.permissionMode === "autonomous") {
+    const approved = autoApproveForRun(db, {
+      serverUuid: grant.serverUuid,
+      serverId: grant.serverId,
+      sessionId: grant.sessionId,
+      runId: grant.runId,
+      tool,
+      args: args as Record<string, unknown>,
+    });
+    return { status: 200, body: { approved } };
   }
   const approved = await requestInteractiveApproval(
     grant.serverUuid,

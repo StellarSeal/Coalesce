@@ -251,4 +251,62 @@ describe("Composer, Sidebar, and CSS tokens", () => {
     expect(css).toContain("--border:");
     expect(css).toContain("--bg:");
   });
+
+  test("Composer permission mode dropdown defaults to ask, disables in plan mode, and forwards autonomous", async () => {
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const sent: Array<[string, boolean, string | undefined]> = [];
+
+    try {
+      await act(async () => {
+        root.render(
+          <Composer
+            sessionKey="sess-perm"
+            onSend={(text, plan, perm) => {
+              sent.push([text, plan, perm]);
+              return true;
+            }}
+            onCompact={() => {}}
+            onStop={() => {}}
+            running={false}
+            disabled={false}
+            contextTokens={0}
+          />
+        );
+      });
+
+      const select = container.querySelector("select[aria-label='Permission mode']") as HTMLSelectElement;
+      const planCheckbox = container.querySelector("input[type='checkbox']") as HTMLInputElement;
+      const textarea = container.querySelector("textarea")!;
+      const sendBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Send")!;
+
+      expect(select).toBeDefined();
+      expect(select.value).toBe("ask");
+      expect(select.disabled).toBe(false);
+
+      // Switch to autonomous and send -> passes "autonomous" and clears chat box immediately.
+      await act(async () => {
+        select.value = "autonomous";
+        select.dispatchEvent(new dom.Event("change", { bubbles: true }) as unknown as Event);
+      });
+      expect(select.value).toBe("autonomous");
+
+      await act(async () => {
+        setTextareaValue(textarea, "Restart server");
+      });
+      await act(async () => {
+        sendBtn.click();
+      });
+      expect(sent).toEqual([["Restart server", false, "autonomous"]]);
+      expect(textarea.value).toBe("");
+
+      // Enabling Plan mode disables the permission mode dropdown.
+      await act(async () => {
+        planCheckbox.click();
+      });
+      expect(select.disabled).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });

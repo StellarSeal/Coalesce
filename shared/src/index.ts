@@ -382,6 +382,8 @@ export interface SwarmAuditReport {
 
 // --- Knowledge-fetch orchestration & low-cost worker routing ---
 
+export type PermissionMode = "ask" | "autonomous";
+
 export interface KnowledgeOrchestratorConfig {
   harnessId: string | null;
   model: string | null;

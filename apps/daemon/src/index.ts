@@ -48,9 +48,13 @@ process.on("uncaughtException", (err) => {
 server = startIpcServer(config, { db, shutdown });
 logger.info("daemon ready", { port: config.ipcPort, panel: config.panelUrl, bootMs: Math.round(process.uptime() * 1000) });
 
-// Warm-up: passive native-provider and panel probes. Fire-and-forget - IPC
-// must accept immediately; agent CLIs are probed on demand (see ipc/server.ts).
-void warmupAll(db);
+// Warm-up: defer passive native-provider and panel probes briefly so initial
+// desktop IPC requests (/health, /access-points, /servers) are served
+// immediately without competing with PowerShell DPAPI or network spawns.
+const warmupTimer = setTimeout(() => {
+  void warmupAll(db);
+}, 1500);
+warmupTimer.unref?.();
 
 // Parent watchdog: the desktop passes its PID; if it dies (crash, installer
 // replacement, taskkill), self-terminate so we never orphan on the IPC port.

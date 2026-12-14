@@ -5,9 +5,94 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <title>Coalesce</title>
+    <style>
+      html,
+      body,
+      #root {
+        margin: 0;
+        height: 100%;
+        background: #0b0b10;
+        color: #ecebf5;
+        font-family: "Inter Variable", Inter, system-ui, -apple-system, sans-serif;
+      }
+      .preboot-splash {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: #0b0b10;
+      }
+      .preboot-mark {
+        width: 36px;
+        height: 36px;
+        animation: preboot-pulse 2s ease-in-out infinite;
+        will-change: transform, opacity;
+      }
+      .preboot-logo {
+        font-size: 34px;
+        font-weight: 800;
+        letter-spacing: 0.35em;
+        text-indent: 0.35em;
+      }
+      .preboot-sub {
+        font-size: 11px;
+        color: #6b6885;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+      }
+      .preboot-stage {
+        margin-top: 18px;
+        font-size: 11px;
+        color: #9e9bb8;
+      }
+      .preboot-bar {
+        width: 220px;
+        height: 2px;
+        background: #232234;
+        border-radius: 1px;
+        overflow: hidden;
+        margin-top: 8px;
+      }
+      .preboot-bar-fill {
+        width: 40%;
+        height: 100%;
+        background: #a17aff;
+        will-change: transform;
+        animation: preboot-indeterminate 1.1s ease-in-out infinite;
+      }
+      @keyframes preboot-indeterminate {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(250%); }
+      }
+      @keyframes preboot-pulse {
+        0%, 100% { transform: scale(1); opacity: 0.92; }
+        50% { transform: scale(1.04); opacity: 1; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .preboot-mark,
+        .preboot-bar-fill {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="preboot-splash" role="status" aria-live="polite">
+        <svg class="preboot-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M22.5 9.2A9.2 9.2 0 1 0 22.5 22.8" stroke="#A17AFF" stroke-width="2.75" stroke-linecap="round" />
+          <path d="M18.6 12.6A5.1 5.1 0 1 0 18.6 19.4" stroke="#E0D2FF" stroke-width="2" stroke-linecap="round" opacity="0.82" />
+          <circle cx="16" cy="16" r="2.2" fill="#A17AFF" />
+        </svg>
+        <div class="preboot-logo">Coalesce</div>
+        <div class="preboot-sub">server operations, unified</div>
+        <div class="preboot-stage">Starting daemon</div>
+        <div class="preboot-bar"><div class="preboot-bar-fill"></div></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

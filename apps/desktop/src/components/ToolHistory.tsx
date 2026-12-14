@@ -31,28 +31,32 @@ export const ToolHistory = memo(function ToolHistory({
         <span>{label ?? `${calls.length} tool call${calls.length === 1 ? "" : "s"}`}</span>
         {label && calls.length > 0 && <span style={{ color: "var(--text-dim)" }}>· {calls.length}</span>}
       </button>
-      {open && (
-        <ul className="tool-history-list">
-          {calls.map((c) => (
-            <li key={c.key} className="tool-row">
-              <span className={`tool-dot ${c.ok === null ? "pending" : c.ok ? "ok" : "fail"}`} />
-              <span className="tool-row-name">{c.name}</span>
-              <span className="tool-row-args">{preview(c.args)}</span>
-              {c.durationMs !== null && (
-                <span className="tool-row-dur">{(c.durationMs / 1000).toFixed(1)}s</span>
-              )}
-              <button
-                className="icon-btn"
-                aria-label={`Show full ${c.name} call`}
-                title="Show full call"
-                onClick={() => setDetail(c)}
-              >
-                ⤢
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <div className={`tool-history-body ${open ? "open" : ""}`} aria-hidden={!open}>
+        <div className="tool-history-body-inner">
+          {open && (
+            <ul className="tool-history-list">
+              {calls.map((c) => (
+                <li key={c.key} className="tool-row">
+                  <span className={`tool-dot ${c.ok === null ? "pending" : c.ok ? "ok" : "fail"}`} />
+                  <span className="tool-row-name">{c.name}</span>
+                  <span className="tool-row-args">{preview(c.args)}</span>
+                  {c.durationMs !== null && (
+                    <span className="tool-row-dur">{(c.durationMs / 1000).toFixed(1)}s</span>
+                  )}
+                  <button
+                    className="icon-btn"
+                    aria-label={`Show full ${c.name} call`}
+                    title="Show full call"
+                    onClick={() => setDetail(c)}
+                  >
+                    ⤢
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
       {detail && (
         <Modal title={`Tool call · ${detail.name}`} onClose={() => setDetail(null)} wide>
           <div className="message-meta">

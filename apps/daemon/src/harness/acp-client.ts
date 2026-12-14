@@ -3,9 +3,10 @@
 // to Coalesce's exact approval gate), session/update event streaming, abort
 // cancellation, and deterministic child-tree cleanup.
 
+import type { PermissionMode } from "@coalesce/shared";
 import type { Db } from "../db";
 import { buildChildEnv, killTree, type CliStreamEvent } from "../agent/detect";
-import { requestInteractiveApproval } from "../agent/approval";
+import { autoApproveForRun, requestInteractiveApproval } from "../agent/approval";
 import { getCapability } from "../capabilities/registry";
 
 export interface AcpMcpServerConfig {
@@ -462,6 +463,7 @@ export interface CoalescePermissionBridgeCtx {
   sessionId?: string;
   runId: string;
   planMode?: boolean;
+  permissionMode?: PermissionMode;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -503,6 +505,18 @@ export function createCoalescePermissionBridge(ctx: CoalescePermissionBridgeCtx)
     }
     if (!cap.requiresApproval) {
       return allowOutcome(req.options);
+    }
+    if (ctx.permissionMode === "autonomous") {
+      const approved = autoApproveForRun(ctx.db, {
+        serverUuid: ctx.serverUuid,
+        serverId: ctx.serverId,
+        sessionId: ctx.sessionId,
+        runId: ctx.runId,
+        toolCallId: req.toolCall?.toolCallId,
+        tool: toolName,
+        args: toArgsRecord(req.toolCall?.rawInput),
+      });
+      return approved ? allowOutcome(req.options) : rejectOutcome(req.options);
     }
     const approved = await requestInteractiveApproval(
       ctx.serverUuid,

@@ -20,6 +20,7 @@ import type {
   KnowledgeSearchHit,
   KnowledgeStatus,
   OrchestratorJob,
+  PermissionMode,
   ScheduledTask,
   ScheduledTaskMode,
   SftpConfig,
@@ -54,24 +55,31 @@ export async function setSecret(key: string, secret: string): Promise<void> {
 // IPC bearer token from the Tauri bootstrap (per-app-run random credential).
 // Cached after first fetch; empty string marks "unavailable" (dev browser).
 let cachedIpcToken: string | null = null;
+let ipcTokenPromise: Promise<string | null> | null = null;
 
 export function _setIpcTokenForTest(token: string | null): void {
   cachedIpcToken = token;
+  ipcTokenPromise = null;
 }
 
 async function ipcToken(): Promise<string | null> {
-  if (cachedIpcToken) return cachedIpcToken;
+  if (cachedIpcToken !== null) return cachedIpcToken || null;
   if (!isTauri()) {
     cachedIpcToken = "";
     return null;
   }
-  try {
-    const { invoke } = await import("@tauri-apps/api/core");
-    cachedIpcToken = await invoke<string>("get_ipc_token");
-  } catch {
-    cachedIpcToken = "";
-  }
-  return cachedIpcToken || null;
+  ipcTokenPromise ??= (async () => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      cachedIpcToken = await invoke<string>("get_ipc_token");
+    } catch {
+      cachedIpcToken = "";
+    } finally {
+      ipcTokenPromise = null;
+    }
+    return cachedIpcToken || null;
+  })();
+  return ipcTokenPromise;
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -199,13 +207,14 @@ export async function sendMessage(
   sessionId: string,
   content: string,
   confirmDestructive = false,
-  planMode = false
+  planMode = false,
+  permissionMode: PermissionMode = "ask"
 ): Promise<{ reply: string; compacted: boolean }> {
   const res = await req<{ data: { reply: string; compacted: boolean } }>(
     `/sessions/${sessionId}/messages`,
     {
       method: "POST",
-      body: JSON.stringify({ content, confirmDestructive, planMode }),
+      body: JSON.stringify({ content, confirmDestructive, planMode, permissionMode }),
     }
   );
   return res.data;

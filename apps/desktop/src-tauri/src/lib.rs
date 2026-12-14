@@ -90,23 +90,31 @@ fn get_ipc_port() -> u16 {
 }
 
 #[tauri::command]
-fn set_secret(key: String, secret: String) -> Result<(), String> {
-    keyring::Entry::new("Coalesce", &key)
-        .map_err(|e| e.to_string())?
-        .set_password(&secret)
-        .map_err(|e| e.to_string())
+async fn set_secret(key: String, secret: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        keyring::Entry::new("Coalesce", &key)
+            .map_err(|e| e.to_string())?
+            .set_password(&secret)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn get_secret(key: String) -> Result<Option<String>, String> {
-    match keyring::Entry::new("Coalesce", &key)
-        .map_err(|e| e.to_string())?
-        .get_password()
-    {
-        Ok(s) => Ok(Some(s)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e.to_string()),
-    }
+async fn get_secret(key: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match keyring::Entry::new("Coalesce", &key)
+            .map_err(|e| e.to_string())?
+            .get_password()
+        {
+            Ok(s) => Ok(Some(s)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Drain a child pipe on a background thread. Piped stdout/stderr that nobody
@@ -243,6 +251,13 @@ pub fn run() {
             get_ipc_port
         ])
         .setup(|app| {
+            // Launch and supervise the daemon child off the UI thread first so it
+            // boots in parallel with log plugin and tray initialization.
+            let ipc_token = uuid::Uuid::new_v4().to_string();
+            app.manage(IpcToken(ipc_token.clone()));
+            let handle = app.handle().clone();
+            std::thread::spawn(move || supervise_daemon(handle, ipc_token));
+
             // Every build keeps a bounded log file (daemon output included) under
             // the OS log dir; release builds otherwise kept no diagnostics at all.
             app.handle().plugin(
@@ -291,12 +306,6 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
-
-            // Launch and supervise the daemon child off the UI thread.
-            let ipc_token = uuid::Uuid::new_v4().to_string();
-            app.manage(IpcToken(ipc_token.clone()));
-            let handle = app.handle().clone();
-            std::thread::spawn(move || supervise_daemon(handle, ipc_token));
 
             Ok(())
         })

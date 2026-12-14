@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import type { PermissionMode } from "@coalesce/shared";
 
 interface ComposerProps {
   /** Session scope key so drafts and pending submissions stay isolated across switches. */
@@ -6,7 +7,7 @@ interface ComposerProps {
   /** Provisional server key used before a server has an active session; promoted on first send. */
   provisionalKey?: string | null;
   /** Returns true when the turn was accepted (draft clears); false preserves the draft. */
-  onSend: (text: string, planMode: boolean) => boolean | Promise<boolean>;
+  onSend: (text: string, planMode: boolean, permissionMode?: PermissionMode) => boolean | Promise<boolean>;
   onCompact: () => void;
   /** Ask the daemon to stop the running turn (flush = checkpoint, not rollback). */
   onStop: () => void;
@@ -33,6 +34,7 @@ export const Composer = memo(function Composer({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [submittingKeys, setSubmittingKeys] = useState<Record<string, boolean>>({});
   const [planMode, setPlanMode] = useState(false);
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>("ask");
   const prevRef = useRef<{ key: string; provisional: boolean }>({ key, provisional: isProvisional });
   const promotedToRef = useRef<Record<string, string>>({});
 
@@ -70,7 +72,7 @@ export const Composer = memo(function Composer({
     const submittedText = text;
     setSubmittingKeys((prev) => ({ ...prev, [originKey]: true }));
     try {
-      const accepted = await onSend(trimmed, planMode);
+      const accepted = await onSend(trimmed, planMode, permissionMode);
       if (accepted) {
         const promotedKey = promotedToRef.current[originKey];
         setDrafts((prev) => {
@@ -120,13 +122,32 @@ export const Composer = memo(function Composer({
       </div>
 
       <div className="composer-footer">
-        <label
-          style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
-          title="Read-only turn: the agent investigates and proposes a plan, and cannot change the server."
-        >
-          <input type="checkbox" checked={planMode} onChange={(e) => setPlanMode(e.target.checked)} style={{ cursor: "pointer" }} />
-          <span style={{ color: planMode ? "var(--accent, var(--warning))" : "var(--text-dim)" }}>Plan mode</span>
-        </label>
+        <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          <label
+            style={{ display: "flex", alignItems: "center", gap: "6px", cursor: "pointer" }}
+            title="Read-only turn: the agent investigates and proposes a plan, and cannot change the server."
+          >
+            <input type="checkbox" checked={planMode} onChange={(e) => setPlanMode(e.target.checked)} style={{ cursor: "pointer" }} />
+            <span style={{ color: planMode ? "var(--accent, var(--warning))" : "var(--text-dim)" }}>Plan mode</span>
+          </label>
+          <select
+            className={`composer-perm-select ${permissionMode === "autonomous" && !planMode ? "autonomous" : ""}`}
+            aria-label="Permission mode"
+            value={permissionMode}
+            disabled={planMode}
+            onChange={(e) => setPermissionMode(e.target.value as PermissionMode)}
+            title={
+              planMode
+                ? "Plan mode enforces read-only access"
+                : permissionMode === "autonomous"
+                  ? "Autonomous: destructive tool calls execute automatically within this live run"
+                  : "Ask for approval before running destructive tool calls"
+            }
+          >
+            <option value="ask">Ask for approval</option>
+            <option value="autonomous">Autonomous</option>
+          </select>
+        </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <span className="metric" style={{ color: pct >= 80 ? "var(--warning)" : "var(--text-dim)", whiteSpace: "nowrap" }}>

@@ -68,6 +68,46 @@ export function recordApproval(
 }
 
 /**
+ * Record and immediately consume an auto-approval for a live run operating in
+ * `autonomous` permission mode. Fails closed on unknown capabilities, missing
+ * runId, or DB persistence errors.
+ */
+export function autoApproveForRun(
+  db: Db | undefined,
+  input: {
+    serverUuid: string;
+    serverId?: string;
+    sessionId?: string;
+    runId: string;
+    toolCallId?: string;
+    tool: string;
+    args: Record<string, unknown>;
+  }
+): boolean {
+  if (!input.runId) return false;
+  const cap = getCapability(input.tool);
+  if (!cap) return false;
+  if (!db) return true;
+  try {
+    const id = crypto.randomUUID();
+    createOperationApproval(db, {
+      id,
+      serverUuid: input.serverUuid,
+      serverId: input.serverId,
+      sessionId: input.sessionId,
+      runId: input.runId,
+      toolCallId: input.toolCallId,
+      toolName: input.tool,
+      args: input.args,
+      status: "pending",
+    });
+    return resolveOperationApproval(db, id, "approved", { consumeImmediately: true });
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Consume an exact approval for (server_uuid, run_id, tool, canonical_args).
  * Checks authoritative operation_approvals first; falls back to legacy
  * tool_approvals strictly for pre-existing rows created before schema v3.

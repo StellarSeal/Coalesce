@@ -175,11 +175,12 @@ pub fn reclaim_ipc_port(port: u16) -> io::Result<()> {
     }
     if killed {
         // Wait for the socket to actually close before the new daemon binds.
-        for _ in 0..40 {
-            if std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        for _ in 0..60 {
+            if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(25)).is_err() {
                 return Ok(());
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(std::time::Duration::from_millis(15));
         }
     }
     Ok(())

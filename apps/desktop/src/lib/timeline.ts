@@ -182,7 +182,28 @@ export function buildTimeline(messages: MinimalMessage[]): TimelineItem[] {
     // Unknown role (system rows are not sent over IPC) — skip defensively.
     i += 1;
   }
-  return items;
+
+  // Merge consecutive assistant tool-step rows + final reply of the same turn
+  // into a single assistant timeline item with one combined ToolHistory.
+  const merged: TimelineItem[] = [];
+  for (const curr of items) {
+    const prev = merged[merged.length - 1];
+    if (
+      prev &&
+      prev.kind === "assistant" &&
+      !prev.summary &&
+      prev.calls.length > 0 &&
+      curr.kind === "assistant" &&
+      !curr.summary
+    ) {
+      prev.calls = [...prev.calls, ...curr.calls];
+      prev.orphanResults = [...prev.orphanResults, ...curr.orphanResults];
+      if (curr.text) prev.text = curr.text;
+      continue;
+    }
+    merged.push(curr);
+  }
+  return merged;
 }
 
 interface LiveToolEvent {

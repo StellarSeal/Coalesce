@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { lazy, memo, startTransition, Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   detectKnowledgeFetchIntent,
   type ServerProfile,
@@ -8,6 +8,7 @@ import {
   type AgentCurrent,
   type KnowledgeOrchestratorConfig,
   type KnowledgeOrchestratorStatus,
+  type PermissionMode,
 } from "@coalesce/shared";
 import {
   listServers,
@@ -68,10 +69,13 @@ import { Composer } from "./components/Composer";
 import { ConsoleDrawer } from "./components/ConsoleDrawer";
 import { BootSplash } from "./components/BootSplash";
 import { SessionTabs, type TileState } from "./components/SessionTabs";
-import { OnboardingWizard } from "./components/OnboardingWizard";
 import { AppShell } from "./components/AppShell";
 import { ApprovalInboxBanner } from "./components/ApprovalInboxBanner";
 import type { AppViewId } from "./lib/navigation";
+
+const OnboardingWizard = lazy(() =>
+  import("./components/OnboardingWizard").then((m) => ({ default: m.OnboardingWizard }))
+);
 
 const SettingsModal = lazy(() =>
   import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal }))
@@ -161,6 +165,8 @@ export default function App() {
 
   // Act 2: boot animation, first-time wizard, tab tiling
   const [booting, setBooting] = useState(true);
+  const [daemonReady, setDaemonReady] = useState(false);
+  const [workspaceMounted, setWorkspaceMounted] = useState(false);
   const [bootStage, setBootStage] = useState<StartupStage>("daemon");
   const [bootError, setBootError] = useState<string | null>(null);
   const [bootExiting, setBootExiting] = useState(false);
@@ -183,6 +189,7 @@ export default function App() {
   const [pendingKnowledgeFetch, setPendingKnowledgeFetch] = useState<{
     content: string;
     planMode: boolean;
+    permissionMode: PermissionMode;
     reason: string;
     shards: string[];
     status: KnowledgeOrchestratorStatus;
@@ -196,7 +203,6 @@ export default function App() {
 
   useEffect(() => {
     applyPrefs(loadPrefs());
-    getContextSettings().then((c) => setContextLimit(c.limit)).catch(() => {});
   }, []);
 
   // Busy-set write helper + derived flag for the active session.
@@ -317,8 +323,9 @@ export default function App() {
     if (activeSession && !busy.has(activeSession.id)) refreshMessages(activeSession.id);
   };
 
-  // Init
+  // Init — gated on daemonReady so sockets and health polling never hammer loopback pre-boot.
   useEffect(() => {
+    if (!daemonReady) return;
     checkHealth();
     refreshServers();
 
@@ -397,7 +404,7 @@ export default function App() {
       unLog();
       unAgent();
     };
-  }, [checkHealth, refreshServers, setBusySession]);
+  }, [daemonReady, checkHealth, refreshServers, setBusySession]);
 
   // Server switch — clear dependent view synchronously so stale server state never stays interactive.
   useEffect(() => {
@@ -443,10 +450,22 @@ export default function App() {
     setBootStage("daemon");
     runStartup({ health: daemonHealth, accessPoints: listAccessPoints }, setBootStage, { signal: ctl })
       .then(async ({ needsOnboarding }) => {
-        const wait = Math.max(0, MIN_SPLASH_MS - (Date.now() - began));
-        if (wait) await new Promise((r) => setTimeout(r, wait));
         if (ctl.aborted) return;
-        await refreshServersRef.current();
+        setDaemonOnline(true);
+        setDaemonReady(true);
+        const wait = Math.max(0, MIN_SPLASH_MS - (Date.now() - began));
+        await Promise.all([
+          refreshServersRef.current(),
+          getContextSettings().then((c) => setContextLimit(c.limit)).catch(() => {}),
+          wait ? new Promise((r) => setTimeout(r, wait)) : Promise.resolve(),
+        ]);
+        if (ctl.aborted) return;
+        startTransition(() => {
+          setWorkspaceMounted(true);
+        });
+        await new Promise<void>((r) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => r()))
+        );
         if (ctl.aborted) return;
         if (needsOnboarding) setShowWizard(true);
         setBootExiting(true);
@@ -491,17 +510,18 @@ export default function App() {
     refreshAgentSel();
   }, [refreshServers, refreshAgentSel]);
 
-  // Detect CLIs; auto-select the first installed one so the model picker is
-  // always live (agent.cli stayed unset until a manual pick — dropdown never showed).
+  // Detect CLIs; offload post-boot probing to idle time so startup/exit transition stays smooth.
   useEffect(() => {
     if (booting) return;
-    (async () => {
+    let cancelled = false;
+    const run = async () => {
       let clis: AgentCliInfo[] = [];
       try {
         clis = await detectAgents();
       } catch {
         // daemon offline
       }
+      if (cancelled) return;
       setAgentClis(clis);
       let cur: AgentCurrent | null = null;
       try {
@@ -509,6 +529,7 @@ export default function App() {
       } catch {
         // daemon offline
       }
+      if (cancelled) return;
       if (cur?.id) {
         setAgentSel(cur);
         loadModelsForAgent(cur.id);
@@ -516,7 +537,24 @@ export default function App() {
         setAgentSel({ id: null, model: null });
         loadModelsForAgent(null);
       }
-    })();
+    };
+    const rIC = (window as unknown as {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    }).requestIdleCallback;
+    const cIC = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+    if (typeof rIC === "function") {
+      const id = rIC(() => void run(), { timeout: 500 });
+      return () => {
+        cancelled = true;
+        cIC?.(id);
+      };
+    }
+    const timer = setTimeout(() => void run(), 120);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [booting, loadModelsForAgent]);
 
   const handleAgentChange = async (id: string) => {
@@ -722,7 +760,12 @@ export default function App() {
     }
   };
 
-  const handleSendMessage = useCallback(async (content: string, planMode = false, bypassOrchestrator = false): Promise<boolean> => {
+  const handleSendMessage = useCallback(async (
+    content: string,
+    planMode = false,
+    permissionMode: PermissionMode = "ask",
+    bypassOrchestrator = false
+  ): Promise<boolean> => {
     const targetServer = activeServerRef.current;
     if (!bypassOrchestrator && targetServer) {
       const detection = detectKnowledgeFetchIntent(content);
@@ -743,6 +786,7 @@ export default function App() {
           setPendingKnowledgeFetch({
             content,
             planMode,
+            permissionMode,
             reason: detection.reason,
             shards: detection.suggestedShards,
             status,
@@ -795,42 +839,46 @@ export default function App() {
       setMessages((prev) => [...prev, tempUserMsg]);
     }
 
-    try {
-      await sendMessage(sessionId, content, false, planMode);
-      if (activeSessionIdRef.current === sessionId) {
-        await refreshMessages(sessionId);
+    // Dispatch the turn asynchronously and return true immediately so Composer clears the chat box on send.
+    void (async () => {
+      try {
+        await sendMessage(sessionId, content, false, planMode, permissionMode);
+        if (activeSessionIdRef.current === sessionId) {
+          await refreshMessages(sessionId);
+        }
+      } catch (err) {
+        // A stop the operator asked for is not a failure: the daemon already
+        // left a "(stopped by operator)" boundary in the transcript.
+        if (!stoppedSessions.current.delete(sessionId)) {
+          if (activeSessionIdRef.current === sessionId) {
+            const errMsg: ChatMessage = {
+              id: Date.now() + 1,
+              sessionId,
+              role: "assistant",
+              content: `Error: ${err instanceof Error ? err.message : String(err)}`,
+              agentVisible: true,
+              createdAt: new Date().toISOString(),
+            };
+            setMessages((prev) => [...prev, errMsg]);
+          } else {
+            fail("Background turn failed", err);
+          }
+        }
+      } finally {
+        stoppedSessions.current.delete(sessionId);
+        setBusySession(sessionId, false);
+        setLiveState((prev) => clearSessionTurnState(prev, sessionId));
+        void refreshSessions(originServerUuid);
+        void refreshWorkspace(originServerUuid);
       }
-      await refreshSessions(originServerUuid);
-      await refreshWorkspace(originServerUuid);
-      return true;
-    } catch (err) {
-      // A stop the operator asked for is not a failure: the daemon already
-      // left a "(stopped by operator)" boundary in the transcript.
-      if (stoppedSessions.current.delete(sessionId)) return true;
-      if (activeSessionIdRef.current === sessionId) {
-        const errMsg: ChatMessage = {
-          id: Date.now() + 1,
-          sessionId,
-          role: "assistant",
-          content: `Error: ${err instanceof Error ? err.message : String(err)}`,
-          agentVisible: true,
-          createdAt: new Date().toISOString(),
-        };
-        setMessages((prev) => [...prev, errMsg]);
-      } else {
-        fail("Background turn failed", err);
-      }
-      return false;
-    } finally {
-      stoppedSessions.current.delete(sessionId);
-      setBusySession(sessionId, false);
-      setLiveState((prev) => clearSessionTurnState(prev, sessionId));
-    }
+    })();
+
+    return true;
   }, [fail, setBusySession, refreshMessages, refreshSessions, refreshWorkspace]);
 
   const handleQuickPrompt = useCallback(
     (text: string) => {
-      void handleSendMessage(text, false);
+      void handleSendMessage(text, false, "ask");
     },
     [handleSendMessage]
   );
@@ -890,7 +938,9 @@ export default function App() {
 
   return (
     <>
-      <AppShell
+      {workspaceMounted && (
+        <>
+          <AppShell
         activeView={activeView}
         onSelectView={setActiveView}
         servers={servers}
@@ -1171,7 +1221,7 @@ export default function App() {
             onSendInChat={() => {
               const p = pendingKnowledgeFetch;
               setPendingKnowledgeFetch(null);
-              void handleSendMessage(p.content, p.planMode, true);
+              void handleSendMessage(p.content, p.planMode, p.permissionMode, true);
             }}
             onSaveAndRun={async (cfg: KnowledgeOrchestratorConfig, shards: string[]) => {
               setKnowledgeFetchBusy(true);
@@ -1194,11 +1244,15 @@ export default function App() {
           />
         )}
       </Suspense>
+        </>
+      )}
 
       {toast && <Toast message={toast} onClose={clearToast} />}
 
-      {showWizard && <OnboardingWizard onDone={handleWizardDone} />}
-      {showAgentCheck && <OnboardingWizard agentsOnly onDone={() => void handleAgentCheckDone()} />}
+      <Suspense fallback={null}>
+        {showWizard && <OnboardingWizard onDone={handleWizardDone} />}
+        {showAgentCheck && <OnboardingWizard agentsOnly onDone={() => void handleAgentCheckDone()} />}
+      </Suspense>
 
       {booting && (
         <BootSplash

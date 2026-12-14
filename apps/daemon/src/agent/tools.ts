@@ -6,10 +6,10 @@
 import type OpenAI from "openai";
 import type { Db } from "../db";
 import type { PterodactylClient } from "../api/pterodactyl";
-import type { MemoryKind } from "@coalesce/shared";
+import type { MemoryKind, PermissionMode } from "@coalesce/shared";
 import { filesTree, fetchFiles, readServerFile, readLocal, writeDoc, writePlan, type Workspace } from "../workspace";
 import { scanSkills, loadSkillBody } from "../skills";
-import { consumeApproval, requestInteractiveApproval } from "./approval";
+import { autoApproveForRun, consumeApproval, requestInteractiveApproval } from "./approval";
 import { redact } from "../security/redact";
 
 export interface ToolCtx {
@@ -29,6 +29,8 @@ export interface ToolCtx {
   interactiveApproval?: boolean;
   /** Read-only turn: destructive tools are refused; propose changes with plan_write instead. */
   planMode?: boolean;
+  /** Permission policy for destructive tools on a live run. */
+  permissionMode?: PermissionMode;
 }
 
 export interface ToolDef {
@@ -292,7 +294,20 @@ export async function runTool(
     // 1. Exact approval recorded in DB (server + run + tool + canonical args, one-use)
     let approved = !!ctx.db && consumeApproval(ctx.db, ctx.uuid, ctx.runId, name, args);
 
-    // 2. Otherwise ask the operator for this exact call
+    // 2. Autonomous mode auto-approves known capabilities on a live non-plan run with durable audit
+    if (!approved && ctx.permissionMode === "autonomous") {
+      approved = autoApproveForRun(ctx.db, {
+        serverUuid: ctx.uuid,
+        serverId: ctx.serverId,
+        sessionId: ctx.sessionId,
+        runId: ctx.runId,
+        toolCallId: ctx.toolCallId,
+        tool: name,
+        args,
+      });
+    }
+
+    // 3. Otherwise ask the operator for this exact call
     if (!approved && ctx.interactiveApproval !== false) {
       approved = await requestInteractiveApproval(ctx.uuid, ctx.runId, name, args, undefined, {
         db: ctx.db,

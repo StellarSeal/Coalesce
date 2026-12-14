@@ -83,12 +83,12 @@ const TimelineRow = memo(function TimelineRow({ item: it }: { item: TimelineItem
           "Coalesce Agent"
         )}
       </div>
+      <ToolHistory calls={it.calls} />
       {it.text && (
         <div className="message-bubble md">
           <Markdown text={it.text} />
         </div>
       )}
-      <ToolHistory calls={it.calls} />
       {it.orphanResults.map((o) => (
         <div key={o.key} className="message-tool">
           <div className="message-meta">Tool Result</div>

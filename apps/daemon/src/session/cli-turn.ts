@@ -3,6 +3,7 @@
 // persisted (redacted) tool-call/result envelopes linked to runId, accurate terminal state,
 // explicit sessionId/serverId/runId on events, approval cleanup, and run-scoped distillation.
 
+import type { PermissionMode } from "@coalesce/shared";
 import type { Db } from "../db";
 import { logger } from "../log";
 import { emitAgentEvent } from "../agent/events";
@@ -53,6 +54,7 @@ export interface CliSessionTurnInput {
   model: string | null;
   content: string;
   planMode: boolean;
+  permissionMode?: PermissionMode;
   /** Optional requester abort signal (client disconnected). */
   signal?: AbortSignal;
 }
@@ -71,6 +73,7 @@ export async function runCliSessionTurn(
 ): Promise<CliSessionTurnResult> {
   const { db, cliBackend, ipcPort } = deps;
   const { sessionId, serverUuid, cli, model, content, planMode, signal } = input;
+  const permissionMode: PermissionMode = input.permissionMode ?? "ask";
 
   return withSessionLock(sessionId, async () => {
     const liveSession = getSession(db, sessionId);
@@ -132,7 +135,7 @@ export async function runCliSessionTurn(
 
     try {
       const ipcUrl = `http://127.0.0.1:${ipcPort}`;
-      turnToken = issueTurnToken({ serverUuid, serverId, sessionId, runId, planMode });
+      turnToken = issueTurnToken({ serverUuid, serverId, sessionId, runId, planMode, permissionMode });
       const boundary = turnBoundary(cli, {
         panelUrl: liveServer.panelUrl,
         credentialsRef: liveServer.credentialsRef,
@@ -248,6 +251,7 @@ export async function runCliSessionTurn(
             sessionId,
             runId,
             planMode,
+            permissionMode,
             signal: combinedSignal,
           });
           const turnRes = await adapter.runTurn({

@@ -295,19 +295,29 @@ let detectCache: Promise<AgentCliInfo[]> | undefined;
  * CLI changes need a restart; add an explicit refresh only when requested.
  */
 export function detectAgents(): Promise<AgentCliInfo[]> {
-  detectCache ??= Promise.all(
-    AGENT_CLIS.map(async (a) => {
-      const path = resolveCmd(a.cmd);
-      let version: string | null = null;
-      if (path) {
-        // A missing/failed/timed-out probe is version null - NOT installed false
-        // (the binary resolved; only the version string is unknown).
-        const r = await probe([path, "--version"], 3_000);
-        version = r.code === 0 ? r.stdout.trim().split("\n")[0] || null : null;
+  detectCache ??= (async () => {
+    const results = new Array<AgentCliInfo>(AGENT_CLIS.length);
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(2, AGENT_CLIS.length) }, async () => {
+      while (cursor < AGENT_CLIS.length) {
+        const idx = cursor++;
+        const a = AGENT_CLIS[idx];
+        // Yield a macrotask so concurrent IPC requests stay responsive while resolving/probing CLIs.
+        await new Promise<void>((r) => setTimeout(r, 0));
+        const path = resolveCmd(a.cmd);
+        let version: string | null = null;
+        if (path) {
+          // A missing/failed/timed-out probe is version null - NOT installed false
+          // (the binary resolved; only the version string is unknown).
+          const r = await probe([path, "--version"], 3_000);
+          version = r.code === 0 ? r.stdout.trim().split("\n")[0] || null : null;
+        }
+        results[idx] = { id: a.id, name: a.name, installed: path !== null, version, path, verified: a.verified === true };
       }
-      return { id: a.id, name: a.name, installed: path !== null, version, path, verified: a.verified === true };
-    })
-  );
+    });
+    await Promise.all(workers);
+    return results;
+  })();
   void detectCache.catch(() => {
     detectCache = undefined; // unexpected aggregate failure: retry on next call
   });
