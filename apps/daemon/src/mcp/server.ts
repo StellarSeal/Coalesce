@@ -23,6 +23,7 @@ import { ConsoleStream } from "../api/console-ws";
 import { ConsoleCapture } from "./console-capture";
 import { scanSkills, skillsCatalog, loadSkillBody } from "../skills";
 import { redact } from "../security/redact";
+import { wrapUntrustedServerData } from "../security/untrusted";
 import { getSecret } from "../security/secrets";
 import { matchesServerScope, filterServerListResponse } from "./scope";
 import { createPanelClientResolver } from "./client-resolver";
@@ -194,7 +195,8 @@ tool(
   async (a) => {
     const { client, profile, targetUuid } = await resolver.resolveClient(String(a.uuid));
     const wsKey = profile?.uuid ?? String(a.uuid);
-    return await readServerFile(client, targetUuid, () => ensureWorkspace(db, wsKey), String(a.path), a);
+    const p = String(a.path);
+    return wrapUntrustedServerData(p, await readServerFile(client, targetUuid, () => ensureWorkspace(db, wsKey), p, a));
   }
 );
 
@@ -697,7 +699,7 @@ tool(
     const since = Number(a.since ?? 0);
     const max = Math.min(Number(a.max_lines ?? 200), MAX_BUFFER);
     const lines = entry.buffer.filter((e) => e.ts > since).slice(-max);
-    return lines.length ? lines.map((e) => e.line).join("\n") : "(no new lines)";
+    return wrapUntrustedServerData("console", lines.length ? lines.map((e) => e.line).join("\n") : "(no new lines)");
   }
 );
 
@@ -875,14 +877,17 @@ tool(
   },
   async (a) =>
     withServerSftp(String(a.uuid), {}, async (session) =>
-      JSON.stringify(
-        await readRemoteFileBounded(session, String(a.path), {
-          maxBytes: typeof a.max_bytes === "number" ? a.max_bytes : undefined,
-          startLine: typeof a.start_line === "number" ? a.start_line : undefined,
-          lineCount: typeof a.line_count === "number" ? a.line_count : undefined,
-        }),
-        null,
-        2
+      wrapUntrustedServerData(
+        `sftp:${String(a.path)}`,
+        JSON.stringify(
+          await readRemoteFileBounded(session, String(a.path), {
+            maxBytes: typeof a.max_bytes === "number" ? a.max_bytes : undefined,
+            startLine: typeof a.start_line === "number" ? a.start_line : undefined,
+            lineCount: typeof a.line_count === "number" ? a.line_count : undefined,
+          }),
+          null,
+          2
+        )
       )
     )
 );
@@ -898,13 +903,16 @@ tool(
   },
   async (a) =>
     withServerSftp(String(a.uuid), {}, async (session) =>
-      JSON.stringify(
-        await tailRemoteFile(session, String(a.path), {
-          maxBytes: typeof a.bytes === "number" ? a.bytes : undefined,
-          lines: typeof a.lines === "number" ? a.lines : undefined,
-        }),
-        null,
-        2
+      wrapUntrustedServerData(
+        `sftp-tail:${String(a.path)}`,
+        JSON.stringify(
+          await tailRemoteFile(session, String(a.path), {
+            maxBytes: typeof a.bytes === "number" ? a.bytes : undefined,
+            lines: typeof a.lines === "number" ? a.lines : undefined,
+          }),
+          null,
+          2
+        )
       )
     )
 );

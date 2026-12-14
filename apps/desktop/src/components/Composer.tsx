@@ -140,7 +140,7 @@ export const Composer = memo(function Composer({
               planMode
                 ? "Plan mode enforces read-only access"
                 : permissionMode === "autonomous"
-                  ? "Autonomous: destructive tool calls execute automatically within this live run"
+                  ? "Autonomous: auto-approves file edits; destructive actions (commands, power, deletes) still ask"
                   : "Ask for approval before running destructive tool calls"
             }
           >

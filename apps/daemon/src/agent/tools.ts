@@ -11,6 +11,7 @@ import { filesTree, fetchFiles, readServerFile, readLocal, writeDoc, writePlan, 
 import { scanSkills, loadSkillBody } from "../skills";
 import { autoApproveForRun, consumeApproval, requestInteractiveApproval } from "./approval";
 import { addMemory } from "../db/queries";
+import { wrapUntrustedServerData } from "../security/untrusted";
 
 export interface ToolCtx {
   client: PterodactylClient;
@@ -61,7 +62,7 @@ export const TOOLS: ToolDef[] = [
       const tail = typeof args.tail === "number" ? Math.min(Math.trunc(args.tail), 2000) : 200;
       const content = await ctx.client.readFile(ctx.uuid, path);
       const lines = content.split(/\r?\n/);
-      return lines.slice(-tail).join("\n") || "(empty file)";
+      return wrapUntrustedServerData(path, lines.slice(-tail).join("\n") || "(empty file)");
     },
   },
   {
@@ -72,7 +73,7 @@ export const TOOLS: ToolDef[] = [
     }),
     async run(args, ctx) {
       const path = str(args.path);
-      return readServerFile(ctx.client, ctx.uuid, () => ctx.ws, path, args);
+      return wrapUntrustedServerData(path, await readServerFile(ctx.client, ctx.uuid, () => ctx.ws, path, args));
     },
   },
   {
@@ -178,11 +179,15 @@ export const TOOLS: ToolDef[] = [
       required: ["path"],
     }),
     async run(args, ctx) {
-      return readLocal(ctx.ws, str(args.path), {
-        start: typeof args.start === "number" ? args.start : undefined,
-        count: typeof args.count === "number" ? args.count : undefined,
-        search: typeof args.search === "string" ? args.search : undefined,
-      });
+      const p = str(args.path);
+      return wrapUntrustedServerData(
+        `local:${p}`,
+        readLocal(ctx.ws, p, {
+          start: typeof args.start === "number" ? args.start : undefined,
+          count: typeof args.count === "number" ? args.count : undefined,
+          search: typeof args.search === "string" ? args.search : undefined,
+        })
+      );
     },
   },
   {

@@ -94,6 +94,7 @@ const DESTRUCTIVE_REMOTE_NAMES = new Set([
   "send_command",
   "console_send",
   "files_delete",
+  "files_pull",
   "backup_restore",
   "backup_delete",
   "database_delete",

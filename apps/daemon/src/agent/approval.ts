@@ -87,6 +87,8 @@ export function autoApproveForRun(
   if (!input.runId) return false;
   const cap = getCapability(input.tool);
   if (!cap) return false;
+  // High-blast-radius destructive_remote actions always require explicit operator approval.
+  if (cap.risk === "destructive_remote") return false;
   if (!db) return true;
   try {
     const id = crypto.randomUUID();

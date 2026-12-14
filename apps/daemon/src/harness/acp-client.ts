@@ -516,7 +516,8 @@ export function createCoalescePermissionBridge(ctx: CoalescePermissionBridgeCtx)
         tool: toolName,
         args: toArgsRecord(req.toolCall?.rawInput),
       });
-      return approved ? allowOutcome(req.options) : rejectOutcome(req.options);
+      if (approved) return allowOutcome(req.options);
+      // High-risk capabilities fall through to 1-click interactive approval.
     }
     const approved = await requestInteractiveApproval(
       ctx.serverUuid,

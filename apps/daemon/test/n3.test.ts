@@ -13,6 +13,7 @@ import { initDb } from "../src/db";
 import { upsertServer } from "../src/db/queries";
 import { PIPELINE, PLAN_MODE_NOTICE, buildCliContextPrefix } from "../src/agent/policy";
 import { MCP_TOOLS } from "../src/agent/mcp-catalog";
+import { decryptField, isEncryptedEnvelope } from "../src/security/envelope";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "n3-"));
 
@@ -24,7 +25,9 @@ describe("plan_write", () => {
     const r = await runTool("plan_write", { steps: ["read_file server.properties", "write_file motd"], rollback: "restore the old file" }, ctx);
     expect(r.ok).toBe(true);
     const file = join(root, "plans", "plan-run-9.md");
-    const body = readFileSync(file, "utf8");
+    const rawBody = readFileSync(file, "utf8");
+    expect(isEncryptedEnvelope(rawBody)).toBe(true);
+    const body = decryptField(rawBody, "workspace.plan");
     expect(body).toContain("1. read_file server.properties");
     expect(body).toContain("2. write_file motd");
     expect(body).toContain("restore the old file");

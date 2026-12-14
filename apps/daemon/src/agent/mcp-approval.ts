@@ -76,7 +76,8 @@ export async function handleMcpApproval(db: Db, input: unknown, timeoutMs = 60_0
       tool,
       args: args as Record<string, unknown>,
     });
-    return { status: 200, body: { approved } };
+    if (approved) return { status: 200, body: { approved: true } };
+    // High-risk capabilities declined by autoApproveForRun fall through to 1-click interactive approval.
   }
   const approved = await requestInteractiveApproval(
     grant.serverUuid,
