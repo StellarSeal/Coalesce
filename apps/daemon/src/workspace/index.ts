@@ -3,11 +3,13 @@ import { dataDirectory } from "../paths";
 // Created lazily on first use — one folder per server, no overlap.
 // files/ preserves server-root-relative paths (fetch_files).
 
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, join, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { Db } from "../db";
 import { ensureWorkspace as ensureWorkspaceRow, getWorkspace, setSetupDone } from "../db/queries";
+import { decryptBytes, decryptField, encryptBytes, encryptField } from "../security/envelope";
+import { redact } from "../security/redact";
 import type { PterodactylClient } from "../api/pterodactyl";
 
 export interface Workspace {
@@ -98,20 +100,21 @@ export function ensureWorkspace(db: Db, serverUuid: string): Workspace {
   const ws = openWorkspace(row.path);
   mkdirSync(ws.filesDir, { recursive: true });
   mkdirSync(ws.docsDir, { recursive: true });
-  if (!existsSync(ws.setupFile)) writeFileSync(ws.setupFile, "{}\n");
+  if (!existsSync(ws.setupFile)) writeFileSync(ws.setupFile, encryptField("{}\n", "workspace.setup"), "utf8");
   return ws;
 }
 
 export function readSetup(ws: Workspace): ServerSetup {
   try {
-    return JSON.parse(readFileSync(ws.setupFile, "utf8")) as ServerSetup;
+    const raw = readFileSync(ws.setupFile, "utf8");
+    return JSON.parse(decryptField(raw, "workspace.setup")) as ServerSetup;
   } catch {
     return {};
   }
 }
 
 export function writeSetup(ws: Workspace, setup: ServerSetup): void {
-  writeFileSync(ws.setupFile, JSON.stringify(setup, null, 2) + "\n");
+  writeFileSync(ws.setupFile, encryptField(JSON.stringify(setup, null, 2) + "\n", "workspace.setup"), "utf8");
 }
 
 export function listDocs(ws: Workspace): string[] {
@@ -121,14 +124,14 @@ export function listDocs(ws: Workspace): string[] {
 
 export function readDoc(ws: Workspace, name: string): string | null {
   const file = join(ws.docsDir, basenameSafe(name));
-  return existsSync(file) ? readFileSync(file, "utf8") : null;
+  return existsSync(file) ? decryptField(readFileSync(file, "utf8"), "workspace.doc") : null;
 }
 
 export function writeDoc(ws: Workspace, name: string, content: string): string {
   const safe = basenameSafe(name);
   const file = join(ws.docsDir, safe);
   mkdirSync(ws.docsDir, { recursive: true });
-  writeFileSync(file, content);
+  writeFileSync(file, encryptField(redact(content), "workspace.doc"), "utf8");
   return safe;
 }
 
@@ -137,7 +140,7 @@ export function writePlan(ws: Workspace, id: string, content: string): string {
   const dir = join(ws.root, "plans");
   mkdirSync(dir, { recursive: true });
   const safe = basenameSafe("plan-" + id);
-  writeFileSync(join(dir, safe), content);
+  writeFileSync(join(dir, safe), encryptField(redact(content), "workspace.plan"), "utf8");
   return safe;
 }
 
@@ -197,6 +200,110 @@ export const isBinaryFile = (path: string): boolean => /\.(jar|war|zip|gz|tgz|ta
 
 const isInside = (root: string, p: string): boolean => p === root || p.startsWith(root + sep);
 
+/**
+ * Strictly confine SFTP / workspace file-cache operations to `ws.filesDir` (`workspaces/<uuid>/files/`).
+ * Rejects null bytes, absolute/drive paths, `..` traversal, and symlinked ancestors or targets so
+ * `sftp_download` / `sftp_upload` can never read or overwrite `setup.json`, `docs/`, `plans/`, or `knowledge/`.
+ */
+export function resolveInsideWorkspaceFiles(ws: Workspace, relPath: string): string {
+  if (typeof relPath !== "string" || !relPath.trim() || relPath.includes("\0")) {
+    throw new Error(`path escapes server workspace files/: '${relPath}'`);
+  }
+  const normalized = relPath.trim().replaceAll("\\", "/");
+  if (normalized.startsWith("/") || isAbsolute(relPath) || /^[a-zA-Z]:/.test(normalized)) {
+    throw new Error(`path escapes server workspace files/: '${relPath}'`);
+  }
+  const parts = normalized.split("/").filter((p) => p.length > 0 && p !== ".");
+  if (!parts.length || parts.includes("..")) {
+    throw new Error(`path escapes server workspace files/: '${relPath}'`);
+  }
+  mkdirSync(ws.filesDir, { recursive: true });
+  if (lstatSync(ws.filesDir).isSymbolicLink()) {
+    throw new Error("refusing symlinked workspace files directory");
+  }
+  const rootReal = realpathSync(ws.filesDir);
+  const target = resolve(rootReal, parts.join("/"));
+  if (target === rootReal || !target.startsWith(rootReal + sep)) {
+    throw new Error(`path escapes server workspace files/: '${relPath}'`);
+  }
+  // Check deepest existing ancestor + existing intermediate path components against symlinks
+  let cur = rootReal;
+  for (const part of parts) {
+    cur = join(cur, part);
+    if (!existsSync(cur)) break;
+    if (lstatSync(cur).isSymbolicLink() || !isInside(rootReal, realpathSync(cur))) {
+      throw new Error(`path escapes server workspace files/ via symlink: '${relPath}'`);
+    }
+  }
+  return target;
+}
+
+/**
+ * Prune expired files under `<workspaces>/<server>/files/` older than `maxAgeMs`
+ * without following symlinks or touching `setup.json`, `docs/`, `plans/`, or `knowledge/`.
+ */
+export function sweepStaleWorkspaceFiles(baseRoot = workspacesRoot(), maxAgeMs = 24 * 60 * 60 * 1000): number {
+  if (!existsSync(baseRoot)) return 0;
+  let rootReal: string;
+  try {
+    if (lstatSync(baseRoot).isSymbolicLink()) return 0;
+    rootReal = realpathSync(baseRoot);
+  } catch {
+    return 0;
+  }
+  const cutoff = Date.now() - Math.max(0, maxAgeMs);
+  let removed = 0;
+
+  const sweepDir = (dir: string, filesRoot: string) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const full = join(dir, entry.name);
+      try {
+        const real = realpathSync(full);
+        if (!isInside(filesRoot, real)) continue;
+        if (entry.isDirectory()) {
+          sweepDir(real, filesRoot);
+        } else if (entry.isFile()) {
+          const st = statSync(real);
+          if (st.mtimeMs < cutoff) {
+            rmSync(real, { force: true });
+            removed++;
+          }
+        }
+      } catch {
+        // Ignore transient cleanup failures.
+      }
+    }
+  };
+
+  let workspaces;
+  try {
+    workspaces = readdirSync(rootReal, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const wsEntry of workspaces) {
+    if (!wsEntry.isDirectory() || wsEntry.isSymbolicLink()) continue;
+    const filesDir = join(rootReal, wsEntry.name, "files");
+    if (!existsSync(filesDir)) continue;
+    try {
+      if (lstatSync(filesDir).isSymbolicLink()) continue;
+      const filesReal = realpathSync(filesDir);
+      if (!isInside(rootReal, filesReal)) continue;
+      sweepDir(filesReal, filesReal);
+    } catch {
+      // ignore
+    }
+  }
+  return removed;
+}
+
 /** Write content into files/ at its server-root-relative path. Traversal- and link-guarded; returns rel path or null. */
 export function cacheFile(ws: Workspace, p: string, content: string | Uint8Array): string | null {
   const rel = p.replace(/^[\\/]+/, "").replace(/\\/g, "/");
@@ -207,7 +314,11 @@ export function cacheFile(ws: Workspace, p: string, content: string | Uint8Array
   const rootReal = realpathSync(ws.filesDir);
   if (!isInside(rootReal, realpathSync(dirname(dest)))) return null; // dir escape
   if (existsSync(dest) && !isInside(rootReal, realpathSync(dest))) return null; // file escape
-  writeFileSync(dest, content);
+  const payload =
+    !isBinaryFile(rel) && typeof content === "string"
+      ? encryptBytes(Buffer.from(content, "utf8"), "workspace.file")
+      : content;
+  writeFileSync(dest, payload);
   return rel;
 }
 
@@ -278,7 +389,7 @@ export function readLocal(
   if (!existsSync(dest)) return "not cached locally; fetch_files it first";
   if (!isInside(realpathSync(ws.filesDir), realpathSync(dest))) return "invalid path";
   if (isBinaryFile(p)) return "Binary distribution: inspect metadata or use a binary-aware analyzer; never read as text or execute.";
-  const lines = readFileSync(dest, "utf8").split(/\r?\n/);
+  const lines = decryptBytes(readFileSync(dest), "workspace.file").toString("utf8").split(/\r?\n/);
   const count = Math.min(Math.max(Math.trunc(opts.count ?? 200), 1), 400);
   if (opts.search) {
     const needle = opts.search.toLowerCase();

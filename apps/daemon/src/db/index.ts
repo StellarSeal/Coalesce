@@ -409,6 +409,7 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
   })();
   reconcileInterruptedToolCalls(db);
   migratePlaintextToEncrypted(db);
+  migrateKnowledgeToEncrypted(db);
   return db;
 }
 
@@ -464,6 +465,51 @@ function migratePlaintextToEncrypted(db: Database): void {
     db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
   } catch {
     // Non-WAL (:memory:) databases ignore or fail gracefully on checkpoint.
+  }
+}
+
+/**
+ * Encrypt knowledge_documents/claims/entities and wipe plaintext FTS5 shadow tables
+ * so search relies purely on decrypted in-memory BM25 without FTS token leakage.
+ */
+function migrateKnowledgeToEncrypted(db: Database): void {
+  const flag = db.query("SELECT value FROM app_settings WHERE key = 'security.knowledge_at_rest_v1'").get() as {
+    value: string;
+  } | null;
+  if (flag?.value === "1") return;
+
+  const encryptCol = (table: string, idCol: string, col: string) => {
+    const aad = `${table}.${col}`;
+    const rows = db.query(`SELECT ${idCol} AS id, ${col} AS val FROM ${table} WHERE ${col} IS NOT NULL`).all() as {
+      id: string | number;
+      val: string;
+    }[];
+    const upd = db.query(`UPDATE ${table} SET ${col} = ? WHERE ${idCol} = ?`);
+    for (const r of rows) {
+      if (typeof r.val === "string" && !isEncryptedEnvelope(r.val)) {
+        upd.run(encryptField(r.val, aad), r.id);
+      }
+    }
+  };
+
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    encryptCol("knowledge_documents", "id", "content_redacted");
+    encryptCol("knowledge_claims", "id", "statement");
+    encryptCol("knowledge_entities", "id", "summary");
+    db.query("DELETE FROM knowledge_documents_fts").run();
+    db.query(
+      "INSERT INTO app_settings (key, value) VALUES ('security.knowledge_at_rest_v1', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"
+    ).run();
+    db.exec("COMMIT;");
+  } catch (e) {
+    db.exec("ROLLBACK;");
+    throw e;
+  }
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  } catch {
+    // ignore for :memory:
   }
 }
 

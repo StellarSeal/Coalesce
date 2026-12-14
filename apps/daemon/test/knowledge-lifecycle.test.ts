@@ -10,10 +10,12 @@ import { listKnowledgeClaims, searchKnowledge, upsertKnowledgeDocument } from ".
 import {
   appendOpsLog,
   deleteKnowledgeDocument,
+  readOpsLog,
   reviewKnowledgeClaim,
   transitionKnowledgeStatus,
 } from "../src/knowledge/lifecycle";
 import { ensureKnowledgeLayout } from "../src/knowledge/layout";
+import { isEncryptedEnvelope } from "../src/security/envelope";
 
 describe("knowledge bank lifecycle, ops-log, and IPC routes", () => {
   test("enforces candidate -> reviewed -> published transitions and writes ops-log", () => {
@@ -54,7 +56,10 @@ describe("knowledge bank lifecycle, ops-log, and IPC routes", () => {
       expect(searchKnowledge(db, "srv-alpha", "Arena")).toHaveLength(1);
 
       const layout = ensureKnowledgeLayout(dir);
-      const opsLog = readFileSync(layout.opsLogPath, "utf8");
+      const rawOpsLog = readFileSync(layout.opsLogPath, "utf8");
+      expect(isEncryptedEnvelope(rawOpsLog)).toBe(true);
+      expect(rawOpsLog).not.toContain("knowledge.publish");
+      const opsLog = readOpsLog(dir);
       expect(opsLog).toContain("knowledge.publish");
       expect(opsLog).toContain("candidates/raids.md");
 
@@ -63,7 +68,9 @@ describe("knowledge bank lifecycle, ops-log, and IPC routes", () => {
         action: "config.update",
         summary: "Updated webhook token=sk-secret1234567890abcdef",
       });
-      const updatedOpsLog = readFileSync(layout.opsLogPath, "utf8");
+      const updatedRawOpsLog = readFileSync(layout.opsLogPath, "utf8");
+      expect(isEncryptedEnvelope(updatedRawOpsLog)).toBe(true);
+      const updatedOpsLog = readOpsLog(dir);
       expect(updatedOpsLog).not.toContain("sk-secret1234567890abcdef");
       expect(updatedOpsLog).toContain("[redacted]");
 

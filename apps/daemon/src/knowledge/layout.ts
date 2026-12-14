@@ -3,6 +3,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { decryptField, encryptField, isEncryptedEnvelope } from "../security/envelope";
 
 export interface KnowledgeLayout {
   root: string;
@@ -56,10 +57,11 @@ export function ensureKnowledgeLayout(workspacePath: string): KnowledgeLayout {
     writeFileSync(indexPath, DEFAULT_INDEX, "utf8");
   }
   if (!existsSync(opsLogPath)) {
-    writeFileSync(opsLogPath, DEFAULT_OPS_LOG, "utf8");
+    writeFileSync(opsLogPath, encryptField(DEFAULT_OPS_LOG, "knowledge.ops_log"), { encoding: "utf8", mode: 0o600 });
   }
   if (!existsSync(saltPath)) {
-    writeFileSync(saltPath, randomBytes(32).toString("hex") + "\n", { encoding: "utf8", mode: 0o600 });
+    const hex = randomBytes(32).toString("hex");
+    writeFileSync(saltPath, encryptField(hex + "\n", "knowledge.salt"), { encoding: "utf8", mode: 0o600 });
   }
 
   return { root, docsDir, datasetsDir, candidatesDir, indexPath, opsLogPath, saltPath };
@@ -67,12 +69,23 @@ export function ensureKnowledgeLayout(workspacePath: string): KnowledgeLayout {
 
 /**
  * Read the local pseudonymization salt for a knowledge layout, creating it if missing.
+ * Transparently migrates legacy plaintext `.salt` files to encrypted envelopes on read.
  */
 export function readKnowledgeSalt(layout: KnowledgeLayout): string {
   if (!existsSync(layout.saltPath)) {
-    writeFileSync(layout.saltPath, randomBytes(32).toString("hex") + "\n", { encoding: "utf8", mode: 0o600 });
+    const hex = randomBytes(32).toString("hex");
+    writeFileSync(layout.saltPath, encryptField(hex + "\n", "knowledge.salt"), { encoding: "utf8", mode: 0o600 });
+    return hex;
   }
-  return readFileSync(layout.saltPath, "utf8").trim();
+  const raw = readFileSync(layout.saltPath, "utf8");
+  if (!isEncryptedEnvelope(raw)) {
+    const trimmed = raw.trim();
+    if (trimmed) {
+      writeFileSync(layout.saltPath, encryptField(trimmed + "\n", "knowledge.salt"), { encoding: "utf8", mode: 0o600 });
+    }
+    return trimmed;
+  }
+  return decryptField(raw, "knowledge.salt").trim();
 }
 
 /**

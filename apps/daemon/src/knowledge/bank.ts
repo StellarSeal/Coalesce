@@ -1,6 +1,6 @@
 // Knowledge bank core: pseudonymization, claim extraction, FTS5 ingest & search, entities/relations.
 
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type {
   KnowledgeClaim,
   KnowledgeClaimStatus,
@@ -13,7 +13,10 @@ import type {
   KnowledgeStatus,
 } from "@coalesce/shared";
 import type { Db } from "../db";
+import { getSetting, getWorkspace, setSetting } from "../db/queries";
+import { decryptField, encryptField } from "../security/envelope";
 import { redact } from "../security/redact";
+import { ensureKnowledgeLayout, readKnowledgeSalt } from "./layout";
 
 interface KnowledgeDocRow {
   id: string;
@@ -60,7 +63,7 @@ function toDoc(r: KnowledgeDocRow): KnowledgeDocument {
     classification: r.classification,
     status: r.status,
     contentHash: r.content_hash,
-    contentRedacted: r.content_redacted,
+    contentRedacted: decryptField(r.content_redacted, "knowledge_documents.content_redacted"),
     sourceRef: r.source_ref,
     sourcePath: r.source_path,
     createdBy: r.created_by,
@@ -77,7 +80,7 @@ function toClaim(r: KnowledgeClaimRow): KnowledgeClaim {
     serverUuid: r.server_uuid,
     tag: r.tag,
     confidence: r.confidence,
-    statement: r.statement,
+    statement: decryptField(r.statement, "knowledge_claims.statement"),
     evidenceRef: r.evidence_ref,
     status: r.status,
     createdAt: r.created_at,
@@ -187,12 +190,25 @@ export interface UpsertKnowledgeDocumentInput {
   extractClaims?: boolean;
 }
 
+function resolveServerKnowledgeSalt(db: Db, serverUuid: string): string {
+  const key = `knowledge.salt.${serverUuid}`;
+  const stored = getSetting(db, key);
+  if (stored) {
+    return decryptField(stored, "knowledge.salt");
+  }
+  const ws = getWorkspace(db, serverUuid);
+  const salt = ws ? readKnowledgeSalt(ensureKnowledgeLayout(ws.path)) : randomBytes(32).toString("hex");
+  setSetting(db, key, encryptField(salt, "knowledge.salt"));
+  return salt;
+}
+
 export function upsertKnowledgeDocument(db: Db, input: UpsertKnowledgeDocumentInput): KnowledgeDocument {
   const normPath = normalizeDocPath(input.path);
   const normalized = normalizeDatasetContent(input.format, input.content);
-  const withPseudonyms =
-    input.salt ? pseudonymizeText(input.salt, normalized, input.pseudonymizeNames) : normalized;
+  const effectiveSalt = input.salt || resolveServerKnowledgeSalt(db, input.serverUuid);
+  const withPseudonyms = pseudonymizeText(effectiveSalt, normalized, input.pseudonymizeNames);
   const contentRedacted = redact(withPseudonyms);
+  const encContentRedacted = encryptField(contentRedacted, "knowledge_documents.content_redacted");
   const contentHash = createHash("sha256").update(contentRedacted, "utf8").digest("hex");
   const classification = input.classification ?? "operator_internal";
   const status = input.status ?? "candidate";
@@ -224,7 +240,7 @@ export function upsertKnowledgeDocument(db: Db, input: UpsertKnowledgeDocumentIn
         classification,
         status,
         contentHash,
-        contentRedacted,
+        encContentRedacted,
         input.sourceRef ?? null,
         input.sourcePath ?? null,
         now,
@@ -250,7 +266,7 @@ export function upsertKnowledgeDocument(db: Db, input: UpsertKnowledgeDocumentIn
         classification,
         status,
         contentHash,
-        contentRedacted,
+        encContentRedacted,
         input.sourceRef ?? null,
         input.sourcePath ?? null,
         input.createdBy,
@@ -260,12 +276,8 @@ export function upsertKnowledgeDocument(db: Db, input: UpsertKnowledgeDocumentIn
       );
     }
 
-    // Keep FTS5 index synchronized for this doc.
+    // Keep FTS5 shadow tables empty so zero plaintext knowledge tokens leak on disk.
     db.query("DELETE FROM knowledge_documents_fts WHERE doc_id = ?").run(docId);
-    db.query(
-      `INSERT INTO knowledge_documents_fts (doc_id, server_uuid, title, path, scope, content_redacted)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(docId, input.serverUuid, input.title.trim() || normPath, normPath, input.scope, contentRedacted);
 
     // Refresh extracted candidate claims when content changes (preserve verified/rejected).
     if (hashChanged && input.extractClaims !== false && input.format === "markdown") {
@@ -276,7 +288,15 @@ export function upsertKnowledgeDocument(db: Db, input: UpsertKnowledgeDocumentIn
          VALUES (?, ?, ?, ?, ?, ?, 'candidate', ?)`
       );
       for (const claim of claims) {
-        ins.run(docId, input.serverUuid, claim.tag, claim.confidence, claim.statement, input.sourceRef ?? normPath, now);
+        ins.run(
+          docId,
+          input.serverUuid,
+          claim.tag,
+          claim.confidence,
+          encryptField(claim.statement, "knowledge_claims.statement"),
+          input.sourceRef ?? normPath,
+          now
+        );
       }
     }
 
@@ -358,6 +378,30 @@ export interface SearchKnowledgeOptions {
   maxChars?: number;
 }
 
+function tokenizeLower(text: string): string[] {
+  return (text.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).filter(Boolean);
+}
+
+function buildSnippet(content: string, terms: string[]): string {
+  if (!content) return "";
+  const lower = content.toLowerCase();
+  let firstIdx = -1;
+  for (const term of terms) {
+    const idx = lower.indexOf(term);
+    if (idx >= 0 && (firstIdx < 0 || idx < firstIdx)) firstIdx = idx;
+  }
+  const start = firstIdx > 90 ? firstIdx - 90 : 0;
+  const end = Math.min(content.length, (firstIdx >= 0 ? firstIdx : 0) + 180);
+  let slice = content.slice(start, end).replaceAll(/\r?\n+/g, " ").trim();
+  if (start > 0) slice = "..." + slice;
+  if (end < content.length) slice = slice + "...";
+  for (const term of terms) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    slice = slice.replace(new RegExp(`\\b(${escaped})\\b`, "gi"), "[$1]");
+  }
+  return slice;
+}
+
 export function searchKnowledge(
   db: Db,
   serverUuid: string,
@@ -367,77 +411,94 @@ export function searchKnowledge(
   const matchExpr = sanitizeFtsQuery(query);
   if (!matchExpr) return [];
 
+  const queryTerms = query
+    .replace(/[^\p{L}\p{N}_-]+/gu, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0 && !FTS_RESERVED.has(t.toUpperCase()))
+    .slice(0, 12)
+    .map((t) => t.toLowerCase());
+  if (queryTerms.length === 0) return [];
+
   const maxResults = Math.min(50, Math.max(1, opts.maxResults ?? 10));
   const maxChars = Math.min(40000, Math.max(200, opts.maxChars ?? 6000));
 
-  const where = ["fts.server_uuid = ?", "knowledge_documents_fts MATCH ?"];
-  const params: (string | number)[] = [serverUuid, matchExpr];
+  const where = ["server_uuid = ?"];
+  const params: (string | number)[] = [serverUuid];
 
   if (opts.scope) {
-    where.push("d.scope = ?");
+    where.push("scope = ?");
     params.push(opts.scope);
   }
   if (!opts.includeCandidates) {
-    where.push("d.status != 'candidate'");
+    where.push("status != 'candidate'");
   }
   if (!opts.includeArchived) {
-    where.push("d.status != 'archived'");
+    where.push("status != 'archived'");
   }
   if (!opts.includeSensitive) {
-    where.push("d.classification != 'sensitive_local'");
+    where.push("classification != 'sensitive_local'");
   }
 
-  params.push(maxResults);
-
   const rows = db
-    .query(
-      `SELECT d.id AS doc_id,
-              d.server_uuid,
-              d.path,
-              d.title,
-              d.scope,
-              d.classification,
-              d.status,
-              d.updated_at,
-              snippet(knowledge_documents_fts, 5, '[', ']', '...', 24) AS snippet,
-              bm25(knowledge_documents_fts) AS rank
-       FROM knowledge_documents_fts fts
-       JOIN knowledge_documents d ON d.id = fts.doc_id
-       WHERE ${where.join(" AND ")}
-       ORDER BY rank ASC, d.updated_at DESC
-       LIMIT ?`
-    )
-    .all(...params) as {
-    doc_id: string;
-    server_uuid: string;
-    path: string;
-    title: string;
-    scope: KnowledgeScope;
-    classification: KnowledgeClassification;
-    status: KnowledgeStatus;
-    updated_at: string;
-    snippet: string;
-    rank: number;
-  }[];
+    .query(`SELECT * FROM knowledge_documents WHERE ${where.join(" AND ")}`)
+    .all(...params) as KnowledgeDocRow[];
+
+  if (rows.length === 0) return [];
+
+  const docs = rows.map((row) => {
+    const content = decryptField(row.content_redacted, "knowledge_documents.content_redacted");
+    const tokens = tokenizeLower(`${row.title} ${row.path} ${row.scope} ${content}`);
+    const freq = new Map<string, number>();
+    for (const tok of tokens) freq.set(tok, (freq.get(tok) ?? 0) + 1);
+    return { row, content, len: Math.max(1, tokens.length), freq };
+  });
+
+  const avgdl = docs.reduce((s, d) => s + d.len, 0) / docs.length;
+  const k1 = 1.2;
+  const b = 0.75;
+  const docFreq = new Map<string, number>();
+  for (const term of queryTerms) {
+    docFreq.set(
+      term,
+      docs.filter((d) => (d.freq.get(term) ?? 0) > 0).length
+    );
+  }
+
+  const matched = docs
+    .filter((d) => queryTerms.every((term) => (d.freq.get(term) ?? 0) > 0))
+    .map((d) => {
+      let bm25 = 0;
+      for (const term of queryTerms) {
+        const tf = d.freq.get(term) ?? 0;
+        const df = docFreq.get(term) ?? 0;
+        const idf = Math.log(1 + (docs.length - df + 0.5) / (df + 0.5));
+        bm25 += (idf * (tf * (k1 + 1))) / (tf + k1 * (1 - b + b * (d.len / avgdl)));
+      }
+      return { ...d, rank: -bm25 };
+    })
+    .sort((a, bDoc) => (a.rank !== bDoc.rank ? a.rank - bDoc.rank : bDoc.row.updated_at.localeCompare(a.row.updated_at)))
+    .slice(0, maxResults);
 
   const hits: KnowledgeSearchHit[] = [];
   let usedChars = 0;
-  for (const row of rows) {
+  for (const m of matched) {
     const remaining = maxChars - usedChars;
     if (remaining <= 0) break;
-    const snippet = row.snippet.length > remaining ? row.snippet.slice(0, remaining) : row.snippet;
+    const rawSnippet = buildSnippet(m.content, queryTerms);
+    const snippet = rawSnippet.length > remaining ? rawSnippet.slice(0, remaining) : rawSnippet;
     usedChars += snippet.length;
     hits.push({
-      docId: row.doc_id,
-      serverUuid: row.server_uuid,
-      path: row.path,
-      title: row.title,
-      scope: row.scope,
-      classification: row.classification,
-      status: row.status,
+      docId: m.row.id,
+      serverUuid: m.row.server_uuid,
+      path: m.row.path,
+      title: m.row.title,
+      scope: m.row.scope,
+      classification: m.row.classification,
+      status: m.row.status,
       snippet,
-      score: row.rank,
-      updatedAt: row.updated_at,
+      score: m.rank,
+      updatedAt: m.row.updated_at,
     });
   }
   return hits;
@@ -452,12 +513,13 @@ export interface UpsertEntityInput {
 
 export function upsertKnowledgeEntity(db: Db, input: UpsertEntityInput): string {
   const now = new Date().toISOString();
+  const encSummary = encryptField(redact(input.summary ?? ""), "knowledge_entities.summary");
   const existing = db
     .query("SELECT id FROM knowledge_entities WHERE server_uuid = ? AND entity_type = ? AND name = ?")
     .get(input.serverUuid, input.entityType, input.name) as { id: string } | null;
   if (existing) {
     db.query("UPDATE knowledge_entities SET summary = ?, updated_at = ? WHERE id = ?").run(
-      redact(input.summary ?? ""),
+      encSummary,
       now,
       existing.id
     );
@@ -467,7 +529,7 @@ export function upsertKnowledgeEntity(db: Db, input: UpsertEntityInput): string 
   db.query(
     `INSERT INTO knowledge_entities (id, server_uuid, entity_type, name, summary, updated_at)
      VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(id, input.serverUuid, input.entityType, input.name, redact(input.summary ?? ""), now);
+  ).run(id, input.serverUuid, input.entityType, input.name, encSummary, now);
   return id;
 }
 

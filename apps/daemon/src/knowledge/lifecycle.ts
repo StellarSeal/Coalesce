@@ -1,6 +1,6 @@
 // Knowledge bank lifecycle: candidate -> reviewed -> published transitions, claim review, and ops-log writer.
 
-import { appendFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type {
   KnowledgeClaim,
   KnowledgeClaimStatus,
@@ -8,6 +8,7 @@ import type {
   KnowledgeStatus,
 } from "@coalesce/shared";
 import type { Db } from "../db";
+import { decryptField, encryptField } from "../security/envelope";
 import { redact } from "../security/redact";
 import { getKnowledgeDocument } from "./bank";
 import { ensureKnowledgeLayout } from "./layout";
@@ -26,7 +27,14 @@ export interface OpsLogEntry {
   timestamp?: string;
 }
 
-/** Append a timestamped, secret-redacted entry to `<workspace>/knowledge/ops-log.md`. */
+/** Read and decrypt `<workspace>/knowledge/ops-log.md`. */
+export function readOpsLog(workspacePath: string): string {
+  const layout = ensureKnowledgeLayout(workspacePath);
+  if (!existsSync(layout.opsLogPath)) return "";
+  return decryptField(readFileSync(layout.opsLogPath, "utf8"), "knowledge.ops_log");
+}
+
+/** Append a timestamped, secret-redacted entry to `<workspace>/knowledge/ops-log.md` (stored encrypted on disk). */
 export function appendOpsLog(workspacePath: string, entry: OpsLogEntry): string {
   const layout = ensureKnowledgeLayout(workspacePath);
   const ts = entry.timestamp ?? new Date().toISOString();
@@ -34,7 +42,9 @@ export function appendOpsLog(workspacePath: string, entry: OpsLogEntry): string 
   const action = redact(entry.action.trim());
   const summary = redact(entry.summary.trim()).replaceAll(/\r?\n/g, " ");
   const line = `- **${ts}** \`${action}\` (${actor}): ${summary}\n`;
-  appendFileSync(layout.opsLogPath, line, "utf8");
+  const existing = readOpsLog(workspacePath);
+  const next = existing.endsWith("\n") || existing.length === 0 ? `${existing}${line}` : `${existing}\n${line}`;
+  writeFileSync(layout.opsLogPath, encryptField(next, "knowledge.ops_log"), { encoding: "utf8", mode: 0o600 });
   return line;
 }
 
@@ -119,7 +129,7 @@ export function reviewKnowledgeClaim(
     serverUuid: row.server_uuid,
     tag: row.tag,
     confidence: row.confidence,
-    statement: row.statement,
+    statement: decryptField(row.statement, "knowledge_claims.statement"),
     evidenceRef: row.evidence_ref,
     status: row.status,
     createdAt: row.created_at,

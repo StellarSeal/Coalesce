@@ -18,7 +18,7 @@ import { initDb } from "../db";
 import { addMemory, promptMemories, resolveServer } from "../db/queries";
 import type { MemoryKind } from "@coalesce/shared";
 import { consumeApproval } from "../agent/approval";
-import { ensureWorkspace, readServerFile } from "../workspace";
+import { ensureWorkspace, readServerFile, resolveInsideWorkspaceFiles } from "../workspace";
 import { ConsoleStream } from "../api/console-ws";
 import { ConsoleCapture } from "./console-capture";
 import { scanSkills, skillsCatalog, loadSkillBody } from "../skills";
@@ -30,7 +30,6 @@ import { getKnowledgeDocument, listKnowledgeDocuments, searchKnowledge, upsertKn
 import { getSftpConfig } from "../db/queries";
 import { connectSftp } from "../sftp/client";
 import { downloadRemoteFile, listRemoteDir, readRemoteFileBounded, tailRemoteFile, uploadRemoteFileStaged } from "../sftp/transfer";
-import { isAbsolute, relative, resolve } from "node:path";
 import type { KnowledgeClassification, KnowledgeFormat, KnowledgeScope, KnowledgeStatus } from "@coalesce/shared";
 import daemonPkg from "../../package.json";
 
@@ -731,17 +730,6 @@ tool(
 
 // --- Knowledge Bank & Native SFTP ---
 
-function resolveInsideWorkspace(serverUuid: string, relPath: string): string {
-  const ws = ensureWorkspace(db, serverUuid);
-  const root = resolve(ws.root);
-  const target = resolve(root, relPath);
-  const rel = relative(root, target);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    throw new Error(`path escapes server workspace: '${relPath}'`);
-  }
-  return target;
-}
-
 async function withServerSftp<T>(
   rawUuid: string,
   opts: { allowWrite?: boolean },
@@ -927,7 +915,7 @@ tool(
   { uuid, remote_path: z.string(), local_path: z.string() },
   async (a) =>
     withServerSftp(String(a.uuid), {}, async (session, serverUuid) => {
-      const dest = resolveInsideWorkspace(serverUuid, String(a.local_path));
+      const dest = resolveInsideWorkspaceFiles(ensureWorkspace(db, serverUuid), String(a.local_path));
       return JSON.stringify(await downloadRemoteFile(session, String(a.remote_path), dest), null, 2);
     })
 );
@@ -940,7 +928,7 @@ tool(
     const blocked = await guard("sftp_upload", a);
     if (blocked) return blocked;
     return withServerSftp(String(a.uuid), { allowWrite: true }, async (session, serverUuid) => {
-      const src = resolveInsideWorkspace(serverUuid, String(a.local_path));
+      const src = resolveInsideWorkspaceFiles(ensureWorkspace(db, serverUuid), String(a.local_path));
       return JSON.stringify(await uploadRemoteFileStaged(session, src, String(a.remote_path)), null, 2);
     });
   }

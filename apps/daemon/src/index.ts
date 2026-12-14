@@ -7,6 +7,7 @@ import { startIpcServer } from "./ipc/server";
 import { warmupAll } from "./agent/warmup";
 import { runAgent } from "./agent";
 import { watchParent } from "./watchdog";
+import { sweepStaleWorkspaceFiles } from "./workspace";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -24,6 +25,11 @@ let server: ReturnType<typeof startIpcServer> | undefined;
 const shutdown = (reason: string, code = 0): never => {
   logger.info("shutting down", { reason });
   server?.stop();
+  try {
+    sweepStaleWorkspaceFiles();
+  } catch {
+    // non-fatal during shutdown
+  }
   db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
   db.close();
   process.exit(code);
@@ -57,6 +63,16 @@ const warmupTimer = setTimeout(() => {
   void warmupAll(db);
 }, 1500);
 warmupTimer.unref?.();
+
+const sweepTimer = setTimeout(() => {
+  try {
+    const swept = sweepStaleWorkspaceFiles();
+    if (swept > 0) logger.info("swept expired workspace files", { count: swept });
+  } catch (e) {
+    logger.warn("workspace cache sweep failed", { error: e instanceof Error ? e.message : String(e) });
+  }
+}, 3000);
+sweepTimer.unref?.();
 
 // Parent watchdog: the desktop passes its PID; if it dies (crash, installer
 // replacement, taskkill), self-terminate so we never orphan on the IPC port.
