@@ -6,12 +6,18 @@ target/
 *.sqlite
 *.db-shm
 *.db-wal
+*.part
 workspaces/
 .env
 .env.*
 .testcreds
 .agents/cache/
+.agents/docs/
+.agents/plans/
+.agents/reports/
 .agents/scratch/
+.agents/tmp/
+.agents/tools/
 hs_err_pid*.log
 
 /installer/

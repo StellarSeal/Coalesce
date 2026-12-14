@@ -118,6 +118,42 @@ const withCors = (req: Request, res: Response): Response => {
   return res;
 };
 
+/**
+ * Validate Native OpenAI-compatible provider baseUrl:
+ * - Only http: and https: schemes permitted; embedded URL user:pass credentials rejected.
+ * - http: allowed strictly for loopback, RFC1918 LAN, and Tailscale (100.64.0.0/10) hosts;
+ *   all public hosts must use https:.
+ */
+export function validateProviderBaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new Error("baseUrl must be a valid URL");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new Error("baseUrl must use http or https");
+  }
+  if (url.username || url.password) {
+    throw new Error("baseUrl must not include embedded credentials");
+  }
+  if (url.protocol === "http:") {
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    const isLoopback = host === "localhost" || host === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+    const isRfc1918 =
+      /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+      /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(host);
+    const isTailscale = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(host);
+    if (!isLoopback && !isRfc1918 && !isTailscale) {
+      throw new Error("http baseUrl is allowed only for loopback, RFC1918 LAN, or Tailscale hosts; use https");
+    }
+  }
+  return trimmed.replace(/\/+$/, "");
+}
+
 const json = (data: unknown, status = 200): Response => Response.json(data, { status });
 
 export interface IpcDeps {
@@ -296,10 +332,18 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       "/provider/check": {
         POST: async (req) => {
           const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+          let baseUrl: string | undefined;
+          if (typeof body?.baseUrl === "string" && body.baseUrl.trim()) {
+            try {
+              baseUrl = validateProviderBaseUrl(body.baseUrl);
+            } catch (e) {
+              return json({ error: e instanceof Error ? e.message : String(e) }, 400);
+            }
+          }
           const r = await checkProviderConnection(deps.db, {
             apiKey: typeof body?.apiKey === "string" ? body.apiKey : undefined,
             model: typeof body?.model === "string" ? body.model : undefined,
-            baseUrl: typeof body?.baseUrl === "string" ? body.baseUrl : undefined,
+            baseUrl,
           });
           return json({ data: r });
         },
@@ -311,10 +355,18 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           if (!body || typeof body.provider !== "string" || !body.provider) return bad("provider required");
           if (typeof body.apiKey !== "string" || !body.apiKey) return bad("apiKey required");
           if (typeof body.model !== "string" || !body.model) return bad("model required");
+          let safeBaseUrl = "";
+          if (typeof body.baseUrl === "string" && body.baseUrl.trim()) {
+            try {
+              safeBaseUrl = validateProviderBaseUrl(body.baseUrl);
+            } catch (e) {
+              return bad(e instanceof Error ? e.message : String(e));
+            }
+          }
           await storeSecret("llm/api-key", body.apiKey);
           setSetting(deps.db, "llm.provider", body.provider);
           setSetting(deps.db, "llm.model", body.model);
-          setSetting(deps.db, "llm.base-url", typeof body.baseUrl === "string" ? body.baseUrl : "");
+          setSetting(deps.db, "llm.base-url", safeBaseUrl);
           return json({ data: await providerStatus(deps.db) }, 201);
         },
       },
@@ -1385,10 +1437,16 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
         },
       },
   };
+  const mcpApproveFailTimestamps: number[] = [];
+  const MCP_APPROVE_MAX_BYTES = 65_536;
+  const MCP_APPROVE_FAIL_WINDOW_MS = 60_000;
+  const MCP_APPROVE_FAIL_LIMIT = 20;
+
   const server = Bun.serve({
     hostname: "127.0.0.1", // loopback only — desktop/Tauri is local; no unauthenticated LAN exposure
     port: config.ipcPort,
     idleTimeout: 0, // default 10s would kill idle desktop connections
+    maxRequestBodySize: 4 * 1024 * 1024,
     routes: withAuth(routes) as never,
     async fetch(req, srv) {
       const path = new URL(req.url).pathname;
@@ -1402,12 +1460,50 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
       // MCP child processes cannot hold the IPC bearer token (it is scrubbed from CLI env).
       // They present a per-turn token instead; see agent/mcp-approval.ts.
       if (path === "/mcp/approve" && req.method === "POST") {
-        const input = await req.json().catch(() => null);
+        const now = Date.now();
+        while (mcpApproveFailTimestamps.length && now - mcpApproveFailTimestamps[0] > MCP_APPROVE_FAIL_WINDOW_MS) {
+          mcpApproveFailTimestamps.shift();
+        }
+        if (mcpApproveFailTimestamps.length >= MCP_APPROVE_FAIL_LIMIT) {
+          return new Response(JSON.stringify({ approved: false, reason: "rate limit exceeded" }), {
+            status: 429,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        const contentLen = Number(req.headers.get("content-length") ?? "0");
+        if (Number.isFinite(contentLen) && contentLen > MCP_APPROVE_MAX_BYTES) {
+          return new Response(JSON.stringify({ approved: false, reason: "payload too large" }), {
+            status: 413,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        const rawText = await req.text().catch(() => "");
+        if (Buffer.byteLength(rawText, "utf8") > MCP_APPROVE_MAX_BYTES) {
+          return new Response(JSON.stringify({ approved: false, reason: "payload too large" }), {
+            status: 413,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        let input: unknown = null;
+        try {
+          input = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          input = null;
+        }
         const r = await handleMcpApproval(deps.db, input);
+        if (r.status === 401) {
+          mcpApproveFailTimestamps.push(Date.now());
+        }
         return new Response(JSON.stringify(r.body), { status: r.status, headers: { "content-type": "application/json" } });
       }
-      if (path === "/logs" && srv.upgrade(req, { data: { channel: "logs" } as never })) return; // 101 sent
-      if (path === "/agent" && srv.upgrade(req, { data: { channel: "agent" } as never })) return; // 101 sent
+      if (path === "/logs" || path === "/agent") {
+        const origin = req.headers.get("origin");
+        if (origin !== null && !CORS_ORIGINS.has(origin)) {
+          return new Response("forbidden origin", { status: 403 });
+        }
+        const channel = path === "/agent" ? "agent" : "logs";
+        if (srv.upgrade(req, { data: { channel } as never })) return; // 101 sent
+      }
       return withCors(req, new Response("not found", { status: 404 }));
     },
     websocket: {

@@ -89,34 +89,6 @@ fn get_ipc_port() -> u16 {
     ipc_port()
 }
 
-#[tauri::command]
-async fn set_secret(key: String, secret: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        keyring::Entry::new("Coalesce", &key)
-            .map_err(|e| e.to_string())?
-            .set_password(&secret)
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn get_secret(key: String) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        match keyring::Entry::new("Coalesce", &key)
-            .map_err(|e| e.to_string())?
-            .get_password()
-        {
-            Ok(s) => Ok(Some(s)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
 /// Drain a child pipe on a background thread. Piped stdout/stderr that nobody
 /// reads fills the OS pipe buffer and deadlocks the daemon once it logs enough.
 /// Lines go to the app log (a rotating file under the OS log dir in every build).
@@ -245,8 +217,6 @@ pub fn run() {
         .manage(DaemonState(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             ping,
-            set_secret,
-            get_secret,
             get_ipc_token,
             get_ipc_port
         ])
