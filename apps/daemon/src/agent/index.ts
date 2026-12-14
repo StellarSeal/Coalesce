@@ -90,7 +90,7 @@ export async function buildAgentContext(db: Db, serverUuid: string) {
 export async function runAgent(db: Db, task: AgentTask): Promise<{ summary: string; status: string }> {
   const { provider, ctx } = await buildAgentContext(db, task.serverUuid);
 
-  logger.info("agent task start", { task: task.prompt, server: task.serverUuid });
+  logger.info("agent task start", { promptChars: task.prompt.length, server: task.serverUuid });
   const result = await runTask(
     { db, provider, ctx },
     task
