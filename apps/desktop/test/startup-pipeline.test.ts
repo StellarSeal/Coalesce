@@ -53,10 +53,11 @@ describe("non-blocking startup pipeline", () => {
     expect(appSrc).toContain("requestIdleCallback");
   });
 
-  test("Rust keyring commands run asynchronously via spawn_blocking", () => {
+  test("Rust binary does not expose deprecated keyring commands", () => {
     const libRs = readFileSync(join(import.meta.dir, "../src-tauri/src/lib.rs"), "utf8");
-    expect(libRs).toContain("async fn set_secret");
-    expect(libRs).toContain("async fn get_secret");
-    expect(libRs).toContain("spawn_blocking");
+    const cargoToml = readFileSync(join(import.meta.dir, "../src-tauri/Cargo.toml"), "utf8");
+    expect(libRs).not.toContain("set_secret");
+    expect(libRs).not.toContain("get_secret");
+    expect(cargoToml).not.toContain("keyring");
   });
 });
