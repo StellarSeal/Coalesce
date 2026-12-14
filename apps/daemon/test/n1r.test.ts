@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initDb, type Db } from "../src/db";
 import { upsertServer, promptMemories } from "../src/db/queries";
+import { decryptField } from "../src/security/envelope";
 import { turnStatus } from "../src/session/distill";
 
 const open: { db: Database; dir: string }[] = [];
@@ -50,7 +51,9 @@ describe("schema migration v1", () => {
     const { path, dir } = legacyDb();
     const db = initDb(path);
     open.push({ db, dir });
-    expect(db.query("SELECT kind, content FROM server_memories ORDER BY id").all()).toEqual([
+    const rawMems = db.query("SELECT kind, content FROM server_memories ORDER BY id").all() as { kind: string; content: string }[];
+    expect(rawMems.every((m) => m.content.startsWith("enc:v1:"))).toBe(true);
+    expect(rawMems.map((m) => ({ kind: m.kind, content: decryptField(m.content, "server_memories.content") }))).toEqual([
       { kind: "bugfix", content: "old bugfix" },
       { kind: "context", content: "old context" },
     ]);

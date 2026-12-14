@@ -1,8 +1,9 @@
 import { SignJWT, jwtVerify } from "jose";
 import { readRawCredential, storeRawCredential, CredentialMissingError, INTERNAL_JWT_SECRET_TARGET } from "./credentials";
+import { isCompiledSidecar } from "./envelope";
 
 // HS256 with a local secret. Resolution order:
-//   1. COALESCE_JWT_SECRET env (dev escape hatch)
+//   1. COALESCE_JWT_SECRET env (dev/test escape hatch only — ignored in compiled binaries)
 //   2. random 32-byte secret bootstrapped into the DPAPI store on first use
 // Bootstrapping lets the daemon start clean on first run (no env) while keeping
 // wrapped credentials verifiable across restarts.
@@ -15,7 +16,7 @@ const JWT_SECRET_TARGET = INTERNAL_JWT_SECRET_TARGET;
 let secretMemo: Promise<Uint8Array> | undefined;
 
 function secret(): Promise<Uint8Array> {
-  const env = process.env.COALESCE_JWT_SECRET;
+  const env = !isCompiledSidecar() ? process.env.COALESCE_JWT_SECRET : undefined;
   if (env && env.length >= 16) return Promise.resolve(new TextEncoder().encode(env));
   // Concurrent callers share one load-or-bootstrap (memo held until it settles,
   // so two callers can never mint two keys); a final rejection resets the memo.

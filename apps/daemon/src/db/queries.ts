@@ -1,7 +1,9 @@
 // Server profile CRUD. Row ↔ camelCase mapping lives here; rest of daemon sees ServerProfile.
 
 import type { Db } from "./index";
-import type { ServerEnvironment, ServerProfile, SftpConfig, SftpKnownHost } from "@coalesce/shared";
+import type { ExecutionStatus, MemoryKind, ServerEnvironment, ServerProfile, SftpConfig, SftpKnownHost } from "@coalesce/shared";
+import { decryptField, encryptField } from "../security/envelope";
+import { redact } from "../security/redact";
 
 interface ServerRow {
   id: number;
@@ -21,7 +23,7 @@ function toProfile(r: ServerRow): ServerProfile {
   return {
     id: r.id,
     name: r.name,
-    panelUrl: r.panel_url,
+    panelUrl: decryptField(r.panel_url, "servers.panel_url"),
     nodeId: r.node_id,
     uuid: r.uuid,
     credentialsRef: r.credentials_ref,
@@ -92,11 +94,15 @@ export interface UpsertServerInput {
 
 export function upsertServer(db: Db, input: UpsertServerInput): ServerProfile {
   const existing = db.query("SELECT * FROM servers WHERE uuid = ?").get(input.uuid) as ServerRow | null;
-  if (existing && normalizePanelUrl(existing.panel_url) !== normalizePanelUrl(input.panelUrl)) {
-    throw new Error(
-      `server identifier '${input.uuid}' already belongs to panel '${existing.panel_url}'`
-    );
+  if (existing) {
+    const existingPanelUrl = decryptField(existing.panel_url, "servers.panel_url");
+    if (normalizePanelUrl(existingPanelUrl) !== normalizePanelUrl(input.panelUrl)) {
+      throw new Error(
+        `server identifier '${input.uuid}' already belongs to panel '${existingPanelUrl}'`
+      );
+    }
   }
+  const encPanelUrl = encryptField(input.panelUrl, "servers.panel_url");
   const serverId = existing?.server_id || input.serverId || input.uuid;
   const panelId = input.panelId !== undefined ? input.panelId : (existing?.panel_id ?? null);
   const panelIdentifier = input.panelIdentifier ?? (existing?.panel_identifier || input.uuid);
@@ -117,7 +123,7 @@ export function upsertServer(db: Db, input: UpsertServerInput): ServerProfile {
        WHERE uuid = ?`
     ).run(
       input.name,
-      input.panelUrl,
+      encPanelUrl,
       input.nodeId ?? null,
       input.credentialsRef,
       serverId,
@@ -133,7 +139,7 @@ export function upsertServer(db: Db, input: UpsertServerInput): ServerProfile {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       input.name,
-      input.panelUrl,
+      encPanelUrl,
       input.nodeId ?? null,
       input.uuid,
       input.credentialsRef,
@@ -207,7 +213,7 @@ function toSession(r: SessionRow): ChatSession {
   return {
     id: r.id,
     serverUuid: r.server_uuid,
-    title: r.title,
+    title: decryptField(r.title, "chat_sessions.title"),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     compactedAt: r.compacted_at,
@@ -223,7 +229,7 @@ export function createSession(db: Db, serverUuid: string, title = "New chat"): C
   const now = new Date().toISOString();
   db.query(
     "INSERT INTO chat_sessions (id, server_uuid, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(id, serverUuid, title, now, now);
+  ).run(id, serverUuid, encryptField(title, "chat_sessions.title"), now, now);
   return { id, serverUuid, title, createdAt: now, updatedAt: now, compactedAt: null, contextTokens: 0, pinned: false };
 }
 
@@ -243,7 +249,7 @@ export function touchSession(db: Db, id: string): void {
 }
 
 export function setSessionTitle(db: Db, id: string, title: string): void {
-  db.query("UPDATE chat_sessions SET title = ? WHERE id = ?").run(title, id);
+  db.query("UPDATE chat_sessions SET title = ? WHERE id = ?").run(encryptField(title, "chat_sessions.title"), id);
 }
 
 export function setSessionPinned(db: Db, id: string, pinned: boolean): void {
@@ -329,41 +335,62 @@ export function reconcileInterruptedToolCalls(db: Db, sessionId?: string): numbe
        ORDER BY m.id`
     ).all(...(sessionId === undefined ? [] : [sessionId])) as { id: number; session_id: string; run_id: string; content: string; agent_visible: number }[];
     let inserted = 0;
+    const toolIdsByRun = new Map<string, Set<string>>();
+    const getSeenToolIds = (sid: string, rid: string): Set<string> => {
+      const cacheKey = `${sid}\0${rid}`;
+      let seen = toolIdsByRun.get(cacheKey);
+      if (seen) return seen;
+      seen = new Set<string>();
+      const rows = db
+        .query("SELECT content FROM chat_messages WHERE session_id = ? AND run_id = ? AND role = 'tool'")
+        .all(sid, rid) as { content: string }[];
+      for (const row of rows) {
+        try {
+          const parsed = JSON.parse(decryptField(row.content, "chat_messages.content")) as { tool_call_id?: unknown };
+          if (typeof parsed.tool_call_id === "string" && parsed.tool_call_id) {
+            seen.add(parsed.tool_call_id);
+          }
+        } catch {
+          // Non-JSON legacy tool message.
+        }
+      }
+      toolIdsByRun.set(cacheKey, seen);
+      return seen;
+    };
+
     for (const envelope of envelopes) {
       let calls: unknown;
       try {
-        calls = (JSON.parse(envelope.content) as { tool_calls?: unknown }).tool_calls;
+        calls = (JSON.parse(decryptField(envelope.content, "chat_messages.content")) as { tool_calls?: unknown }).tool_calls;
       } catch {
         continue;
       }
       if (!Array.isArray(calls)) continue;
+      const seenToolIds = getSeenToolIds(envelope.session_id, envelope.run_id);
       for (const call of calls) {
         const id = typeof call === "object" && call !== null && "id" in call
           ? (call as { id?: unknown }).id
           : undefined;
         if (typeof id !== "string" || !id) continue;
-        const exists = db.query(
-          `SELECT 1 FROM chat_messages
-           WHERE session_id = ? AND run_id = ? AND role = 'tool'
-             AND CASE WHEN json_valid(content) THEN json_extract(content, '$.tool_call_id') END = ? LIMIT 1`
-        ).get(envelope.session_id, envelope.run_id, id);
-        if (exists) continue;
+        if (seenToolIds.has(id)) continue;
+        const syntheticPayload = JSON.stringify({
+          tool_call_id: id,
+          content: "interrupted: tool execution status unknown; not replayed",
+          ok: false,
+          interrupted: true,
+        });
         db.query(
           `INSERT INTO chat_messages
              (session_id, role, content, agent_visible, created_at, run_id)
            VALUES (?, 'tool', ?, ?, ?, ?)`
         ).run(
           envelope.session_id,
-          JSON.stringify({
-            tool_call_id: id,
-            content: "interrupted: tool execution status unknown; not replayed",
-            ok: false,
-            interrupted: true,
-          }),
+          encryptField(syntheticPayload, "chat_messages.content"),
           envelope.agent_visible,
           new Date().toISOString(),
           envelope.run_id
         );
+        seenToolIds.add(id);
         inserted++;
       }
     }
@@ -385,7 +412,7 @@ function toMessage(r: MessageRow): ChatMessage {
     id: r.id,
     sessionId: r.session_id,
     role: r.role as ChatRole,
-    content: r.content,
+    content: decryptField(r.content, "chat_messages.content"),
     agentVisible: r.agent_visible === 1,
     createdAt: r.created_at,
   };
@@ -400,18 +427,19 @@ export function addMessage(
   /** Durable run linkage: which turn produced this row (null = outside a run). */
   runId?: string
 ): ChatMessage {
+  const createdAt = new Date().toISOString();
   const res = db
     .query(
       "INSERT INTO chat_messages (session_id, role, content, agent_visible, created_at, run_id) VALUES (?, ?, ?, ?, ?, ?)"
     )
-    .run(sessionId, role, content, agentVisible ? 1 : 0, new Date().toISOString(), runId ?? null);
+    .run(sessionId, role, encryptField(content, "chat_messages.content"), agentVisible ? 1 : 0, createdAt, runId ?? null);
   return {
     id: Number(res.lastInsertRowid),
     sessionId,
     role,
     content,
     agentVisible,
-    createdAt: new Date().toISOString(),
+    createdAt,
   };
 }
 
@@ -529,7 +557,7 @@ function toAccessPoint(r: AccessPointRow): PteroAccessPoint {
   return {
     id: r.id,
     name: r.name,
-    panelUrl: r.panel_url,
+    panelUrl: decryptField(r.panel_url, "ptero_access_points.panel_url"),
     clientKeyRef: r.client_key_ref,
     appKeyRef: r.app_key_ref,
     createdAt: r.created_at,
@@ -576,7 +604,13 @@ export function addAccessPoint(db: Db, input: AddAccessPointInput): PteroAccessP
     .query(
       "INSERT INTO ptero_access_points (name, panel_url, client_key_ref, app_key_ref, created_at) VALUES (?, ?, ?, ?, ?)"
     )
-    .run(input.name, input.panelUrl, input.clientKeyRef, input.appKeyRef ?? null, new Date().toISOString());
+    .run(
+      input.name,
+      encryptField(input.panelUrl, "ptero_access_points.panel_url"),
+      input.clientKeyRef,
+      input.appKeyRef ?? null,
+      new Date().toISOString()
+    );
   const row = db
     .query("SELECT * FROM ptero_access_points WHERE id = ?")
     .get(Number(res.lastInsertRowid)) as AccessPointRow;
@@ -603,7 +637,7 @@ export function updateAccessPoint(
   const appKeyRef = patch.appKeyRef === undefined ? existing.appKeyRef : patch.appKeyRef;
   db.query(
     "UPDATE ptero_access_points SET name = ?, panel_url = ?, client_key_ref = ?, app_key_ref = ? WHERE id = ?"
-  ).run(name, panelUrl, clientKeyRef, appKeyRef, id);
+  ).run(name, encryptField(panelUrl, "ptero_access_points.panel_url"), clientKeyRef, appKeyRef, id);
   return getAccessPoint(db, id);
 }
 
@@ -618,6 +652,34 @@ export interface PromptMemory {
   createdAt: string;
 }
 
+export function addMemory(db: Db, serverUuid: string, kind: MemoryKind, content: string): void {
+  const safe = redact(content);
+  db.query("INSERT INTO server_memories (server_uuid, kind, content, created_at) VALUES (?, ?, ?, ?)").run(
+    serverUuid,
+    kind,
+    encryptField(safe, "server_memories.content"),
+    new Date().toISOString()
+  );
+}
+
+export function addExecutionLog(
+  db: Db,
+  serverUuid: string,
+  task: string,
+  summary: string,
+  status: ExecutionStatus
+): void {
+  const safeTask = redact(task);
+  const safeSummary = redact(summary).slice(0, 4000);
+  db.query("INSERT INTO execution_logs (server_uuid, task, summary, status, created_at) VALUES (?, ?, ?, ?, ?)").run(
+    serverUuid,
+    encryptField(safeTask, "execution_logs.task"),
+    encryptField(safeSummary, "execution_logs.summary"),
+    status,
+    new Date().toISOString()
+  );
+}
+
 /**
  * Memories for a prompt, newest first, with separate budgets. Distilled session
  * notes are frequent and verbose; sharing one LIMIT with operator-curated
@@ -625,12 +687,17 @@ export interface PromptMemory {
  */
 export function promptMemories(db: Db, uuid: string, sessionLimit = 5, otherLimit = 25): PromptMemory[] {
   const read = (cmp: "=" | "!=", n: number) =>
-    db
-      .query(
-        `SELECT id, kind, content, created_at AS createdAt FROM server_memories
-         WHERE server_uuid = ? AND kind ${cmp} 'session' ORDER BY id DESC LIMIT ?`
-      )
-      .all(uuid, n) as PromptMemory[];
+    (
+      db
+        .query(
+          `SELECT id, kind, content, created_at AS createdAt FROM server_memories
+           WHERE server_uuid = ? AND kind ${cmp} 'session' ORDER BY id DESC LIMIT ?`
+        )
+        .all(uuid, n) as PromptMemory[]
+    ).map((m) => ({
+      ...m,
+      content: decryptField(m.content, "server_memories.content"),
+    }));
   return [...read("=", sessionLimit), ...read("!=", otherLimit)].sort((a, b) => b.id - a.id);
 }
 
@@ -648,9 +715,9 @@ interface SftpConfigRow {
 
 const toSftpConfig = (r: SftpConfigRow): SftpConfig => ({
   serverUuid: r.server_uuid,
-  host: r.host,
+  host: decryptField(r.host, "sftp_configs.host"),
   port: r.port,
-  username: r.username,
+  username: decryptField(r.username, "sftp_configs.username"),
   credentialsRef: r.credentials_ref,
   readOnly: r.read_only !== 0,
   updatedAt: r.updated_at,
@@ -684,7 +751,15 @@ export function upsertSftpConfig(db: Db, input: UpsertSftpConfigInput): SftpConf
        credentials_ref = excluded.credentials_ref,
        read_only = excluded.read_only,
        updated_at = excluded.updated_at`
-  ).run(input.serverUuid, input.host.trim(), Math.trunc(input.port), input.username.trim(), input.credentialsRef, readOnly, now);
+  ).run(
+    input.serverUuid,
+    encryptField(input.host.trim(), "sftp_configs.host"),
+    Math.trunc(input.port),
+    encryptField(input.username.trim(), "sftp_configs.username"),
+    input.credentialsRef,
+    readOnly,
+    now
+  );
   return getSftpConfig(db, input.serverUuid)!;
 }
 

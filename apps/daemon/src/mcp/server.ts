@@ -13,8 +13,10 @@ import { databasePath } from "../paths";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { initDataEncryption } from "../security/envelope";
 import { initDb } from "../db";
-import { promptMemories, resolveServer } from "../db/queries";
+import { addMemory, promptMemories, resolveServer } from "../db/queries";
+import type { MemoryKind } from "@coalesce/shared";
 import { consumeApproval } from "../agent/approval";
 import { ensureWorkspace, readServerFile } from "../workspace";
 import { ConsoleStream } from "../api/console-ws";
@@ -41,6 +43,7 @@ const fallback = panelUrl && (envKey || envCredRef)
 
 const allowDestructive = process.env.COALESCE_MCP_ALLOW_DESTRUCTIVE === "1";
 const scopedServerUuid = (process.env.COALESCE_SERVER_UUID ?? "").trim();
+await initDataEncryption({ allowBootstrap: false });
 const db = initDb(databasePath(), { recover: false }); // attach-only: daemon owns schema/migrations/recovery
 const resolver = createPanelClientResolver(db, fallback);
 
@@ -228,9 +231,7 @@ tool(
     content: z.string(),
   },
   async (a) => {
-    db.query(
-      "INSERT INTO server_memories (server_uuid, kind, content, created_at) VALUES (?, ?, ?, ?)"
-    ).run(String(a.uuid), String(a.kind), redact(String(a.content)), new Date().toISOString());
+    addMemory(db, String(a.uuid), String(a.kind) as MemoryKind, String(a.content));
     return `memory saved (${a.kind})`;
   }
 );

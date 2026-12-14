@@ -10,7 +10,7 @@ import type { MemoryKind, PermissionMode } from "@coalesce/shared";
 import { filesTree, fetchFiles, readServerFile, readLocal, writeDoc, writePlan, type Workspace } from "../workspace";
 import { scanSkills, loadSkillBody } from "../skills";
 import { autoApproveForRun, consumeApproval, requestInteractiveApproval } from "./approval";
-import { redact } from "../security/redact";
+import { addMemory } from "../db/queries";
 
 export interface ToolCtx {
   client: PterodactylClient;
@@ -129,9 +129,7 @@ export const TOOLS: ToolDef[] = [
     async run(args, ctx) {
       const kind = str(args.kind) as MemoryKind;
       if (!["bugfix", "anomaly", "context"].includes(kind)) return "invalid kind";
-      ctx.db
-        .query("INSERT INTO server_memories (server_uuid, kind, content, created_at) VALUES (?, ?, ?, ?)")
-        .run(ctx.uuid, kind, redact(str(args.content)), new Date().toISOString());
+      addMemory(ctx.db, ctx.uuid, kind, str(args.content));
       return `memory saved (${kind})`;
     },
   },

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initDb, type Db } from "../src/db";
 import { upsertServer, createSession, addMessage, listMessages } from "../src/db/queries";
+import { decryptField } from "../src/security/envelope";
 import { distillNote, distillSession, redact, collectToolCalls } from "../src/session/distill";
 import type { ChatMessage } from "@coalesce/shared";
 
@@ -196,11 +197,13 @@ describe("distillSession persistence", () => {
     const memories = db.query("SELECT kind, content FROM server_memories").all() as { kind: string; content: string }[];
     expect(memories).toHaveLength(1);
     expect(memories[0].kind).toBe("session");
-    expect(memories[0].content).toContain("crash looping");
+    expect(memories[0].content.startsWith("enc:v1:")).toBe(true);
+    expect(decryptField(memories[0].content, "server_memories.content")).toContain("crash looping");
 
     const logs = db.query("SELECT task, status FROM execution_logs").all() as { task: string; status: string }[];
     expect(logs).toHaveLength(1);
-    expect(logs[0].task).toBe("chat: Crash loop");
+    expect(logs[0].task.startsWith("enc:v1:")).toBe(true);
+    expect(decryptField(logs[0].task, "execution_logs.task")).toBe("chat: Crash loop");
     expect(logs[0].status).toBe("success");
   });
 

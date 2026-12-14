@@ -1,5 +1,6 @@
 import { databasePath } from "./paths";
 import { loadConfig } from "./config";
+import { initDataEncryption } from "./security/envelope";
 import { initDb } from "./db";
 import { logger, setLogLevel } from "./log";
 import { startIpcServer } from "./ipc/server";
@@ -15,6 +16,7 @@ setLogLevel(config.logLevel);
 // a cwd-relative db would scatter per-launch-context. Env override for tests.
 const dbPath = databasePath();
 mkdirSync(dirname(dbPath), { recursive: true });
+await initDataEncryption({ allowBootstrap: true });
 const db = initDb(dbPath);
 
 let server: ReturnType<typeof startIpcServer> | undefined;

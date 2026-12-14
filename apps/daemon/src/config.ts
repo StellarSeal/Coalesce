@@ -1,3 +1,5 @@
+import { isCompiledSidecar } from "./security/envelope";
+
 // Env-based config, validated once at boot. No .env parsing — Bun loads env natively.
 // JWT secret is self-managed by security/jwt.ts (env → Credential Manager bootstrap),
 // so the daemon boots clean on first run with zero env.
@@ -31,6 +33,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ipcPort,
     logLevel: level as Config["logLevel"],
     ipcToken: env.COALESCE_IPC_TOKEN ?? "",
-    devNoAuth: env.COALESCE_DEV_NO_AUTH === "1",
+    devNoAuth: isCompiledSidecar() ? false : env.COALESCE_DEV_NO_AUTH === "1",
   };
 }

@@ -6,7 +6,7 @@ import type { Provider } from "./provider";
 import type { ToolCtx } from "./tools";
 import { runTool, toolSchemas, toolCatalog, isMutatingTool, isReviewTool } from "./tools";
 import { emitAgentEvent } from "./events";
-import { getContextSettings, promptMemories } from "../db/queries";
+import { addExecutionLog, getContextSettings, promptMemories } from "../db/queries";
 import { TARGET_POLICY, targetLine, PIPELINE } from "./policy";
 import { scanSkills, skillsCatalog } from "../skills";
 import { readSetup, type Workspace } from "../workspace";
@@ -186,8 +186,6 @@ export async function runTask(
   const { finalContent, hitLimit } = await runToolLoop(provider, ctx, messages);
   const summary = hitLimit ? `stopped: exceeded tool iterations without final answer` : finalContent;
   const status: ExecutionStatus = summary ? (hitLimit ? "failed" : "success") : "failed";
-  db.query(
-    "INSERT INTO execution_logs (server_uuid, task, summary, status, created_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(task.serverUuid, task.prompt, summary.slice(0, 4000), status, new Date().toISOString());
+  addExecutionLog(db, task.serverUuid, task.prompt, summary, status);
   return { summary, status };
 }

@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
+import { encryptField, isEncryptedEnvelope } from "../security/envelope";
 import { reconcileInterruptedToolCalls } from "./queries";
 
 export type Db = Database;
@@ -387,8 +388,9 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
     const ins = db.query(
       `INSERT INTO audit_events
          (server_uuid, server_id, session_id, run_id, tool_call_id, capability_id, tool_name, event_type, outcome, detail, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'approval', 'cancelled', 'cancelled on daemon restart', ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'approval', 'cancelled', ?, ?)`
     );
+    const cancelDetail = encryptField("cancelled on daemon restart", "audit_events.detail");
     for (const row of stale) {
       if (upd.run(recoverNow, row.id).changes === 1) {
         ins.run(
@@ -399,13 +401,70 @@ export function initDb(path: string, options: InitDbOptions = {}): Db {
           row.tool_call_id,
           row.capability_id,
           row.tool_name,
+          cancelDetail,
           recoverNow
         );
       }
     }
   })();
   reconcileInterruptedToolCalls(db);
+  migratePlaintextToEncrypted(db);
   return db;
+}
+
+/**
+ * Idempotent one-time migration encrypting legacy plaintext rows in place
+ * inside an atomic transaction and truncating WAL frames immediately afterward.
+ */
+function migratePlaintextToEncrypted(db: Database): void {
+  const flag = db.query("SELECT value FROM app_settings WHERE key = 'security.at_rest_v1'").get() as { value: string } | null;
+  if (flag?.value === "1") return;
+
+  const encryptCol = (table: string, idCol: string, col: string, aad = `${table}.${col}`) => {
+    const rows = db.query(`SELECT ${idCol} AS id, ${col} AS val FROM ${table} WHERE ${col} IS NOT NULL`).all() as {
+      id: string | number;
+      val: string;
+    }[];
+    const upd = db.query(`UPDATE ${table} SET ${col} = ? WHERE ${idCol} = ?`);
+    for (const r of rows) {
+      if (typeof r.val === "string" && !isEncryptedEnvelope(r.val)) {
+        upd.run(encryptField(r.val, aad), r.id);
+      }
+    }
+  };
+
+  db.exec("BEGIN IMMEDIATE;");
+  try {
+    encryptCol("chat_messages", "id", "content");
+    encryptCol("chat_sessions", "id", "title");
+    encryptCol("server_memories", "id", "content");
+    encryptCol("execution_logs", "id", "task");
+    encryptCol("execution_logs", "id", "summary");
+    encryptCol("servers", "uuid", "panel_url");
+    encryptCol("ptero_access_points", "id", "panel_url");
+    encryptCol("sftp_configs", "server_uuid", "host");
+    encryptCol("sftp_configs", "server_uuid", "username");
+    encryptCol("operation_approvals", "id", "args_redacted");
+    encryptCol("audit_events", "id", "detail");
+    encryptCol("orchestrator_steps", "id", "prompt");
+    encryptCol("orchestrator_steps", "id", "output_redacted");
+    encryptCol("orchestrator_steps", "id", "error_redacted");
+    encryptCol("scheduled_tasks", "id", "prompt");
+    encryptCol("scheduled_tasks", "id", "last_error");
+
+    db.query(
+      "INSERT INTO app_settings (key, value) VALUES ('security.at_rest_v1', '1') ON CONFLICT(key) DO UPDATE SET value = '1'"
+    ).run();
+    db.exec("COMMIT;");
+  } catch (e) {
+    db.exec("ROLLBACK;");
+    throw e;
+  }
+  try {
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+  } catch {
+    // Non-WAL (:memory:) databases ignore or fail gracefully on checkpoint.
+  }
 }
 
 /**

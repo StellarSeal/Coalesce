@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import type { Db } from "../db";
 import { getServer } from "../db/queries";
+import { decryptField, decryptNullableField, encryptField, encryptNullableField } from "../security/envelope";
 import { redact } from "../security/redact";
 import { getCapability } from "./registry";
 
@@ -81,7 +82,7 @@ function toApprovalRecord(r: Record<string, unknown>): OperationApprovalRecord {
     capabilityId: String(r.capability_id),
     toolName: String(r.tool_name),
     argsDigest: String(r.args_digest),
-    argsRedacted: String(r.args_redacted),
+    argsRedacted: decryptField(String(r.args_redacted), "operation_approvals.args_redacted"),
     status: r.status as ApprovalStatus,
     createdAt: String(r.created_at),
     expiresAt: String(r.expires_at),
@@ -102,7 +103,7 @@ function toAuditRecord(r: Record<string, unknown>): AuditEventRecord {
     toolName: (r.tool_name as string | null) ?? null,
     eventType: String(r.event_type),
     outcome: String(r.outcome),
-    detail: (r.detail as string | null) ?? null,
+    detail: decryptNullableField((r.detail as string | null) ?? null, "audit_events.detail"),
     createdAt: String(r.created_at),
   };
 }
@@ -139,7 +140,7 @@ export function recordAuditEvent(db: Db, input: RecordAuditEventInput): void {
     input.toolName ?? null,
     input.eventType,
     input.outcome,
-    detail,
+    encryptNullableField(detail, "audit_events.detail"),
     createdAt
   );
 }
@@ -215,7 +216,7 @@ export function createOperationApproval(
       cap.id,
       input.toolName,
       digest,
-      argsRedacted,
+      encryptField(argsRedacted, "operation_approvals.args_redacted"),
       status,
       createdAt,
       expiresAt
@@ -291,7 +292,7 @@ export function resolveOperationApproval(
       toolName: String(row.tool_name),
       eventType: "approval",
       outcome: finalStatus,
-      detail: String(row.args_redacted),
+      detail: decryptField(String(row.args_redacted), "operation_approvals.args_redacted"),
       createdAt: now,
     });
     return true;
@@ -339,7 +340,7 @@ export function consumeOperationApproval(
       toolName: input.toolName,
       eventType: "approval",
       outcome: "consumed",
-      detail: String(row.args_redacted),
+      detail: decryptField(String(row.args_redacted), "operation_approvals.args_redacted"),
       createdAt: now,
     });
     return true;

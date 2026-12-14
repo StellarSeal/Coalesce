@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initDb } from "../src/db";
 import { createSession, listRunMessages, upsertServer } from "../src/db/queries";
+import { decryptField } from "../src/security/envelope";
 import { onAgentEvent, type StampedEvent } from "../src/agent/events";
 import { listPendingApprovals, resetPendingApprovals } from "../src/agent/approval";
 import { handleMcpApproval } from "../src/agent/mcp-approval";
@@ -120,8 +121,9 @@ describe("unified native and CLI run lifecycle", () => {
     }[];
     expect(memories.length).toBe(1);
     expect(memories[0].kind).toBe("session");
-    expect(memories[0].content).toContain("file_write");
-    expect(memories[0].content).toContain("file_read");
+    const decodedMem = decryptField(memories[0].content, "server_memories.content");
+    expect(decodedMem).toContain("file_write");
+    expect(decodedMem).toContain("file_read");
 
     const logs = db.query("SELECT status FROM execution_logs WHERE server_uuid = 'srv-uuid-1'").all() as { status: string }[];
     expect(logs).toEqual([{ status: "success" }]);
@@ -229,7 +231,7 @@ describe("unified native and CLI run lifecycle", () => {
     expect(run.state).toBe("interrupted");
 
     const memories = db.query("SELECT content FROM server_memories WHERE server_uuid = 'srv-uuid-1'").all() as { content: string }[];
-    expect(memories[0]?.content).toContain("Outcome: interrupted");
+    expect(memories[0] ? decryptField(memories[0].content, "server_memories.content") : "").toContain("Outcome: interrupted");
   });
 
   test("native runSessionTurn operator stop denies waiting approval immediately and persists interrupted state", async () => {

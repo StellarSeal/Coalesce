@@ -6,7 +6,7 @@ import type { KnowledgeFormat, KnowledgeScope, SwarmBudget, SwarmRunStatus, Swar
 import type { Db } from "../db";
 import { upsertKnowledgeDocument } from "../knowledge/bank";
 import { ensureKnowledgeLayout, readKnowledgeSalt } from "../knowledge/layout";
-import { createJob, getJob } from "../orchestrator/jobs";
+import { createJob, getJob, markStepFailed, markStepSucceeded } from "../orchestrator/jobs";
 import { runWorkerPool } from "./pool";
 
 export type DiscoveryShardId = "overview" | "plugins" | "configs" | "economy" | "items" | "raids" | "roadmap";
@@ -166,9 +166,7 @@ export async function runDiscoverySwarm(
       });
       createdDocIds.push(doc.id);
       if (stepRow) {
-        db.query(
-          "UPDATE orchestrator_steps SET status = 'succeeded', output_redacted = ?, finished_at = ? WHERE id = ?"
-        ).run(`candidate:${doc.path}`, new Date().toISOString(), stepRow.id);
+        markStepSucceeded(db, stepRow.id, `candidate:${doc.path}`);
       }
       return { shardId: shard.id, docId: doc.id, docPath: doc.path };
     },
@@ -184,12 +182,7 @@ export async function runDiscoverySwarm(
   for (const r of pool.results) {
     const stepRow = job.steps?.[r.index];
     if (!stepRow || r.status === "succeeded") continue;
-    db.query("UPDATE orchestrator_steps SET status = ?, error_redacted = ?, finished_at = ? WHERE id = ?").run(
-      r.status,
-      r.error ?? null,
-      endNow,
-      stepRow.id
-    );
+    markStepFailed(db, stepRow.id, r.status, r.error ?? null, endNow);
   }
 
   const jobStatus =

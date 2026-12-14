@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import type { ScheduledTask, ScheduledTaskMode } from "@coalesce/shared";
 import type { Db } from "../db";
+import { decryptField, decryptNullableField, encryptField, encryptNullableField } from "../security/envelope";
 import { redact } from "../security/redact";
 import { createJob, runJob, type StepExecutor } from "./jobs";
 
@@ -38,13 +39,13 @@ function toTask(r: ScheduledTaskRow): ScheduledTask {
     enabled: r.enabled === 1,
     mutating: r.mutating === 1,
     harnessId: r.harness_id,
-    prompt: r.prompt,
+    prompt: decryptField(r.prompt, "scheduled_tasks.prompt"),
     leaseOwner: r.lease_owner,
     leaseUntil: r.lease_until,
     nextRunAt: r.next_run_at,
     lastRunAt: r.last_run_at,
     lastStatus: r.last_status,
-    lastError: r.last_error,
+    lastError: decryptNullableField(r.last_error, "scheduled_tasks.last_error"),
     retryCount: r.retry_count,
     maxRetries: r.max_retries,
     createdAt: r.created_at,
@@ -87,7 +88,7 @@ export function createScheduledTask(db: Db, input: CreateScheduledTaskInput): Sc
     input.enabled === false ? 0 : 1,
     input.mutating === true ? 1 : 0,
     input.harnessId ?? null,
-    redact(input.prompt),
+    encryptField(redact(input.prompt), "scheduled_tasks.prompt"),
     nextRunAt,
     maxRetries,
     nowIso,
@@ -138,7 +139,7 @@ export function updateScheduledTask(db: Db, id: string, patch: UpdateScheduledTa
     patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : existing.enabled ? 1 : 0,
     patch.mutating !== undefined ? (patch.mutating ? 1 : 0) : existing.mutating ? 1 : 0,
     patch.harnessId !== undefined ? patch.harnessId : existing.harnessId,
-    patch.prompt !== undefined ? redact(patch.prompt) : existing.prompt,
+    encryptField(patch.prompt !== undefined ? redact(patch.prompt) : existing.prompt, "scheduled_tasks.prompt"),
     patch.maxRetries !== undefined ? Math.max(0, Math.min(10, Math.trunc(patch.maxRetries))) : existing.maxRetries,
     patch.nextRunAt ?? existing.nextRunAt,
     now,
@@ -239,7 +240,15 @@ export async function runScheduledTaskNow(
      SET lease_owner = NULL, lease_until = NULL, last_run_at = ?, last_status = ?,
          last_error = ?, retry_count = ?, next_run_at = ?, updated_at = ?
      WHERE id = ?`
-  ).run(nowIso, finished.status, lastError, nextRetry, nextRunAt, nowIso, task.id);
+  ).run(
+    nowIso,
+    finished.status,
+    encryptNullableField(lastError, "scheduled_tasks.last_error"),
+    nextRetry,
+    nextRunAt,
+    nowIso,
+    task.id
+  );
 
   return { task: getScheduledTask(db, task.id)!, jobStatus: finished.status };
 }

@@ -10,14 +10,22 @@ import { existsSync, rmSync } from "node:fs";
 
 const TARGET_RE = /^[A-Za-z0-9/_.-]+$/; // blocks PS injection via target
 
-// Public targets must not address the file used to persist the JWT signing key.
+// Public targets must not address internal signing keys, data keys, or salts.
 // Compare the sanitized file key so aliases cannot bypass this reservation.
 export const INTERNAL_JWT_SECRET_TARGET = "coalesce/jwt-secret";
-const INTERNAL_JWT_SECRET_FILE = INTERNAL_JWT_SECRET_TARGET.replace(/[/\\]/g, "_");
+export const INTERNAL_DATA_KEY_TARGET = "coalesce/data-key";
+const INTERNAL_JWT_SECRET_FILE = INTERNAL_JWT_SECRET_TARGET.replace(/[/\\]/g, "_").toLowerCase();
+const INTERNAL_DATA_KEY_FILE = INTERNAL_DATA_KEY_TARGET.replace(/[/\\]/g, "_").toLowerCase();
+const INTERNAL_KNOWLEDGE_SALT_PREFIX = "coalesce_knowledge-salt_";
 
 export function assertPublicCredentialTarget(target: string): void {
   const fileKey = target.replace(/[/\\]/g, "_").toLowerCase();
-  if (!TARGET_RE.test(target) || fileKey === INTERNAL_JWT_SECRET_FILE) {
+  if (
+    !TARGET_RE.test(target) ||
+    fileKey === INTERNAL_JWT_SECRET_FILE ||
+    fileKey === INTERNAL_DATA_KEY_FILE ||
+    fileKey.startsWith(INTERNAL_KNOWLEDGE_SALT_PREFIX)
+  ) {
     throw new Error(`invalid credential target: ${target}`);
   }
 }

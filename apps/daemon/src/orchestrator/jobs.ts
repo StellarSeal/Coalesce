@@ -8,6 +8,7 @@ import type {
   OrchestratorStepStatus,
 } from "@coalesce/shared";
 import type { Db } from "../db";
+import { decryptField, decryptNullableField, encryptField } from "../security/envelope";
 import { redact } from "../security/redact";
 
 interface JobRow {
@@ -49,12 +50,12 @@ function toStep(r: StepRow): OrchestratorStep {
     stepIndex: r.step_index,
     name: r.name,
     harnessId: r.harness_id,
-    prompt: r.prompt,
+    prompt: decryptField(r.prompt, "orchestrator_steps.prompt"),
     status: r.status,
     attempts: r.attempts,
     maxRetries: r.max_retries,
-    outputRedacted: r.output_redacted,
-    errorRedacted: r.error_redacted,
+    outputRedacted: decryptNullableField(r.output_redacted, "orchestrator_steps.output_redacted"),
+    errorRedacted: decryptNullableField(r.error_redacted, "orchestrator_steps.error_redacted"),
     startedAt: r.started_at,
     finishedAt: r.finished_at,
   };
@@ -135,7 +136,16 @@ export function createJob(db: Db, input: CreateJobInput): OrchestratorJob {
     );
     input.steps.forEach((step, idx) => {
       const retries = Math.max(0, Math.min(5, Math.trunc(step.maxRetries ?? 0)));
-      insStep.run(randomUUID(), jobId, input.serverUuid, idx, step.name.trim(), step.harnessId ?? null, redact(step.prompt), retries);
+      insStep.run(
+        randomUUID(),
+        jobId,
+        input.serverUuid,
+        idx,
+        step.name.trim(),
+        step.harnessId ?? null,
+        encryptField(redact(step.prompt), "orchestrator_steps.prompt"),
+        retries
+      );
     });
     return getJob(db, jobId)!;
   })();
@@ -179,6 +189,31 @@ export function cancelJob(db: Db, jobId: string): OrchestratorJob | null {
   return getJob(db, jobId);
 }
 
+export function markStepSucceeded(db: Db, stepId: string, output: string, finishedAt = new Date().toISOString()): void {
+  const encrypted = encryptField(redact(output), "orchestrator_steps.output_redacted");
+  db.query("UPDATE orchestrator_steps SET status = 'succeeded', output_redacted = ?, finished_at = ? WHERE id = ?").run(
+    encrypted,
+    finishedAt,
+    stepId
+  );
+}
+
+export function markStepFailed(
+  db: Db,
+  stepId: string,
+  status: Extract<OrchestratorStepStatus, "failed" | "cancelled" | "skipped">,
+  error: string | null,
+  finishedAt = new Date().toISOString()
+): void {
+  const encrypted = error != null ? encryptField(redact(error), "orchestrator_steps.error_redacted") : null;
+  db.query("UPDATE orchestrator_steps SET status = ?, error_redacted = ?, finished_at = ? WHERE id = ?").run(
+    status,
+    encrypted,
+    finishedAt,
+    stepId
+  );
+}
+
 export type StepExecutor = (step: OrchestratorStep, signal: AbortSignal) => Promise<string>;
 
 export async function runJob(db: Db, jobId: string, executor: StepExecutor): Promise<OrchestratorJob> {
@@ -218,10 +253,7 @@ export async function runJob(db: Db, jobId: string, executor: StepExecutor): Pro
           try {
             const out = await executor({ ...step, attempts: attempt }, controller.signal);
             if (controller.signal.aborted) break;
-            const stepEnd = new Date().toISOString();
-            db.query(
-              "UPDATE orchestrator_steps SET status = 'succeeded', output_redacted = ?, finished_at = ? WHERE id = ?"
-            ).run(redact(out), stepEnd, step.id);
+            markStepSucceeded(db, step.id, out);
             succeeded = true;
             break;
           } catch (e) {
@@ -230,10 +262,7 @@ export async function runJob(db: Db, jobId: string, executor: StepExecutor): Pro
             if (attempt <= step.maxRetries) {
               continue;
             }
-            const stepEnd = new Date().toISOString();
-            db.query(
-              "UPDATE orchestrator_steps SET status = 'failed', error_redacted = ?, finished_at = ? WHERE id = ?"
-            ).run(lastErr, stepEnd, step.id);
+            markStepFailed(db, step.id, "failed", lastErr);
           }
         }
         if (controller.signal.aborted) {

@@ -16,7 +16,7 @@
 
 import type { Db } from "../db";
 import type { ChatMessage, ExecutionStatus } from "@coalesce/shared";
-import { listMessages, listRunMessages, getSession } from "../db/queries";
+import { addExecutionLog, addMemory, listMessages, listRunMessages, getSession } from "../db/queries";
 import {
   isDestructiveCapability,
   isEffectfulCapability,
@@ -193,19 +193,8 @@ export function distillSession({ db, sessionId, runId, outcome }: DistillDeps): 
   const note = distillNote(messages, outcome);
   if (!note) return null;
 
-  const now = new Date().toISOString();
-  db.query(
-    "INSERT INTO server_memories (server_uuid, kind, content, created_at) VALUES (?, ?, ?, ?)"
-  ).run(session.serverUuid, "session", note.content, now);
+  addMemory(db, session.serverUuid, "session", note.content);
   // Chats previously wrote nothing here at all; this is the durable audit trail.
-  db.query(
-    "INSERT INTO execution_logs (server_uuid, task, summary, status, created_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(
-    session.serverUuid,
-    `chat: ${session.title}`,
-    note.content.slice(0, 4000),
-    note.status,
-    now
-  );
+  addExecutionLog(db, session.serverUuid, `chat: ${session.title}`, note.content.slice(0, 4000), note.status);
   return note;
 }

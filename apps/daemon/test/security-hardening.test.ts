@@ -3,10 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initDb } from "../src/db";
-import { upsertServer } from "../src/db/queries";
+import { promptMemories, upsertServer } from "../src/db/queries";
 import { ensureWorkspace } from "../src/workspace";
 import { TOOLS } from "../src/agent/tools";
 import { redact } from "../src/security/redact";
+import { isEncryptedEnvelope } from "../src/security/envelope";
 import { buildChildEnv, scrubCoalesceEnv } from "../src/agent/detect";
 import { matchesServerScope, filterScopedServers, filterServerListResponse } from "../src/mcp/scope";
 import { timingSafeTokenEqual } from "../src/ipc/server";
@@ -118,11 +119,14 @@ describe("daemon security hardening", () => {
         { client: {} as PterodactylClient, db, uuid: "a1b2c3d4", ws }
       );
       const row = db.query("SELECT content FROM server_memories LIMIT 1").get() as { content: string };
+      expect(isEncryptedEnvelope(row.content)).toBe(true);
       expect(row.content).not.toContain("ptlc_1234567890abcdefghij1234");
       expect(row.content).not.toContain("supersecretvalue");
       expect(row.content).not.toContain("eyJhbGciOiJIUzI1NiJ9.abcdefghij");
-      expect(row.content).toContain("[redacted]");
-      expect(redact(raw)).toBe(row.content);
+      const memories = promptMemories(db, "a1b2c3d4");
+      expect(memories).toHaveLength(1);
+      expect(memories[0].content).toContain("[redacted]");
+      expect(memories[0].content).toBe(redact(raw));
     } finally {
       db.close();
       if (prev === undefined) delete process.env.COALESCE_WORKSPACES;
