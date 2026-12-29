@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PteroAccessPoint, AgentCliInfo, ServerProfile, SftpConfig } from "@coalesce/shared";
 import { PanelForm } from "./PanelForm";
 import { CoalesceMark } from "./Icons";
+import { validateSftpForm } from "../lib/sftpForm";
 import {
   rescanAgents,
   currentAgent,
@@ -199,13 +200,12 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
   };
 
   const sftpLoading = !sftpServerUuid || loadedUuid !== sftpServerUuid;
-  const port = Number(sftpPort);
-  const portValid = Number.isInteger(port) && port >= 1 && port <= 65535;
-  // A saved password may only be reused for the original server and login.
-  const sftpSaved = savedConfig?.serverUuid === sftpServerUuid && savedConfig.host === sftpHost.trim()
-    && savedConfig.port === port && savedConfig.username === sftpUsername.trim();
-  const sftpComplete = !sftpLoading && portValid && Boolean(sftpHost.trim() && sftpUsername.trim() && (sftpSaved || sftpPassword));
-  const sftpChanged = !sftpSaved || Boolean(sftpPassword) || sftpReadOnly !== savedConfig?.readOnly;
+  const { portValid, sameLogin: sftpSaved, complete, changed: sftpChanged, input } = validateSftpForm(
+    sftpServerUuid,
+    { host: sftpHost, port: sftpPort, username: sftpUsername, password: sftpPassword, readOnly: sftpReadOnly },
+    savedConfig,
+  );
+  const sftpComplete = !sftpLoading && complete;
 
   const persistSftp = async (): Promise<boolean> => {
     if (busy || !sftpComplete) return false;
@@ -213,13 +213,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
     setSftpMsg("");
     setSftpOk(null);
     try {
-      const saved = await saveSftpConfig(sftpServerUuid, {
-        host: sftpHost.trim(),
-        port,
-        username: sftpUsername.trim(),
-        password: sftpPassword || undefined,
-        readOnly: sftpReadOnly,
-      });
+      const saved = await saveSftpConfig(sftpServerUuid, input);
       setSftpPassword("");
       setSavedConfig(saved);
       setSftpOk(true);

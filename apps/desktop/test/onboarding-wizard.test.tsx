@@ -14,6 +14,9 @@ const realIpc = await import("../src/lib/ipc");
 const storeCredential = mock(async (_ref: string, _value: string) => {});
 const selectAgent = mock(async () => {});
 let loadSftp: (uuid: string) => Promise<SftpConfig | null> = async () => null;
+let pendingSave: Promise<void> | undefined;
+const removeSftp = mock(async (_uuid: string) => {});
+const resetHost = mock(async (_host: string, _port: number) => {});
 
 mock.module("../src/lib/ipc", () => ({
   ...realIpc,
@@ -26,8 +29,11 @@ mock.module("../src/lib/ipc", () => ({
   listAccessPoints: async () => accessPoints,
   listServers: async () => servers,
   getSftpConfig: (uuid: string) => loadSftp(uuid),
+  deleteSftpConfig: removeSftp,
+  deleteSftpKnownHost: resetHost,
   saveSftpConfig: async (uuid: string, cfg: { host: string; port: number; username: string; password?: string; readOnly?: boolean }) => {
     savedSftpPayload = { uuid, ...cfg };
+    await pendingSave;
     return { serverUuid: uuid, host: cfg.host, port: cfg.port, username: cfg.username, credentialsRef: "sftp/srv-1/password", readOnly: cfg.readOnly ?? true, updatedAt: new Date().toISOString() };
   },
   storeCredential,
@@ -47,6 +53,7 @@ mock.module("../src/lib/ipc", () => ({
 
 const { OnboardingWizard } = await import("../src/components/OnboardingWizard");
 const { ConnectionsView } = await import("../src/views/ConnectionsView");
+const { FilesSftpView } = await import("../src/views/FilesSftpView");
 const container = document.createElement("div");
 document.body.appendChild(container);
 let root: ReturnType<typeof createRoot>;
@@ -61,6 +68,9 @@ afterEach(async () => {
   accessPoints = [];
   savedSftpPayload = null;
   loadSftp = async () => null;
+  pendingSave = undefined;
+  removeSftp.mockClear();
+  resetHost.mockClear();
   selectAgent.mockClear();
   storeCredential.mockClear();
 });
@@ -169,6 +179,71 @@ test("Switching SFTP servers clears credentials, ignores late responses and save
     password: undefined, readOnly: true,
   });
   expect(done).toHaveBeenCalledTimes(1);
+});
+
+test("Files accepts a read-only change but requires a password for a different SFTP login", async () => {
+  const server = { id: 1, name: "Example", uuid: "srv-1", credentialsRef: "ptero/example/client", panelUrl: "https://panel.test", nodeId: 1 };
+  const cfg = { serverUuid: "srv-1", host: "node.test", port: 2022, username: "operator", readOnly: false,
+    credentialsRef: "sftp/test/password", updatedAt: "" };
+  await act(async () => root.render(<FilesSftpView server={server} initialConfig={cfg} initialHosts={[]} />));
+  const field = (label: string) => container.querySelector<HTMLInputElement>(`[aria-label="SFTP ${label}"]`)!;
+  const save = container.querySelector<HTMLButtonElement>("button.btn-primary")!;
+  expect(save.disabled).toBe(true);
+  await act(async () => container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  expect(save.disabled).toBe(false);
+  await act(async () => save.click());
+  expect(savedSftpPayload).toMatchObject({ uuid: "srv-1", readOnly: true, password: undefined });
+  await act(async () => setInputValue(field("Host"), "other.test"));
+  expect(field("Password").required).toBe(true);
+  expect(save.disabled).toBe(true);
+  await act(async () => setInputValue(field("Password"), "new-login"));
+  await act(async () => setInputValue(field("Port"), "0"));
+  expect(field("Port").getAttribute("aria-invalid")).toBe("true");
+  expect(save.disabled).toBe(true);
+  await act(async () => setInputValue(field("Port"), "22"));
+  await act(async () => save.click());
+  expect(savedSftpPayload).toMatchObject({ host: "other.test", port: 22, password: "new-login" });
+  expect(field("Password").value).toBe("");
+  expect(field("Password").required).toBe(false);
+});
+
+test("Files ignores late loads, retains failed edits and resets credentials after removal", async () => {
+  const server = { id: 1, name: "Example", uuid: "srv-1", credentialsRef: "ptero/example/client", panelUrl: "https://panel.test", nodeId: 1 };
+  const cfg = { serverUuid: "srv-2", host: "node.test", port: 22, username: "operator", readOnly: false,
+    credentialsRef: "sftp/test/password", updatedAt: "" };
+  const slow = Promise.withResolvers<SftpConfig>();
+  loadSftp = async (uuid) => uuid === "srv-1" ? slow.promise : cfg;
+  const hosts = [{ host: cfg.host, port: 22, algorithm: "ssh-ed25519", fingerprint: "SHA256:test", pinnedAt: "" }];
+  await act(async () => root.render(<FilesSftpView server={server} initialHosts={hosts} />));
+  const field = (label: string) => container.querySelector<HTMLInputElement>(`[aria-label="SFTP ${label}"]`)!;
+  expect(field("Host").disabled).toBe(true);
+  await act(async () => root.render(<FilesSftpView server={{ ...server, uuid: "srv-2" }} initialHosts={hosts} />));
+  await act(async () => slow.resolve({ ...cfg, serverUuid: "srv-1", host: "old.test" }));
+  expect(field("Host").value).toBe("node.test");
+  const save = container.querySelector<HTMLButtonElement>("button.btn-primary")!;
+  const remove = container.querySelector<HTMLButtonElement>("button.btn-danger")!;
+  await act(async () => setInputValue(field("Password"), "replacement"));
+  const saving = Promise.withResolvers<void>();
+  pendingSave = saving.promise;
+  await act(async () => save.click());
+  expect(field("Host").disabled).toBe(true);
+  expect(remove.disabled).toBe(true);
+  expect(save.disabled).toBe(true);
+  await act(async () => saving.reject(new Error("Vault unavailable")));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Vault unavailable");
+  expect(field("Password").value).toBe("replacement");
+  expect(save.disabled).toBe(false);
+  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label^="Reset pinned"]')!.click());
+  expect(resetHost).toHaveBeenCalledWith("node.test", 22);
+  expect(container.textContent).not.toContain("SHA256:test");
+  expect(field("Password").value).toBe("replacement");
+  await act(async () => remove.click());
+  expect(removeSftp).toHaveBeenCalledWith("srv-2");
+  expect(field("Password").value).toBe("");
+  expect(field("Host").value).toBe("");
+  expect(field("Port").value).toBe("2022");
+  expect(container.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(true);
+  expect(remove.disabled).toBe(true);
 });
 
 test("OnboardingWizard removes tabs and reveals Finish only after harness/model, API, and SFTP are set", async () => {
