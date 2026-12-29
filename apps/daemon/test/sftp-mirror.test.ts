@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { initDb } from "../src/db";
 import { pinKnownHost, upsertServer } from "../src/db/queries";
 import { loadConfig } from "../src/config";
 import { startIpcServer } from "../src/ipc/server";
+import * as secrets from "../src/security/secrets";
 import type { SftpSession } from "../src/sftp/types";
 import { mirrorRemoteDirectory } from "../src/sftp/mirror";
 import { createMockSftpSession } from "./sftp-transfer.test";
@@ -140,21 +141,59 @@ describe("SFTP deterministic scoped snapshot mirroring", () => {
       rmSync(dir, { recursive: true, force: true });
     });
 
-    // Omit password so test never touches real OS credential store.
-    const putRes = await fetch(`${base}/servers/srv-1/sftp`, {
+    const store = spyOn(secrets, "storeSecret").mockResolvedValue(undefined);
+    const remove = spyOn(secrets, "deleteSecret").mockResolvedValue(true);
+    cleanups.push(() => { store.mockRestore(); remove.mockRestore(); });
+    const put = (patch: Record<string, unknown>) => fetch(`${base}/servers/srv-1/sftp`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ host: "node1.example.test", port: 2022, username: "admin.srv1" }),
+      body: JSON.stringify({ host: "node1.example.test", port: 2022, username: "admin.srv1", ...patch }),
     });
+    expect((await put({})).status).toBe(400);
+    const putRes = await put({ password: "fixture-only" });
     expect(putRes.status).toBe(200);
     const putBody = (await putRes.json()) as { data: { readOnly: boolean; credentialsRef: string; password?: string } };
     expect(putBody.data.readOnly).toBe(true);
-    expect(putBody.data.credentialsRef).toBe("sftp/canon-1/password");
+    const firstRef = putBody.data.credentialsRef;
+    expect(firstRef).toMatch(/^sftp\/[^/]+\/password$/);
     expect(putBody.data.password).toBeUndefined();
+    expect(store).toHaveBeenCalledWith(firstRef, "fixture-only");
+    for (const patch of [
+      { host: "other.example.test" }, { port: 22 }, { username: "other" }, { port: 2022.5 },
+      { port: "2022" }, { password: 42 }, { readOnly: "false" },
+    ]) {
+      expect((await put(patch)).status).toBe(400);
+    }
+    const toggle = await put({ readOnly: false });
+    expect(await toggle.json()).toMatchObject({ data: { readOnly: false, credentialsRef: firstRef } });
+    expect(store).toHaveBeenCalledTimes(1);
+    expect(remove).not.toHaveBeenCalled();
+    store.mockRejectedValueOnce(new Error("vault unavailable"));
+    expect((await put({ host: "other.example.test", password: "replacement" })).status).toBe(503);
 
     const getRes = await fetch(`${base}/servers/srv-1/sftp`);
     expect(getRes.status).toBe(200);
     expect(((await getRes.json()) as { data: { host: string } }).data.host).toBe("node1.example.test");
+    const started = Promise.withResolvers<string>();
+    const delayed = Promise.withResolvers<void>();
+    store.mockImplementationOnce(async (ref) => {
+      started.resolve(ref);
+      await delayed.promise;
+    });
+    const stale = put({ host: "stale.example.test", password: "old-edit" });
+    const staleRef = await started.promise;
+    const replaced = await put({ host: "other.example.test", password: "replacement" });
+    expect(replaced.status).toBe(200);
+    const nextRef = ((await replaced.json()) as { data: { credentialsRef: string } }).data.credentialsRef;
+    expect(nextRef).not.toBe(firstRef);
+    expect(store).toHaveBeenCalledWith(nextRef, "replacement");
+    expect(remove).toHaveBeenCalledWith(firstRef);
+    delayed.resolve();
+    expect((await stale).status).toBe(409);
+    expect(remove).toHaveBeenCalledWith(staleRef);
+    expect(remove).not.toHaveBeenCalledWith(nextRef);
+    const active = await fetch(`${base}/servers/srv-1/sftp`);
+    expect(await active.json()).toMatchObject({ data: { host: "other.example.test", credentialsRef: nextRef } });
 
     const hostsRes = await fetch(`${base}/sftp/known-hosts`);
     expect(hostsRes.status).toBe(200);
@@ -169,5 +208,6 @@ describe("SFTP deterministic scoped snapshot mirroring", () => {
 
     const delCfgRes = await fetch(`${base}/servers/srv-1/sftp`, { method: "DELETE" });
     expect(delCfgRes.status).toBe(204);
+    expect(remove).toHaveBeenCalledWith(nextRef);
   });
 });

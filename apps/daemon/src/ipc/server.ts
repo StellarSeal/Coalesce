@@ -1369,26 +1369,53 @@ export function startIpcServer(config: Config, deps: IpcDeps) {
           if (!body || typeof body.host !== "string" || !body.host.trim()) {
             return json({ error: "host required" }, 400);
           }
-          const port = typeof body.port === "number" ? Math.trunc(body.port) : 2022;
-          if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          const port = body.port === undefined ? 2022 : body.port;
+          if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
             return json({ error: "port must be 1..65535" }, 400);
           }
           if (typeof body.username !== "string" || !body.username.trim()) {
             return json({ error: "username required" }, 400);
           }
-          const credRef = sftpCredentialRef(profile.serverId || profile.uuid);
-          if (typeof body.password === "string" && body.password.length > 0) {
-            await storeSecret(credRef, body.password);
+          if (body.readOnly !== undefined && typeof body.readOnly !== "boolean") {
+            return json({ error: "readOnly must be a boolean" }, 400);
           }
-          const cfg = upsertSftpConfig(deps.db, {
-            serverUuid: profile.uuid,
-            host: body.host,
-            port,
-            username: body.username,
-            credentialsRef: credRef,
-            readOnly: body.readOnly === false ? false : true,
-          });
-          return json({ data: cfg });
+          if (body.password !== undefined && typeof body.password !== "string") {
+            return json({ error: "password must be a string" }, 400);
+          }
+          const previous = getSftpConfig(deps.db, profile.uuid);
+          const settings = {
+            serverUuid: profile.uuid, host: body.host.trim(), port,
+            username: body.username.trim(), readOnly: body.readOnly !== false,
+          };
+          if (!body.password) {
+            if (!previous || previous.host !== settings.host || previous.port !== port || previous.username !== settings.username) {
+              return json({ error: "Enter a password for this SFTP host, port and username." }, 400);
+            }
+            return json({ data: upsertSftpConfig(deps.db, { ...settings, credentialsRef: previous.credentialsRef }) });
+          }
+
+          // Rotate via a fresh vault entry so a failed save cannot replace the
+          // password still used by the previous destination.
+          const credentialsRef = sftpCredentialRef(crypto.randomUUID());
+          const context = { serverUuid: profile.uuid };
+          try {
+            await storeSecret(credentialsRef, body.password);
+          } catch {
+            return json({ error: "Could not save the SFTP password in the OS credential vault." }, 503);
+          }
+          let unusedRef: string | undefined = credentialsRef;
+          try {
+            const current = getSftpConfig(deps.db, profile.uuid);
+            if (!getServer(deps.db, profile.uuid) || current?.credentialsRef !== previous?.credentialsRef ||
+                current?.updatedAt !== previous?.updatedAt) {
+              return json({ error: "SFTP settings changed during save. Reload and try again." }, 409);
+            }
+            const saved = upsertSftpConfig(deps.db, { ...settings, credentialsRef });
+            unusedRef = previous?.credentialsRef;
+            return json({ data: saved });
+          } finally {
+            await purgeUnusedCredentials([unusedRef], context);
+          }
         },
         DELETE: async (req) => {
           const cfg = getSftpConfig(deps.db, req.params.uuid);
