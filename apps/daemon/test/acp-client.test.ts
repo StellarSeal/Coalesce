@@ -158,6 +158,42 @@ function writeMockAcp(): { dir: string; scriptPath: string } {
 }
 
 describe("ACP stdio client and permission bridge", () => {
+  test("the bridge only selects unambiguous, one-time options for active runs", async () => {
+    const bridge = createCoalescePermissionBridge({
+      serverUuid: "srv", runId: "run", permissionMode: "autonomous",
+    });
+    const toolCall = { title: "coalesce__file_read" };
+    const persistent = [
+      { optionId: "remember", kind: "allow_always" },
+      { optionId: "block", kind: "reject_always" },
+    ];
+    const allow = { optionId: "allow", kind: "allow_once" };
+    const reject = { optionId: "deny", kind: "reject_once" };
+    expect((await bridge({ toolCall, options: persistent })).outcome).toEqual({ outcome: "cancelled" });
+    expect((await bridge({ toolCall: { title: "shell" }, options: persistent })).outcome).toEqual({ outcome: "cancelled" });
+    expect((await bridge({ toolCall, options: [allow, { ...reject, optionId: "allow" }] })).outcome)
+      .toEqual({ outcome: "cancelled" });
+    expect((await bridge({ toolCall, options: [...persistent, allow] })).outcome)
+      .toEqual({ outcome: "selected", optionId: "allow" });
+    for (const conflicting of [
+      { ...toolCall, name: "shell" },
+      { ...toolCall, rawInput: { server: "other", tool: "file_read" } },
+      { ...toolCall, rawInput: { uuid: "other" } },
+    ]) {
+      expect((await bridge({ toolCall: conflicting, options: [allow, reject] })).outcome)
+        .toEqual({ outcome: "selected", optionId: "deny" });
+    }
+    const stopped = createCoalescePermissionBridge({
+      serverUuid: "srv", runId: "run", signal: AbortSignal.abort(), permissionMode: "autonomous",
+    });
+    const write = { title: "coalesce__file_write" };
+    expect((await stopped({ toolCall: write, options: [allow, reject] })).outcome).toEqual({ outcome: "cancelled" });
+    const noRun = createCoalescePermissionBridge({ serverUuid: "srv", runId: "", timeoutMs: 10 });
+    const result = noRun({ toolCall: write, options: [allow, reject] });
+    expect(listPendingApprovals()).toHaveLength(0);
+    expect((await result).outcome).toEqual({ outcome: "selected", optionId: "deny" });
+  });
+
   test("initializes, streams thought/tool/tool_result/text chunks, ignores unsupported setModel, and deletes session", async () => {
     const { dir, scriptPath } = writeMockAcp();
     const client = new AcpClient({ command: process.execPath, args: ["run", scriptPath], cwd: dir });

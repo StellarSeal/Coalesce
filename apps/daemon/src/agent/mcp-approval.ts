@@ -13,6 +13,7 @@ import type { PermissionMode } from "@coalesce/shared";
 import type { Db } from "../db";
 import { getServer } from "../db/queries";
 import { isDestructiveMcpTool } from "../capabilities/registry";
+import { matchesServerScope } from "../mcp/scope";
 import { autoApproveForRun, requestInteractiveApproval, denyPendingForRun } from "./approval";
 
 interface TurnGrant {
@@ -40,10 +41,6 @@ export function revokeTurnToken(token: string): void {
   if (g) denyPendingForRun(g.runId);
 }
 
-/** The panel may be addressed by short id or full uuid; the profile stores one of them. */
-const sameServer = (profileUuid: string, given: string): boolean =>
-  given === profileUuid || given.startsWith(profileUuid + "-") || profileUuid.startsWith(given + "-");
-
 export interface McpApprovalResult {
   status: number;
   body: { approved: boolean; reason?: string };
@@ -58,13 +55,13 @@ export async function handleMcpApproval(db: Db, input: unknown, timeoutMs = 60_0
     return no(400, "token, tool and args required");
   }
   const grant = grants.get(token);
-  if (!grant) return no(401, "unknown or expired turn token");
+  if (!grant?.runId.trim() || !grant.serverUuid.trim()) return no(401, "unknown or expired turn token");
   if (grant.planMode) return no(403, "plan mode is on");
   if (!isDestructiveMcpTool(tool)) return no(400, `${tool} is not a destructive MCP tool`);
   const profile = getServer(db, grant.serverUuid);
   if (!profile) return no(404, "server no longer exists");
   const target = (args as Record<string, unknown>).uuid;
-  if (typeof target !== "string" || !sameServer(profile.uuid, target)) {
+  if (typeof target !== "string" || !matchesServerScope(profile.uuid, target)) {
     return no(403, "call targets a different server than this turn is bound to");
   }
   if (grant.permissionMode === "autonomous") {

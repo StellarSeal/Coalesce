@@ -63,6 +63,11 @@ describe("MCP approval bridge", () => {
     expect((await handleMcpApproval(db, { token, tool: "get_server", args })).status).toBe(400);
     const other = await handleMcpApproval(db, { token, tool: "file_write", args: { ...args, uuid: "786d3a9e-e0fe-491d-a6ad-a916bf5e1ce7" } });
     expect(other.status).toBe(403);
+    const partial = await handleMcpApproval(db, { token, tool: "file_write", args: { ...args, uuid: "8e51b8e8-other" } }, 10);
+    expect(partial.status).toBe(403);
+    const noRun = issueTurnToken({ serverUuid: "8e51b8e8", runId: "", planMode: false });
+    expect((await handleMcpApproval(db, { token: noRun, tool: "file_write", args }, 10)).status).toBe(401);
+    revokeTurnToken(noRun);
     expect(listPendingApprovals()).toEqual([]);
     done();
   });

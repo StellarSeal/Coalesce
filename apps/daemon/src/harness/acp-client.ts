@@ -8,6 +8,7 @@ import type { Db } from "../db";
 import { buildChildEnv, killTree, type CliStreamEvent } from "../agent/detect";
 import { autoApproveForRun, requestInteractiveApproval } from "../agent/approval";
 import { getCapability } from "../capabilities/registry";
+import { matchesServerScope } from "../mcp/scope";
 
 export interface AcpMcpServerConfig {
   name: string;
@@ -57,27 +58,18 @@ interface PendingRpc {
 
 const STDERR_CAP = 16_384;
 
-function pickOption(options: AcpPermissionOption[] | undefined, kinds: string[]): AcpPermissionOption | undefined {
-  if (!options?.length) return undefined;
-  for (const kind of kinds) {
-    const match = options.find((o) => o.kind === kind);
-    if (match) return match;
+// A decision belongs to this call only. Never ask the agent to remember it.
+function onceOutcome(
+  options: AcpPermissionOption[] | undefined,
+  kind: "reject_once" | "allow_once" = "reject_once"
+): AcpPermissionOutcome {
+  if (Array.isArray(options)) {
+    const id = options.find((o) => o?.kind === kind)?.optionId;
+    if (typeof id === "string" && id.trim() && options.filter((o) => o?.optionId === id).length === 1) {
+      return { outcome: { outcome: "selected", optionId: id } };
+    }
   }
-  return undefined;
-}
-
-function rejectOutcome(options?: AcpPermissionOption[]): AcpPermissionOutcome {
-  const reject = pickOption(options, ["reject_once", "reject_always"]);
-  return reject
-    ? { outcome: { outcome: "selected", optionId: reject.optionId } }
-    : { outcome: { outcome: "cancelled" } };
-}
-
-function allowOutcome(options?: AcpPermissionOption[]): AcpPermissionOutcome {
-  const allow = pickOption(options, ["allow_once", "allow_always"]);
-  return allow
-    ? { outcome: { outcome: "selected", optionId: allow.optionId } }
-    : { outcome: { outcome: "cancelled" } };
+  return { outcome: { outcome: "cancelled" } };
 }
 
 function extractChunkText(update: Record<string, unknown>): string {
@@ -262,12 +254,12 @@ export class AcpClient {
         const req = (params && typeof params === "object" ? params : {}) as AcpPermissionRequest;
         let result: AcpPermissionOutcome;
         if (!this.permissionHandler) {
-          result = rejectOutcome(req.options);
+          result = onceOutcome(req.options);
         } else {
           try {
             result = await this.permissionHandler(req);
           } catch {
-            result = rejectOutcome(req.options);
+            result = onceOutcome(req.options);
           }
         }
         await this.writeJson({ jsonrpc: "2.0", id, result }).catch(() => {});
@@ -474,38 +466,36 @@ export interface CoalescePermissionBridgeCtx {
  */
 export function createCoalescePermissionBridge(ctx: CoalescePermissionBridgeCtx): AcpPermissionHandler {
   return async (req: AcpPermissionRequest): Promise<AcpPermissionOutcome> => {
-    const candidates: string[] = [];
-    if (req.toolCall?.title) candidates.push(req.toolCall.title);
-    if (req.toolCall?.name) candidates.push(req.toolCall.name);
-    if (req.toolCall?.kind) candidates.push(req.toolCall.kind);
+    if (ctx.signal?.aborted) return { outcome: { outcome: "cancelled" } };
+    const allow = onceOutcome(req.options, "allow_once");
+    if (allow.outcome.outcome === "cancelled") return onceOutcome(req.options);
+    // A display title must never override an explicit tool name. ACP kind
+    // describes an operation category, not a Coalesce capability.
+    const { name, title } = req.toolCall ?? {};
+    let toolName = name ?? title;
     const rawInput = req.toolCall?.rawInput;
     if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)) {
       const rec = rawInput as Record<string, unknown>;
+      if ("uuid" in rec && (typeof rec.uuid !== "string" || !matchesServerScope(ctx.serverUuid, rec.uuid))) {
+        return onceOutcome(req.options);
+      }
       const srv = rec.ServerName ?? rec.server;
-      if (srv === "coalesce") {
-        const inner = rec.ToolName ?? rec.tool;
-        if (typeof inner === "string" && inner) candidates.push(inner);
+      const inner = rec.ToolName ?? rec.tool;
+      if (srv !== undefined && inner !== undefined) {
+        if (srv !== "coalesce" || typeof inner !== "string") return onceOutcome(req.options);
+        if (name !== undefined && (typeof name !== "string" || getCapability(name)?.id !== getCapability(inner)?.id)) {
+          return onceOutcome(req.options);
+        }
+        toolName = inner;
       }
     }
-    let toolName = "";
-    let cap = null;
-    for (const candidate of candidates) {
-      const found = getCapability(candidate);
-      if (found) {
-        toolName = candidate;
-        cap = found;
-        break;
-      }
+    if (!ctx.serverUuid.trim() || typeof toolName !== "string") return onceOutcome(req.options);
+    const cap = getCapability(toolName);
+    if (!cap || (ctx.planMode && (cap.requiresApproval || cap.risk !== "read"))) {
+      return onceOutcome(req.options);
     }
-    if (!cap) {
-      return rejectOutcome(req.options);
-    }
-    if (ctx.planMode && (cap.requiresApproval || cap.risk !== "read")) {
-      return rejectOutcome(req.options);
-    }
-    if (!cap.requiresApproval) {
-      return allowOutcome(req.options);
-    }
+    if (!cap.requiresApproval) return allow;
+    if (!ctx.runId?.trim() || !ctx.db) return onceOutcome(req.options);
     if (ctx.permissionMode === "autonomous") {
       const approved = autoApproveForRun(ctx.db, {
         serverUuid: ctx.serverUuid,
@@ -516,7 +506,7 @@ export function createCoalescePermissionBridge(ctx: CoalescePermissionBridgeCtx)
         tool: toolName,
         args: toArgsRecord(req.toolCall?.rawInput),
       });
-      if (approved) return allowOutcome(req.options);
+      if (approved) return allow;
       // High-risk capabilities fall through to 1-click interactive approval.
     }
     const approved = await requestInteractiveApproval(
@@ -533,6 +523,7 @@ export function createCoalescePermissionBridge(ctx: CoalescePermissionBridgeCtx)
         signal: ctx.signal,
       }
     );
-    return approved ? allowOutcome(req.options) : rejectOutcome(req.options);
+    if (ctx.signal?.aborted) return { outcome: { outcome: "cancelled" } };
+    return approved ? allow : onceOutcome(req.options);
   };
 }
