@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import type { Db } from "../db";
 import { getServer } from "../db/queries";
 import { decryptField, decryptNullableField, encryptField, encryptNullableField } from "../security/envelope";
-import { redact } from "../security/redact";
+import { redact, redactToolArguments } from "../security/redact";
 import { getCapability } from "./registry";
 
 export type ApprovalStatus =
@@ -200,7 +200,7 @@ export function createOperationApproval(
   const expiresAt = new Date(nowMs + ttlMs).toISOString();
   const canonical = canonicalizeArgs(input.args);
   const digest = createHash("sha256").update(canonical).digest("hex");
-  const argsRedacted = redact(canonical);
+  const argsRedacted = redactToolArguments(canonical);
   const serverId = input.serverId || getServer(db, input.serverUuid)?.serverId || input.serverUuid;
 
   db.transaction(() => {

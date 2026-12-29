@@ -1,5 +1,5 @@
 // Structured JSON-lines logging to stdout. Zero deps.
-import { redact } from "./security/redact";
+import { redactJsonValue } from "./security/redact";
 
 const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
 export type LogLevel = keyof typeof LEVELS;
@@ -20,14 +20,12 @@ export function setLogLevel(level: LogLevel): void {
 
 export function log(level: LogLevel, msg: string, data?: Record<string, unknown>): void {
   if (LEVELS[level] < LEVELS[threshold]) return;
-  const safeLine = redact(
-    JSON.stringify({
-      ts: new Date().toISOString(),
-      level,
-      msg,
-      ...(data ?? {}),
-    })
-  );
+  const safeLine = JSON.stringify({
+    ts: new Date().toISOString(),
+    level,
+    msg,
+    ...(data ?? {}),
+  }, redactJsonValue);
   for (const cb of listeners) cb(safeLine);
   if (level === "error") console.error(safeLine);
   else console.log(safeLine);

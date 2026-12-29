@@ -52,6 +52,23 @@ describe("expanded secret redaction and global log sanitization (Phase 3)", () =
     expect(elapsedMs).toBeLessThan(100);
   });
 
+  test("structured diagnostics mask short and escaped secrets and preserve ordinary fields", () => {
+    const captured: string[] = [];
+    const unsub = onLog((line) => captured.push(line));
+    try {
+      logger.info("checking configuration", {
+        nested: { password: 'sample-"quoted"', apiKey: "tiny", count: 3 },
+        detail: "server ready\npassword=sample-value",
+      });
+    } finally {
+      unsub();
+    }
+    expect(JSON.parse(captured[0])).toMatchObject({
+      nested: { password: "[redacted]", apiKey: "[redacted]", count: 3 },
+      detail: "server ready\npassword=[redacted]",
+    });
+  });
+
   test("logger sanitizes emitted log lines before listeners and stdout", () => {
     const captured: string[] = [];
     const unsub = onLog((line) => captured.push(line));

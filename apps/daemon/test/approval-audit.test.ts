@@ -350,6 +350,21 @@ describe("durable approval and audit store (schema v3)", () => {
     expect(events.every((e) => !e.detail?.includes(jsonSecret) && !e.detail?.includes(skSecret))).toBe(true);
   });
 
+  test("approval details mask short and escaped fields while matching the original arguments", () => {
+    const { db } = setupDb("coalesce-structured-audit-");
+    const identity = { serverUuid: "srv-uuid-1", runId: "run-a", toolName: "write_file" };
+    const args = { path: "test.yml", config: { password: 'sample-"quoted"', apiKey: "tiny" } };
+    const expected = { path: args.path, config: { password: "[redacted]", apiKey: "[redacted]" } };
+    createOperationApproval(db, { ...identity, args, status: "approved" });
+    const [approval] = listOperationApprovals(db, { runId: identity.runId });
+    expect(JSON.parse(approval.argsRedacted)).toEqual(expected);
+    expect(consumeOperationApproval(db, { ...identity, args: expected })).toBe(false);
+    expect(consumeOperationApproval(db, { ...identity, args })).toBe(true);
+    const events = listAuditEvents(db, { runId: identity.runId });
+    expect(events).toHaveLength(2);
+    for (const event of events) expect(JSON.parse(event.detail!)).toEqual(expected);
+  });
+
   test("deleteServer cascades operation_approvals and audit_events with foreign keys on", () => {
     const { db } = setupDb("coalesce-del-audit-");
     createOperationApproval(db, {

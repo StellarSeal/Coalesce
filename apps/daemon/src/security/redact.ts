@@ -7,14 +7,16 @@ const jsonField = new RegExp(
   String.raw`(\\*")(${fieldPattern})\1\s*:\s*\1([^"\\]{6,})\1`, "gi"
 );
 
-/** Redact decoded values so quotes, line breaks and escapes survive JSON replay. */
+/** JSON.stringify replacer. Inspect decoded fields before escaping quotes and newlines. */
+export function redactJsonValue(key: string, value: unknown): unknown {
+  if (secretField.test(key)) return "[redacted]";
+  return typeof value === "string" ? redact(value) : value;
+}
+
 export function redactToolArguments(raw: string): string {
   if (!raw) return raw;
   try {
-    return JSON.stringify(JSON.parse(raw), (key, value) => {
-      if (secretField.test(key)) return "[redacted]";
-      return typeof value === "string" ? redact(value) : value;
-    });
+    return JSON.stringify(JSON.parse(raw), redactJsonValue);
   } catch {
     // A CLI preview can end halfway through a credential. Never save the fragment.
     return '{"omitted":"incomplete tool arguments"}';
