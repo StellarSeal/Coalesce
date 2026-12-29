@@ -16,7 +16,7 @@ import { warmupCli, warmupState } from "../agent/warmup";
 import { runCliAgent, type CliStreamEvent } from "../agent/detect";
 import { createCoalescePermissionBridge } from "../harness/acp-client";
 import type { HarnessAdapter } from "../harness/types";
-import { redact } from "../security/redact";
+import { redact, redactToolArguments } from "../security/redact";
 import {
   addMessage,
   createRun,
@@ -199,7 +199,7 @@ export async function runCliSessionTurn(
             "assistant",
             JSON.stringify({
               text: pendingThought ? redact(pendingThought) : null,
-              tool_calls: [{ id: callId, type: "function", function: { name: ev.name, arguments: redact(ev.argsPreview) } }],
+              tool_calls: [{ id: callId, type: "function", function: { name: ev.name, arguments: redactToolArguments(ev.argsPreview) } }],
             }),
             true,
             runId
@@ -298,7 +298,7 @@ export async function runCliSessionTurn(
           reply = "(stopped by operator)";
         } else {
           runState = "failed";
-          const msg = e instanceof Error ? e.message : String(e);
+          const msg = redact(e instanceof Error ? e.message : String(e));
           logger.error("cli agent turn failed", { id: sessionId, cli, error: msg });
           reply = `Error: agent CLI (${cli}) failed - ${msg}. No reply was produced; resend to retry.`;
         }
@@ -306,8 +306,9 @@ export async function runCliSessionTurn(
 
       // Persist the final assistant reply before closing & distilling so distillation sees the full run.
       // Plain string keeps compatibility with existing transcript consumers and tests.
-      addMessage(db, sessionId, "assistant", reply, true, runId);
-      doneSummary = reply.slice(0, 500);
+      const savedReply = redact(reply);
+      addMessage(db, sessionId, "assistant", savedReply, true, runId);
+      doneSummary = savedReply.slice(0, 500);
       try {
         updateContextTokens(db, sessionId, ws, serverUuid);
         if (runState === "succeeded" && reply) maybeAutoTitle(db, sessionId);
@@ -329,7 +330,7 @@ export async function runCliSessionTurn(
     } catch (e) {
       runState = "failed";
       if (!doneSummary) {
-        doneSummary = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+        doneSummary = redact(e instanceof Error ? e.message : String(e)).slice(0, 500);
       }
       throw e;
     } finally {

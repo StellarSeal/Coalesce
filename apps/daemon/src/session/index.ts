@@ -33,6 +33,7 @@ import { providerStatus } from "../agent";
 import { autoTitle } from "./title";
 import { beginSessionTurn, endSessionTurn, combineSignals, isAbortError, wasStopped, checkpoint } from "./abort";
 import { distillSession } from "./distill";
+import { redact, redactToolArguments } from "../security/redact";
 
 export interface SessionDeps {
   db: Db;
@@ -80,7 +81,11 @@ export function maybeAutoTitle(db: Db, sessionId: string): void {
 // --- message packing (assistant tool_calls + tool results survive the DB round-trip) ---
 
 function packAssistant(text: string | null, toolCalls: unknown[]): string {
-  return JSON.stringify({ text, tool_calls: toolCalls });
+  // Redact only the saved copy. The loop still needs the original arguments
+  // for approval and execution, and the call IDs must match tool results.
+  return JSON.stringify({ text: text && redact(text), tool_calls: toolCalls }, (key, value) =>
+    key === "arguments" ? redactToolArguments(value) : value
+  );
 }
 
 function unpackAssistant(content: string): { text: string | null; toolCalls: unknown[] } {
@@ -314,7 +319,7 @@ async function compactSessionCore(deps: SessionDeps, manual: boolean): Promise<s
         "Summarize this conversation for continuation. Cover, as markdown sections: user_intent, technical_concepts, files (path + what was learned), errors_and_fixes (quote key errors verbatim), pending_tasks, current_work, next_step. Self-contained, importance-ordered, quote liberally, invent nothing.",
     },
   ]);
-  const summaryText = String((summaryMsg as { content?: unknown }).content ?? "").trim();
+  const summaryText = redact(String((summaryMsg as { content?: unknown }).content ?? "").trim());
   if (!summaryText) throw new Error("compaction produced empty summary");
 
   markMessagesInvisible(db, sessionId, cutoff);
@@ -398,7 +403,7 @@ export async function runSessionTurn(
             "tool",
             JSON.stringify({
               tool_call_id: m.tool_call_id,
-              content: String(m.content ?? ""),
+              content: redact(String(m.content ?? "")),
               ...(m.ok === undefined ? {} : { ok: m.ok }),
             }),
             true,
@@ -428,7 +433,7 @@ export async function runSessionTurn(
       updateContextTokens(db, sessionId, ctx.ws, ctx.uuid, provider.usage?.());
       if (!stopped && !hitLimit) maybeAutoTitle(db, sessionId);
       touchSession(db, sessionId);
-      doneSummary = outcome.slice(0, 500);
+      doneSummary = redact(outcome).slice(0, 500);
       return { reply: outcome, compacted };
     } catch (e) {
       // An operator Stop unwinds the loop as an abort. Treat it as a normal
@@ -449,7 +454,7 @@ export async function runSessionTurn(
         throw e;
       }
       runState = "failed";
-      doneSummary = (e instanceof Error ? e.message : String(e)).slice(0, 500);
+      doneSummary = redact(e instanceof Error ? e.message : String(e)).slice(0, 500);
       throw e;
     } finally {
       denyPendingForRun(runId);

@@ -13,7 +13,7 @@ import type { ToolCtx } from "../src/agent/tools";
 import type { PterodactylClient } from "../src/api/pterodactyl";
 import { ensureWorkspace } from "../src/workspace";
 import { runCliSessionTurn, type CliBackend } from "../src/session/cli-turn";
-import { runSessionTurn } from "../src/session/index";
+import { historyToProviderMessages, runSessionTurn } from "../src/session/index";
 import { collectToolCalls } from "../src/session/distill";
 import { stopSessionTurn, resetSessionTurns } from "../src/session/abort";
 import type { CliStreamEvent } from "../src/agent/detect";
@@ -137,7 +137,7 @@ describe("unified native and CLI run lifecycle", () => {
       deleteBackendSession: async () => {},
       backendSessionExists: async () => false,
       runCliAgent: async () => {
-        throw new Error("cli crashed");
+        throw new Error("cli crashed password=synthetic-credential");
       },
     };
 
@@ -156,12 +156,14 @@ describe("unified native and CLI run lifecycle", () => {
     expect(res.ok).toBe(true);
     if (!res.ok) return;
     expect(res.reply).toContain("cli crashed");
+    expect(res.reply).not.toContain("synthetic-credential");
 
     const run = db.query("SELECT state FROM chat_runs WHERE id = ?").get(res.runId) as { state: string };
     expect(run.state).toBe("failed");
 
     const runMsgs = listRunMessages(db, session.id, res.runId, true);
     expect(runMsgs.some((m) => m.role === "assistant" && m.content.includes("cli crashed"))).toBe(true);
+    expect(runMsgs.some((m) => m.content.includes("synthetic-credential"))).toBe(false);
   });
 
   test("CLI turn operator stop records interrupted, revokes turn token, and distills", async () => {
@@ -341,6 +343,52 @@ describe("unified native and CLI run lifecycle", () => {
     ]);
   });
 
+  test("native history redacts thoughts, arguments and results without changing live calls or pairing", async () => {
+    const { db, session } = setupDb("coalesce-native-redact-");
+    const uuid = session.serverUuid;
+    const path = "logs/ptlc_1234567890abcdefghijklmnop.log";
+    let readPath = "";
+    const ctx: ToolCtx = {
+      db, uuid, ws: ensureWorkspace(db, uuid),
+      client: {
+        readFile: async (_uuid: string, file: string) => {
+          readPath = file;
+          return "server started\npassword=synthetic-result";
+        },
+      } as unknown as PterodactylClient,
+    };
+    const args = JSON.stringify({ path, tail: 2, config: { password: 'synthetic-"quoted"', note: "token=synthetic-note" } });
+    const callId = "a".repeat(40);
+    const provider: Provider = {
+      usage: () => undefined,
+      chat: async (messages) => {
+        if (messages.at(-1)?.role === "tool") {
+          expect(messages.at(-1)?.content).toContain("synthetic-result");
+          return { role: "assistant", content: "Checked logs. token=synthetic-final", refusal: null };
+        }
+        return {
+          role: "assistant", content: "Checking apiKey=synthetic-thought", refusal: null,
+          tool_calls: [{ id: callId, type: "function", function: { name: "read_logs", arguments: args } }],
+        };
+      },
+    };
+    await runSessionTurn({ db, provider, ctx, sessionId: session.id }, "Inspect latest server log");
+    expect(readPath).toBe(path);
+    const history = historyToProviderMessages(db, session.id);
+    expect(JSON.stringify(history)).not.toContain("synthetic-");
+    expect(JSON.stringify(history)).not.toContain("ptlc_");
+    expect(history[1].content).toContain("[redacted]");
+    const [call] = history[1].tool_calls as { id: string; function: { arguments: string } }[];
+    expect(call.id).toBe(callId);
+    expect(JSON.parse(call.function.arguments)).toEqual({
+      path: "logs/[redacted].log", tail: 2, config: { password: "[redacted]", note: "token=[redacted]" },
+    });
+    expect(history[2].tool_call_id).toBe(callId);
+    expect(history[2].content).toContain("server started");
+    expect(history[2].content).toContain("password=[redacted]");
+    expect(history[3].content).toBe("Checked logs. token=[redacted]");
+  });
+
   test("CLI turn redacts secret values in persisted thoughts and tool args", async () => {
     const { db, session } = setupDb("coalesce-cli-redact-");
     const secret = "ptlc_1234567890abcdefghijklmnop";
@@ -352,7 +400,9 @@ describe("unified native and CLI run lifecycle", () => {
         onEvent?.({ kind: "thought", text: `found token ${secret}` });
         onEvent?.({ kind: "tool", name: "coalesce__file_read", argsPreview: `{"token":"${secret}"}`, callId: "r1" });
         onEvent?.({ kind: "tool_result", name: "coalesce__file_read", ok: true, callId: "r1" });
-        return "done";
+        onEvent?.({ kind: "tool", name: "coalesce__file_read", argsPreview: '{"token":"synthetic-partial', callId: "r2" });
+        onEvent?.({ kind: "tool_result", name: "coalesce__file_read", ok: true, callId: "r2" });
+        return "Checked config. token=synthetic-final";
       },
     };
     const res = await runCliSessionTurn(
@@ -370,5 +420,7 @@ describe("unified native and CLI run lifecycle", () => {
     if (!res.ok) return;
     const msgs = listRunMessages(db, session.id, res.runId, true);
     expect(msgs.some((m) => m.content.includes(secret))).toBe(false);
+    expect(msgs.some((m) => m.content.includes("synthetic-partial"))).toBe(false);
+    expect(msgs.at(-1)?.content).toBe("Checked config. token=[redacted]");
   });
 });

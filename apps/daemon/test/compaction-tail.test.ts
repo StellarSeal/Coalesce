@@ -63,7 +63,7 @@ describe("compaction tail retention", () => {
         usage: () => undefined,
         async chat(messages: { content?: unknown }[]) {
           seenPrompt = String(messages[0]?.content ?? "");
-          return { role: "assistant" as const, content: "Compacted summary.", refusal: null };
+          return { role: "assistant" as const, content: "Compacted summary. password=synthetic-credential", refusal: null };
         },
       } as unknown as ReturnType<typeof createProvider>;
 
@@ -90,6 +90,7 @@ describe("compaction tail retention", () => {
       const replayed = historyToProviderMessages(db, session.id);
       expect(replayed.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant", "tool"]);
       expect(String(replayed[0].content)).toStartWith("# Conversation Summary\n\n");
+      expect(String(replayed[0].content)).toContain("password=[redacted]");
       expect(String(replayed[1].content)).toStartWith("Your context was compacted.");
       expect(String(replayed[2].content)).toContain("LATEST_USER_TURN");
 
@@ -105,6 +106,7 @@ describe("compaction tail retention", () => {
         false
       );
       expect(seenPrompt.indexOf("# Conversation Summary")).toBeGreaterThan(-1);
+      expect(seenPrompt).not.toContain("synthetic-credential");
       expect(seenPrompt.indexOf("# Conversation Summary")).toBeLessThan(seenPrompt.indexOf("LATEST_USER_TURN"));
     } finally {
       db.close();
