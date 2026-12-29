@@ -9,6 +9,7 @@ import {
   canonicalizeArgs,
   consumeOperationApproval,
   createOperationApproval,
+  PREAPPROVAL_TTL_MS,
   resolveOperationApproval,
 } from "../capabilities/audit";
 
@@ -84,12 +85,11 @@ export function autoApproveForRun(
     args: Record<string, unknown>;
   }
 ): boolean {
-  if (!input.runId) return false;
+  if (!db || !input.runId?.trim() || !input.serverUuid?.trim()) return false;
   const cap = getCapability(input.tool);
   if (!cap) return false;
   // High-blast-radius destructive_remote actions always require explicit operator approval.
   if (cap.risk === "destructive_remote") return false;
-  if (!db) return true;
   try {
     const id = crypto.randomUUID();
     createOperationApproval(db, {
@@ -121,26 +121,25 @@ export function consumeApproval(
   tool: string,
   args: Record<string, unknown>
 ): boolean {
-  if (!getCapability(tool)) return false;
+  if (!runId?.trim() || !serverUuid?.trim() || !getCapability(tool)) return false;
   const now = new Date().toISOString();
 
   if (consumeOperationApproval(db, { serverUuid, runId, toolName: tool, args, nowIso: now })) {
     return true;
   }
 
-  // Read-only legacy compatibility for pre-v3 rows inserted directly into tool_approvals.
+  // Pre-v3 rows have no expires_at. Apply the same lifetime as a pre-approval.
   const canonical = canonicalizeArgs(args);
-  const row = db
-    .query(
-      "SELECT id FROM tool_approvals WHERE server_uuid = ? AND run_id = ? AND tool = ? AND canonical_args = ? AND consumed_at IS NULL LIMIT 1"
-    )
-    .get(serverUuid, runId, tool, canonical) as { id: string } | null;
-
-  if (!row) return false;
+  const cutoff = new Date(Date.parse(now) - PREAPPROVAL_TTL_MS).toISOString();
   return (
     db
-      .query("UPDATE tool_approvals SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL")
-      .run(now, row.id).changes === 1
+      .query(`UPDATE tool_approvals SET consumed_at = ? WHERE id = (
+        SELECT id FROM tool_approvals
+        WHERE server_uuid = ? AND run_id = ? AND tool = ? AND canonical_args = ?
+          AND consumed_at IS NULL AND created_at > ? AND created_at <= ?
+        ORDER BY created_at LIMIT 1
+      ) AND consumed_at IS NULL`)
+      .run(now, serverUuid, runId, tool, canonical, cutoff, now).changes === 1
   );
 }
 
@@ -168,7 +167,7 @@ function finalizePending(
       });
       if (!updated && outcome === "approved" && pending.db) {
         effectiveApproved = false;
-        result = { ok: false, reason: "durable approval record is no longer pending" };
+        result = { ok: false, reason: "durable approval record expired or is no longer pending" };
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -205,14 +204,13 @@ export async function requestInteractiveApproval(
   timeoutMs = 60_000,
   meta?: InteractiveApprovalMeta
 ): Promise<boolean> {
-  if (meta?.signal?.aborted) return false;
-  if (meta?.db && !getCapability(tool)) return false;
+  if (!meta?.db || meta.signal?.aborted || !runId?.trim() || !serverUuid?.trim() || !getCapability(tool)) return false;
 
   const id = crypto.randomUUID();
   const canonical = canonicalizeArgs(args);
   const now = new Date().toISOString();
 
-  if (meta?.db) {
+  try {
     createOperationApproval(meta.db, {
       id,
       serverUuid,
@@ -225,6 +223,8 @@ export async function requestInteractiveApproval(
       status: "pending",
       ttlMs: timeoutMs,
     });
+  } catch {
+    return false;
   }
 
   return new Promise<boolean>((resolve) => {

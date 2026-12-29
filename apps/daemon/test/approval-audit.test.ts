@@ -12,6 +12,7 @@ import {
   listOperationApprovals,
 } from "../src/capabilities/audit";
 import {
+  autoApproveForRun,
   consumeApproval,
   denyPendingApproval,
   denyPendingForRun,
@@ -229,6 +230,33 @@ describe("durable approval and audit store (schema v3)", () => {
     expect(listPendingApprovals()).toEqual([]);
   });
 
+  test("a late operator click cannot consume an expired approval before its timer runs", async () => {
+    const { db } = setupDb("coalesce-late-approval-");
+    const pending = requestInteractiveApproval("srv-uuid-1", "late", "write_file", {}, 5000, { db });
+    const [{ id }] = listPendingApprovals();
+    db.query("UPDATE operation_approvals SET expires_at = ? WHERE id = ?").run(new Date(0).toISOString(), id);
+    expect(grantPendingApproval(id, db).ok).toBe(false);
+    expect(await pending).toBe(false);
+    expect(listPendingApprovals()).toHaveLength(0);
+    const [row] = listOperationApprovals(db, { runId: "late" });
+    expect(row.status).toBe("expired");
+    expect(row.consumedAt).toBeNull();
+    expect(listAuditEvents(db, { runId: "late" })[0].outcome).toBe("expired");
+  });
+
+  test("approval cannot be granted without durable storage or a run identity", async () => {
+    const { db } = setupDb("coalesce-approval-storage-");
+    const call = { serverUuid: "srv-uuid-1", runId: "run-1", tool: "write_file", args: {} };
+    expect(autoApproveForRun(undefined, call)).toBe(false);
+    expect(autoApproveForRun(db, { ...call, runId: " " })).toBe(false);
+    const noDb = requestInteractiveApproval(call.serverUuid, call.runId, call.tool, {}, 5000);
+    const noRun = requestInteractiveApproval(call.serverUuid, " ", call.tool, {}, 5000, { db });
+    expect(listPendingApprovals()).toHaveLength(0);
+    expect(await noDb).toBe(false);
+    expect(await noRun).toBe(false);
+    expect(listOperationApprovals(db)).toHaveLength(0);
+  });
+
   test("records approved/consumed, denied, expired, and cancelled outcomes distinctly", async () => {
     const { db } = setupDb("coalesce-outcomes-");
 
@@ -348,6 +376,10 @@ describe("durable approval and audit store (schema v3)", () => {
 
     expect(consumeApproval(db, "srv-uuid-1", "run-old", "write_file", { path: "a.txt", content: "x" })).toBe(true);
     expect(consumeApproval(db, "srv-uuid-1", "run-old", "write_file", { path: "a.txt", content: "x" })).toBe(false);
+    db.query(
+      "INSERT INTO tool_approvals (id, server_uuid, run_id, tool, canonical_args, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).run("legacy-expired", "srv-uuid-1", "run-old", "write_file", "{}", new Date(0).toISOString());
+    expect(consumeApproval(db, "srv-uuid-1", "run-old", "write_file", {})).toBe(false);
   });
 
   test("grantPendingApproval fails closed when durable DB persistence fails", async () => {

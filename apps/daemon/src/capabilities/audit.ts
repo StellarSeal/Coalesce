@@ -182,6 +182,8 @@ export interface CreateOperationApprovalInput {
   nowMs?: number;
 }
 
+export const PREAPPROVAL_TTL_MS = 300_000;
+
 export function createOperationApproval(
   db: Db,
   input: CreateOperationApprovalInput
@@ -193,7 +195,7 @@ export function createOperationApproval(
   const id = input.id ?? crypto.randomUUID();
   const status = input.status ?? "pending";
   const nowMs = input.nowMs ?? Date.now();
-  const ttlMs = input.ttlMs ?? (status === "pending" ? 60_000 : 300_000);
+  const ttlMs = input.ttlMs ?? (status === "pending" ? 60_000 : PREAPPROVAL_TTL_MS);
   const createdAt = new Date(nowMs).toISOString();
   const expiresAt = new Date(nowMs + ttlMs).toISOString();
   const canonical = canonicalizeArgs(input.args);
@@ -267,7 +269,10 @@ export function resolveOperationApproval(
       .get(id) as Record<string, unknown> | null;
     if (!row) return false;
     const now = new Date().toISOString();
-    const finalStatus: ApprovalStatus =
+    // A delayed timer cannot extend a pending approval. Resolve and audit the
+    // expiry in this transaction, even when the operator clicks Grant first.
+    const expired = outcome === "approved" && !(Date.parse(String(row.expires_at)) > Date.parse(now));
+    const finalStatus: ApprovalStatus = expired ? "expired" :
       outcome === "approved" && options?.consumeImmediately ? "consumed" : outcome;
     const changes =
       finalStatus === "consumed"
@@ -295,7 +300,7 @@ export function resolveOperationApproval(
       detail: decryptField(String(row.args_redacted), "operation_approvals.args_redacted"),
       createdAt: now,
     });
-    return true;
+    return !expired;
   })();
 }
 
