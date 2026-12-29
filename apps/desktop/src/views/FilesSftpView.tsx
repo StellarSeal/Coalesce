@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { ServerProfile, SftpConfig, SftpKnownHost } from "@coalesce/shared";
 import { deleteSftpConfig, deleteSftpKnownHost, getSftpConfig, listSftpKnownHosts, saveSftpConfig } from "../lib/ipc";
 import { validateSftpForm } from "../lib/sftpForm";
+import { ConfirmDialog } from "../components/ui";
 
 function connectionFields(config: SftpConfig | null) {
   return {
@@ -35,6 +36,7 @@ export function FilesSftpView({
   const [busy, setBusy] = useState(false);
   const [knownHosts, setKnownHosts] = useState<SftpKnownHost[]>(initialHosts ?? []);
   const [hostsError, setHostsError] = useState(false);
+  const [removing, setRemoving] = useState<"connection" | SftpKnownHost | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -202,11 +204,7 @@ export function FilesSftpView({
             type="button"
             className="btn-danger"
             disabled={disabled || !saved}
-            onClick={() => void update(async () => {
-              await deleteSftpConfig(server.uuid);
-              applyConfig(null);
-              setStatus("SFTP configuration removed.");
-            })}
+            onClick={() => setRemoving("connection")}
           >
             Remove
           </button>
@@ -238,10 +236,7 @@ export function FilesSftpView({
                 className="btn-ghost"
                 disabled={disabled}
                 aria-label={`Reset pinned key for ${kh.host}:${kh.port}`}
-                onClick={() => void update(async () => {
-                  await deleteSftpKnownHost(kh.host, kh.port);
-                  setKnownHosts((hosts) => hosts.filter((h) => h.host !== kh.host || h.port !== kh.port));
-                })}
+                onClick={() => setRemoving(kh)}
               >
                 Reset
               </button>
@@ -249,6 +244,38 @@ export function FilesSftpView({
           ))
         )}
       </div>
+      {removing === "connection" && saved && (
+        <ConfirmDialog
+          title="Remove SFTP connection?"
+          message={`Remove the saved login for ${server.name} (${saved.host}:${saved.port})? You’ll need the password to set it up again. Remote files stay in place.`}
+          confirmLabel="Remove connection"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            setRemoving(null);
+            void update(async () => {
+              await deleteSftpConfig(server.uuid);
+              applyConfig(null);
+              setStatus("SFTP configuration removed.");
+            });
+          }}
+        />
+      )}
+      {removing && removing !== "connection" && (
+        <ConfirmDialog
+          title="Reset pinned SSH key?"
+          message={`All connections to ${removing.host}:${removing.port} will trust the next key this host presents. Only reset the pin after verifying the key change with the server administrator.`}
+          confirmLabel="Reset key"
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            setRemoving(null);
+            void update(async () => {
+              await deleteSftpKnownHost(removing.host, removing.port);
+              setKnownHosts((hosts) => hosts.filter((h) => h.host !== removing.host || h.port !== removing.port));
+              setStatus(`Reset the pinned key for ${removing.host}:${removing.port}.`);
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

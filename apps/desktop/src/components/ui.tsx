@@ -40,8 +40,9 @@ export function Modal({
       }
     };
     window.addEventListener("keydown", onKey);
-    // Land on first field, else primary action, else Close.
-    (card?.querySelector<HTMLElement>("input, textarea, select") ??
+    // Destructive dialogs start on Cancel so a repeated Enter is harmless.
+    (card?.querySelector<HTMLElement>("[data-initial-focus]") ??
+      card?.querySelector<HTMLElement>("input, textarea, select") ??
       card?.querySelector<HTMLElement>("button.primary") ??
       focusables()[0])?.focus();
     return () => {
@@ -87,9 +88,9 @@ export function ConfirmDialog({
 }) {
   return (
     <Modal title={title} onClose={onCancel}>
-      <div style={{ color: "var(--text-muted)" }}>{message}</div>
+      <div style={{ color: "var(--text-muted)", overflowWrap: "anywhere" }}>{message}</div>
       <div className="modal-actions">
-        <button className="btn" onClick={onCancel}>
+        <button className="btn" data-initial-focus={danger ? "" : undefined} onClick={onCancel}>
           Cancel
         </button>
         <button className={`btn primary${danger ? " danger" : ""}`} onClick={onConfirm}>

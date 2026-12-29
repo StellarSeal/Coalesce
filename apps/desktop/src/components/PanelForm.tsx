@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { PteroAccessPoint } from "@coalesce/shared";
+import { ConfirmDialog } from "./ui";
 import {
   addAccessPoint,
   listAccessPoints,
@@ -15,6 +16,22 @@ type PanelFormProps = {
   onConnected: (panel: PteroAccessPoint, message: string) => void | Promise<void>;
   onCancel?: () => void;
 };
+
+export function UnlinkPanelDialog({ panel, onCancel, onConfirm }: {
+  panel: PteroAccessPoint;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <ConfirmDialog
+      title="Unlink panel?"
+      message={`Unlink ${panel.panelUrl} from Coalesce? Imported servers stay in your workspace. Coalesce removes saved keys that are no longer in use.`}
+      confirmLabel="Unlink panel"
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
+}
 
 export function PanelForm({ busy, setBusy, onConnected, onCancel }: PanelFormProps) {
   const [panelUrl, setPanelUrl] = useState("");

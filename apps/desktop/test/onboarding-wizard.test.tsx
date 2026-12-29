@@ -17,6 +17,7 @@ let loadSftp: (uuid: string) => Promise<SftpConfig | null> = async () => null;
 let pendingSave: Promise<void> | undefined;
 const removeSftp = mock(async (_uuid: string) => {});
 const resetHost = mock(async (_host: string, _port: number) => {});
+const unlinkPanel = mock(async (id: number) => { accessPoints = accessPoints.filter((ap) => ap.id !== id); });
 
 mock.module("../src/lib/ipc", () => ({
   ...realIpc,
@@ -46,7 +47,7 @@ mock.module("../src/lib/ipc", () => ({
     accessPoints = [{ id: 1, name: "panel", panelUrl: "https://panel.test", clientKeyRef: "ptero/panel/client", appKeyRef: null, createdAt: new Date().toISOString() }];
     return accessPoints[0];
   },
-  deleteAccessPoint: async () => {},
+  deleteAccessPoint: unlinkPanel,
   panelSlug: () => "panel",
   providerConfig: async () => {},
 }));
@@ -71,6 +72,7 @@ afterEach(async () => {
   pendingSave = undefined;
   removeSftp.mockClear();
   resetHost.mockClear();
+  unlinkPanel.mockClear();
   selectAgent.mockClear();
   storeCredential.mockClear();
 });
@@ -130,6 +132,28 @@ test("Connections opens a cancellable panel form, preserves the selected agent a
     window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
   });
   expect(container.querySelector('[role="dialog"]')).toBeNull();
+});
+
+test("Connections and setup confirm panel removal and focus Cancel before unlinking", async () => {
+  accessPoints = [{ id: 3, name: "Example", panelUrl: "https://panel.test", clientKeyRef: "example", appKeyRef: null, createdAt: "" }];
+  const button = (label: string) => Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.includes(label))!;
+  await act(async () => root.render(<ConnectionsView initialAccessPoints={accessPoints} initialHarnesses={[]} initialMcpProviders={[]} />));
+  await act(async () => button("Remove").click());
+  expect(unlinkPanel).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="dialog"]')?.textContent).toContain("https://panel.test");
+  expect(document.activeElement?.textContent).toBe("Cancel");
+  await act(async () => button("Cancel").click());
+  expect(unlinkPanel).not.toHaveBeenCalled();
+  await act(async () => root.render(<OnboardingWizard onDone={() => {}} />));
+  for (const step of ["Antigravity", "Next: Pterodactyl API", "Unlink"]) {
+    await act(async () => button(step).click());
+  }
+  expect(unlinkPanel).not.toHaveBeenCalled();
+  expect(document.activeElement?.textContent).toBe("Cancel");
+  await act(async () => button("Unlink panel").click());
+  expect(unlinkPanel).toHaveBeenCalledTimes(1);
+  expect(unlinkPanel).toHaveBeenCalledWith(3);
+  expect(container.textContent).not.toContain("https://panel.test");
 });
 
 test("Switching SFTP servers clears credentials, ignores late responses and saves read-only changes on Finish", async () => {
@@ -233,11 +257,26 @@ test("Files ignores late loads, retains failed edits and resets credentials afte
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("Vault unavailable");
   expect(field("Password").value).toBe("replacement");
   expect(save.disabled).toBe(false);
-  await act(async () => container.querySelector<HTMLButtonElement>('[aria-label^="Reset pinned"]')!.click());
+  const reset = container.querySelector<HTMLButtonElement>('[aria-label^="Reset pinned"]')!;
+  const confirm = () => container.querySelector<HTMLButtonElement>('[role="dialog"] .danger')!;
+  await act(async () => reset.click());
+  expect(resetHost).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="dialog"]')?.textContent).toContain("node.test:22");
+  expect(document.activeElement?.textContent).toBe("Cancel");
+  await act(async () => {
+    window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape" }));
+  });
+  expect(resetHost).not.toHaveBeenCalled();
+  await act(async () => reset.click());
+  await act(async () => confirm().click());
   expect(resetHost).toHaveBeenCalledWith("node.test", 22);
   expect(container.textContent).not.toContain("SHA256:test");
   expect(field("Password").value).toBe("replacement");
   await act(async () => remove.click());
+  expect(removeSftp).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="dialog"]')?.textContent).toContain("Example");
+  expect(document.activeElement?.textContent).toBe("Cancel");
+  await act(async () => confirm().click());
   expect(removeSftp).toHaveBeenCalledWith("srv-2");
   expect(field("Password").value).toBe("");
   expect(field("Host").value).toBe("");

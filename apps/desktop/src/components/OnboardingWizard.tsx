@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PteroAccessPoint, AgentCliInfo, ServerProfile, SftpConfig } from "@coalesce/shared";
-import { PanelForm } from "./PanelForm";
+import { PanelForm, UnlinkPanelDialog } from "./PanelForm";
 import { CoalesceMark } from "./Icons";
 import { validateSftpForm } from "../lib/sftpForm";
 import {
@@ -61,6 +61,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
   const [connectMsg, setConnectMsg] = useState("");
   const [connectOk, setConnectOk] = useState<boolean | null>(null);
   const [accessPoints, setAccessPoints] = useState<PteroAccessPoint[]>([]);
+  const [unlinking, setUnlinking] = useState<PteroAccessPoint | null>(null);
   const [servers, setServers] = useState<ServerProfile[]>([]);
 
   // Step 3: SFTP Credentials
@@ -537,7 +538,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                           type="button"
                           className="setup-btn-remove"
                           disabled={busy}
-                          onClick={() => void handleDeleteAp(ap.id)}
+                          onClick={() => setUnlinking(ap)}
                         >
                           Unlink
                         </button>
@@ -775,6 +776,16 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
           </div>
         </div>
       </div>
+      {unlinking && (
+        <UnlinkPanelDialog
+          panel={unlinking}
+          onCancel={() => setUnlinking(null)}
+          onConfirm={() => {
+            setUnlinking(null);
+            void handleDeleteAp(unlinking.id);
+          }}
+        />
+      )}
     </div>
   );
 }

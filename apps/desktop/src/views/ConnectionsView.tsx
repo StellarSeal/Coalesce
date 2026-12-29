@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { HarnessInfo, PteroAccessPoint } from "@coalesce/shared";
 import { Modal } from "../components/ui";
-import { PanelForm } from "../components/PanelForm";
+import { PanelForm, UnlinkPanelDialog } from "../components/PanelForm";
 import {
   deleteAccessPoint,
   listAccessPoints,
@@ -41,6 +41,7 @@ export function ConnectionsView({
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [addingPanel, setAddingPanel] = useState(false);
+  const [unlinking, setUnlinking] = useState<PteroAccessPoint | null>(null);
 
   // Inline key rotation / update state per access point
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -217,6 +218,17 @@ export function ConnectionsView({
         </Modal>
       )}
 
+      {unlinking && (
+        <UnlinkPanelDialog
+          panel={unlinking}
+          onCancel={() => setUnlinking(null)}
+          onConfirm={() => {
+            setUnlinking(null);
+            void handleRemovePanel(unlinking.id);
+          }}
+        />
+      )}
+
       {message && (
         <div className="surface-card" role="status" aria-live="polite" style={{ marginBottom: "var(--s-4)", color: "var(--accent-text)" }}>
           {message}
@@ -275,7 +287,7 @@ export function ConnectionsView({
                     className="btn-ghost"
                     disabled={busy}
                     style={{ color: "var(--danger)" }}
-                    onClick={() => void handleRemovePanel(ap.id)}
+                    onClick={() => setUnlinking(ap)}
                   >
                     Remove
                   </button>
