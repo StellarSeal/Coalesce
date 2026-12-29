@@ -198,6 +198,10 @@ test("OnboardingWizard removes tabs and reveals Finish only after harness/model,
   });
 
   // Step 2: Finish still hidden; connect Pterodactyl API and advance.
+  expect(document.activeElement?.id).toBe("onboard-panel-url");
+  await act(async () => buttons().find((b) => b.textContent?.includes("Back"))!.click());
+  expect(document.activeElement?.textContent).toBe("External CLI Agent");
+  await act(async () => buttons().find((b) => b.textContent?.includes("Next: Pterodactyl API"))!.click());
   expect(buttons().find((b) => b.textContent === "Finish")).toBeUndefined();
   await act(async () => {
     setInputValue(container.querySelector("#onboard-panel-url") as HTMLInputElement, "https://panel.test");
@@ -216,6 +220,7 @@ test("OnboardingWizard removes tabs and reveals Finish only after harness/model,
   });
 
   // Step 3: Finish hidden until IP, username, and password are all entered.
+  expect(document.activeElement?.id).toBe("onboard-sftp-server");
   expect(buttons().find((b) => b.textContent === "Finish")).toBeUndefined();
   await act(async () => {
     setInputValue(container.querySelector("#onboard-sftp-host") as HTMLInputElement, "192.0.2.10");

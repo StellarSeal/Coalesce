@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PteroAccessPoint, AgentCliInfo, ServerProfile, SftpConfig } from "@coalesce/shared";
 import { PanelForm } from "./PanelForm";
 import { CoalesceMark } from "./Icons";
@@ -29,6 +29,15 @@ const STEPS: Array<{ id: SetupStep; index: string; label: string }> = [
 export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
   const [step, setStep] = useState<SetupStep>("runtime");
   const [busy, setBusy] = useState(false);
+  const stepBody = useRef<HTMLDivElement>(null);
+
+  // React can reuse the Next button as Back. Start inside the new step instead.
+  useEffect(() => {
+    if (agentsOnly) return;
+    stepBody.current?.querySelector<HTMLElement>(
+      'button[aria-pressed="true"], input, select'
+    )?.focus();
+  }, [agentsOnly, step]);
 
   // Runtime Mode: "cli" or "native"
   const [runtimeMode, setRuntimeMode] = useState<"cli" | "native">("cli");
@@ -311,7 +320,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
         </div>
 
         {/* Hub Body */}
-        <div className="setup-hub-body">
+        <div className="setup-hub-body" ref={stepBody}>
           {(agentsOnly || step === "runtime") && (
             <div className="setup-section anim-in">
               {!agentsOnly && (
