@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { PteroAccessPoint, AgentCliInfo, ServerProfile } from "@coalesce/shared";
+import type { PteroAccessPoint, AgentCliInfo, ServerProfile, SftpConfig } from "@coalesce/shared";
 import { PanelForm } from "./PanelForm";
 import { CoalesceMark } from "./Icons";
 import {
@@ -60,31 +60,43 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
   const [sftpUsername, setSftpUsername] = useState("");
   const [sftpPassword, setSftpPassword] = useState("");
   const [sftpReadOnly, setSftpReadOnly] = useState(true);
-  const [sftpSaved, setSftpSaved] = useState(false);
+  const [savedConfig, setSavedConfig] = useState<SftpConfig | null>(null);
+  const [loadedUuid, setLoadedUuid] = useState("");
   const [sftpMsg, setSftpMsg] = useState("");
   const [sftpOk, setSftpOk] = useState<boolean | null>(null);
 
-  const loadSftpForServer = async (uuid: string) => {
-    if (!uuid) return;
-    try {
-      const cfg = await getSftpConfig(uuid);
-      if (cfg) {
+  useEffect(() => {
+    let cancelled = false;
+    setLoadedUuid("");
+    setSavedConfig(null);
+    setSftpHost("");
+    setSftpPort("2022");
+    setSftpUsername("");
+    setSftpReadOnly(true);
+    setSftpPassword("");
+    setSftpMsg("");
+    setSftpOk(null);
+    if (!sftpServerUuid) return;
+    getSftpConfig(sftpServerUuid)
+      .then((cfg) => {
+        if (cancelled || !cfg) return;
+        if (cfg.serverUuid !== sftpServerUuid) throw new Error("Unexpected server in SFTP configuration.");
+        setSavedConfig(cfg);
         setSftpHost(cfg.host);
         setSftpPort(String(cfg.port));
         setSftpUsername(cfg.username);
         setSftpReadOnly(cfg.readOnly);
-        setSftpSaved(Boolean(cfg.host.trim() && cfg.username.trim()));
-      } else {
-        setSftpHost("");
-        setSftpPort("2022");
-        setSftpUsername("");
-        setSftpReadOnly(true);
-        setSftpSaved(false);
-      }
-    } catch {
-      setSftpSaved(false);
-    }
-  };
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setSftpOk(false);
+        setSftpMsg("Could not load saved settings. Enter credentials for this server or select another server.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedUuid(sftpServerUuid);
+      });
+    return () => { cancelled = true; };
+  }, [sftpServerUuid]);
 
   const refreshAgents = async () => {
     setScanning(true);
@@ -129,10 +141,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
       listServers()
         .then((srvs) => {
           setServers(srvs);
-          if (srvs[0]) {
-            setSftpServerUuid(srvs[0].uuid);
-            void loadSftpForServer(srvs[0].uuid);
-          }
+          if (srvs[0]) setSftpServerUuid(srvs[0].uuid);
         })
         .catch(() => setServers([]));
     }
@@ -180,35 +189,30 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
     }
   };
 
+  const sftpLoading = !sftpServerUuid || loadedUuid !== sftpServerUuid;
+  const port = Number(sftpPort);
+  const portValid = Number.isInteger(port) && port >= 1 && port <= 65535;
+  // A saved password may only be reused for the original server and login.
+  const sftpSaved = savedConfig?.serverUuid === sftpServerUuid && savedConfig.host === sftpHost.trim()
+    && savedConfig.port === port && savedConfig.username === sftpUsername.trim();
+  const sftpComplete = !sftpLoading && portValid && Boolean(sftpHost.trim() && sftpUsername.trim() && (sftpSaved || sftpPassword));
+  const sftpChanged = !sftpSaved || Boolean(sftpPassword) || sftpReadOnly !== savedConfig?.readOnly;
+
   const persistSftp = async (): Promise<boolean> => {
-    if (!sftpServerUuid) {
-      setSftpOk(false);
-      setSftpMsg("Select a target server first.");
-      return false;
-    }
-    if (!sftpHost.trim() || !sftpUsername.trim()) {
-      setSftpOk(false);
-      setSftpMsg("SFTP host/IP and username are required.");
-      return false;
-    }
-    if (!sftpSaved && !sftpPassword) {
-      setSftpOk(false);
-      setSftpMsg("SFTP password is required.");
-      return false;
-    }
+    if (busy || !sftpComplete) return false;
     setBusy(true);
     setSftpMsg("");
     setSftpOk(null);
     try {
-      await saveSftpConfig(sftpServerUuid, {
+      const saved = await saveSftpConfig(sftpServerUuid, {
         host: sftpHost.trim(),
-        port: Number(sftpPort) || 2022,
+        port,
         username: sftpUsername.trim(),
         password: sftpPassword || undefined,
         readOnly: sftpReadOnly,
       });
       setSftpPassword("");
-      setSftpSaved(true);
+      setSavedConfig(saved);
       setSftpOk(true);
       setSftpMsg("SFTP credentials saved to OS credential vault.");
       return true;
@@ -226,8 +230,6 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
   const cliReady = runtimeMode === "cli" && Boolean(selectedId && selectedModel.trim());
   const runtimeComplete = runtimeMode === "cli" ? cliReady : nativeReady;
   const bridgeComplete = accessPoints.length > 0 && servers.length > 0;
-  const sftpHasUnsavedInput = Boolean(sftpServerUuid && sftpHost.trim() && sftpUsername.trim() && sftpPassword.length > 0);
-  const sftpComplete = sftpSaved || sftpHasUnsavedInput;
   const allComplete = runtimeComplete && bridgeComplete && sftpComplete;
 
   const handleNextFromRuntime = async () => {
@@ -259,7 +261,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
 
   const handleFinish = async () => {
     if (!allComplete) return;
-    if (!sftpSaved || sftpPassword.length > 0) {
+    if (sftpChanged) {
       const ok = await persistSftp();
       if (!ok) return;
     }
@@ -507,10 +509,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                     setAccessPoints((prev) => [...prev, panel]);
                     const srvs = await listServers();
                     setServers(srvs);
-                    if (!sftpServerUuid && srvs[0]) {
-                      setSftpServerUuid(srvs[0].uuid);
-                      void loadSftpForServer(srvs[0].uuid);
-                    }
+                    if (!srvs.some((s) => s.uuid === sftpServerUuid)) setSftpServerUuid(srvs[0]?.uuid ?? "");
                     setConnectOk(srvs.length > 0);
                     setConnectMsg(srvs.length ? summary : "No servers found. Check your panel permissions before continuing.");
                   }}
@@ -556,13 +555,8 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                     id="onboard-sftp-server"
                     className="setup-field-input"
                     value={sftpServerUuid}
-                    onChange={(e) => {
-                      const uuid = e.target.value;
-                      setSftpServerUuid(uuid);
-                      setSftpPassword("");
-                      setSftpMsg("");
-                      void loadSftpForServer(uuid);
-                    }}
+                    disabled={busy}
+                    onChange={(e) => setSftpServerUuid(e.target.value)}
                   >
                     {servers.map((srv) => (
                       <option key={srv.uuid} value={srv.uuid}>
@@ -579,9 +573,10 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                       className="setup-field-input"
                       placeholder="sftp.node.example.com or 192.0.2.10"
                       value={sftpHost}
+                      disabled={busy || sftpLoading}
                       onChange={(e) => {
                         setSftpHost(e.target.value);
-                        setSftpSaved(false);
+                        setSftpMsg("");
                       }}
                     />
                   </div>
@@ -591,13 +586,23 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                       id="onboard-sftp-port"
                       className="setup-field-input"
                       type="number"
+                      min={1}
+                      max={65535}
+                      aria-invalid={!portValid}
+                      aria-describedby={portValid ? undefined : "onboard-sftp-port-error"}
+                      disabled={busy || sftpLoading}
                       placeholder="2022"
                       value={sftpPort}
                       onChange={(e) => {
                         setSftpPort(e.target.value);
-                        setSftpSaved(false);
+                        setSftpMsg("");
                       }}
                     />
+                    {!portValid && (
+                      <span role="alert" id="onboard-sftp-port-error" className="setup-status-text" style={{ color: "var(--danger)" }}>
+                        Enter a whole number from 1 to 65535.
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="setup-field-row">
@@ -608,9 +613,10 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                       className="setup-field-input"
                       placeholder="user.serverid"
                       value={sftpUsername}
+                      disabled={busy || sftpLoading}
                       onChange={(e) => {
                         setSftpUsername(e.target.value);
-                        setSftpSaved(false);
+                        setSftpMsg("");
                       }}
                     />
                   </div>
@@ -622,7 +628,11 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                       type="password"
                       placeholder={sftpSaved ? "Saved in OS vault (enter to replace)" : "Stored in OS credential vault"}
                       value={sftpPassword}
-                      onChange={(e) => setSftpPassword(e.target.value)}
+                      disabled={busy || sftpLoading}
+                      onChange={(e) => {
+                        setSftpPassword(e.target.value);
+                        setSftpMsg("");
+                      }}
                     />
                   </div>
                 </div>
@@ -630,7 +640,11 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                   <input
                     type="checkbox"
                     checked={sftpReadOnly}
-                    onChange={(e) => setSftpReadOnly(e.target.checked)}
+                    disabled={busy || sftpLoading}
+                    onChange={(e) => {
+                      setSftpReadOnly(e.target.checked);
+                      setSftpMsg("");
+                    }}
                   />
                   Read-only mode (recommended default — blocks staged uploads)
                 </label>
@@ -640,12 +654,14 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                     type="button"
                     className="setup-btn-primary"
                     onClick={() => void persistSftp()}
-                    disabled={busy || !sftpServerUuid || !sftpHost.trim() || !sftpUsername.trim() || (!sftpSaved && !sftpPassword)}
+                    disabled={busy || !sftpComplete || !sftpChanged}
                   >
                     {busy ? "Saving..." : "Save SFTP Credentials"}
                   </button>
-                  {sftpMsg && (
+                  {sftpLoading && <span role="status" className="setup-status-text">Loading SFTP settings…</span>}
+                  {!sftpLoading && sftpMsg && (
                     <span
+                      role={sftpOk ? "status" : "alert"}
                       className="setup-connect-badge"
                       style={{ color: sftpOk ? "var(--success)" : "var(--danger)" }}
                     >
@@ -748,7 +764,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                   </button>
                 ) : (
                   <span className="setup-status-text">
-                    Complete SFTP IP, username, and password to finish setup
+                    Complete the SFTP fields to finish setup.
                   </span>
                 )}
               </>
