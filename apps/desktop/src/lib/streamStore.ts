@@ -29,61 +29,57 @@ const scheduleFrame = (fn: () => void): (() => void) => {
  * Keeps high-frequency log/event streams out of root App React state.
  */
 export function createRingStore<T>(maxSize = 300): RingStore<T> {
-  let buffer: T[] = [];
-  let snapshot: readonly T[] = [];
-  let pendingNotify = false;
+  if (!Number.isSafeInteger(maxSize) || maxSize < 1) throw new RangeError("Ring capacity must be a positive integer");
+  const buffer: T[] = [];
+  let oldest = 0;
+  let snapshot: readonly T[] | null = [];
   let cancelScheduled: (() => void) | null = null;
   const listeners = new Set<() => void>();
 
   const emit = () => {
-    pendingNotify = false;
     cancelScheduled = null;
     for (const listener of listeners) listener();
   };
 
-  const scheduleEmit = () => {
-    if (pendingNotify || listeners.size === 0) return;
-    pendingNotify = true;
-    cancelScheduled = scheduleFrame(emit);
+  const cancelEmit = () => {
+    cancelScheduled?.();
+    cancelScheduled = null;
   };
 
   return {
     push(item: T) {
-      if (buffer.length >= maxSize) {
-        buffer = [...buffer.slice(-(maxSize - 1)), item];
+      if (buffer.length < maxSize) {
+        buffer.push(item);
       } else {
-        buffer = [...buffer, item];
+        buffer[oldest] = item;
+        oldest = (oldest + 1) % maxSize;
       }
-      snapshot = buffer;
-      scheduleEmit();
+      snapshot = null;
+      if (!cancelScheduled && listeners.size > 0) cancelScheduled = scheduleFrame(emit);
     },
     clear() {
       if (buffer.length === 0) return;
-      buffer = [];
-      snapshot = buffer;
-      if (cancelScheduled) {
-        cancelScheduled();
-        cancelScheduled = null;
-      }
-      pendingNotify = false;
-      for (const listener of listeners) listener();
+      buffer.length = 0;
+      oldest = 0;
+      snapshot = [];
+      cancelEmit();
+      emit();
     },
     flush() {
-      if (pendingNotify) {
-        if (cancelScheduled) {
-          cancelScheduled();
-          cancelScheduled = null;
-        }
-        emit();
-      }
+      if (!cancelScheduled) return;
+      cancelEmit();
+      emit();
     },
     getSnapshot() {
+      // Copy in chronological order only when read. React may still hold earlier snapshots.
+      snapshot ??= oldest === 0 ? buffer.slice() : buffer.slice(oldest).concat(buffer.slice(0, oldest));
       return snapshot;
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+        if (listeners.size === 0) cancelEmit();
       };
     },
   };

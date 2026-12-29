@@ -76,6 +76,48 @@ describe("render performance invariants", () => {
     unsub();
   });
 
+  test("ring capacity must be a positive integer", () => {
+    for (const size of [0, -1, 1.5, NaN, Infinity]) {
+      expect(() => createRingStore(size)).toThrow(RangeError);
+    }
+  });
+
+  test("a single-slot ring keeps only the latest item", () => {
+    const store = createRingStore<number>(1);
+    for (let i = 0; i < 100; i++) store.push(i);
+    expect(store.getSnapshot()).toEqual([99]);
+  });
+
+  test("ring snapshots stay ordered and immutable across wraps and clears", () => {
+    const store = createRingStore<number>(3);
+    for (let i = 1; i <= 4; i++) store.push(i);
+    const previous = store.getSnapshot();
+    expect(store.getSnapshot()).toBe(previous);
+    for (let i = 5; i <= 8; i++) store.push(i);
+    expect(store.getSnapshot()).toEqual([6, 7, 8]);
+    store.clear();
+    expect(store.getSnapshot()).toEqual([]);
+    store.push(10);
+    expect(store.getSnapshot()).toEqual([10]);
+    expect(previous).toEqual([2, 3, 4]);
+  });
+
+  test("the last unsubscribe cancels the frame before a new subscriber joins", () => {
+    const store = createRingStore<number>(2);
+    let notifications = 0;
+    const unsubscribe = store.subscribe(() => {});
+    store.push(1);
+    unsubscribe();
+    const stop = store.subscribe(() => { notifications += 1; });
+    store.flush();
+    expect(notifications).toBe(0);
+    expect(store.getSnapshot()).toEqual([1]);
+    store.push(2);
+    store.flush();
+    expect(notifications).toBe(1);
+    stop();
+  });
+
   test("createDeltaBatcher coalesces text_delta while preserving thought order", () => {
     const flushed: string[] = [];
     const batcher = createDeltaBatcher((batch) => {
