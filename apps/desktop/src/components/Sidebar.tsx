@@ -28,7 +28,6 @@ interface SidebarProps {
   servers: ServerProfile[];
   activeServer: ServerProfile | null;
   onSelectServer: (server: ServerProfile) => void;
-  onAddPanel: (panelUrl: string, clientKey: string, appKey: string) => void;
 
   sessions: ChatSession[];
   activeSession: ChatSession | null;
@@ -48,7 +47,6 @@ export const Sidebar = memo(function Sidebar({
   servers,
   activeServer,
   onSelectServer,
-  onAddPanel,
   sessions,
   activeSession,
   onSelectSession,
@@ -64,25 +62,10 @@ export const Sidebar = memo(function Sidebar({
   const [renaming, setRenaming] = useState<ChatSession | null>(null);
   const [pendingDelete, setPendingDelete] = useState<string[] | null>(null);
 
-  const [showAddServer, setShowAddServer] = useState(false);
-  const [panelUrl, setPanelUrl] = useState("");
-  const [clientKey, setClientKey] = useState("");
-  const [appKey, setAppKey] = useState("");
-
   // Multi-select sessions state
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(new Set());
   const [collapsed, setCollapsed] = useState(false);
-
-  const handleSubmitPanel = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!panelUrl || !clientKey) return;
-    onAddPanel(panelUrl, clientKey, appKey);
-    setPanelUrl("");
-    setClientKey("");
-    setAppKey("");
-    setShowAddServer(false);
-  };
 
   const toggleSelectSession = (id: string) => {
     setSelectedSessionIds((prev) => {
@@ -191,69 +174,7 @@ export const Sidebar = memo(function Sidebar({
         <>
           <div className="sidebar-section-title">
             <span>Servers</span>
-            <button
-              type="button"
-              onClick={() => setShowAddServer(!showAddServer)}
-              style={{ color: "var(--accent-text)", fontSize: "12px" }}
-            >
-              {showAddServer ? "Cancel" : "+ Add Panel"}
-            </button>
           </div>
-
-          {showAddServer && (
-            <form
-              onSubmit={handleSubmitPanel}
-              className="anim-in"
-              style={{
-                padding: "8px 12px",
-                background: "var(--bg-card)",
-                margin: "0 8px 8px",
-                borderRadius: "4px",
-                display: "flex",
-                flexDirection: "column",
-                gap: "6px",
-              }}
-            >
-              <input
-                placeholder="Panel URL (https://...)"
-                value={panelUrl}
-                onChange={(e) => setPanelUrl(e.target.value)}
-                style={{ padding: "4px 8px", background: "var(--bg-input)" }}
-              />
-              <input
-                placeholder="Client API Key (ptlc_...)"
-                type="password"
-                value={clientKey}
-                onChange={(e) => setClientKey(e.target.value)}
-                onCopy={(e) => e.preventDefault()}
-                onCut={(e) => e.preventDefault()}
-                onContextMenu={(e) => e.preventDefault()}
-                style={{ padding: "4px 8px", background: "var(--bg-input)" }}
-              />
-              <input
-                placeholder="Application API Key (ptla_, optional — imports all panel servers as admin)"
-                type="password"
-                value={appKey}
-                onChange={(e) => setAppKey(e.target.value)}
-                onCopy={(e) => e.preventDefault()}
-                onCut={(e) => e.preventDefault()}
-                onContextMenu={(e) => e.preventDefault()}
-                style={{ padding: "4px 8px", background: "var(--bg-input)" }}
-              />
-              <button
-                type="submit"
-                style={{
-                  padding: "4px 8px",
-                  background: "var(--accent)",
-                  color: "var(--text-inverse)",
-                  fontWeight: 600,
-                  borderRadius: "3px",
-                }}
-              >
-                Connect Panel
-              </button>
-            </form>
-          )}
 
           <div className="sidebar-list" style={{ maxHeight: "160px" }}>
             {servers.map((s) => (

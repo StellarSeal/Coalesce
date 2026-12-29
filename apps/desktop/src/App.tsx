@@ -12,7 +12,6 @@ import {
 } from "@coalesce/shared";
 import {
   listServers,
-  upsertServer,
   listSessions,
   createSession,
   deleteSessions,
@@ -29,13 +28,9 @@ import {
   currentAgent,
   agentModels,
   selectAgent,
-  storeCredential,
   grantApproval,
   denyApproval,
-  pteroConnect,
-  addAccessPoint,
   listAccessPoints,
-  panelSlug,
   updateSession,
   getContextSettings,
   getKnowledgeOrchestratorConfig,
@@ -662,37 +657,6 @@ export default function App() {
   agentSelRef.current = agentSel;
   activeBusyRef.current = activeBusy;
 
-  // Connect a Pterodactyl panel: JWT-wrap keys, verify, auto-import every server.
-  const handleAddPanel = useCallback(async (panelUrl: string, clientKey: string, appKey: string) => {
-    try {
-      const url = panelUrl.trim().replace(/\/+$/, "");
-      if (!/^https?:\/\//.test(url)) throw new Error("Panel URL must be http(s)");
-      if (!clientKey.trim()) throw new Error("Client API key (ptlc_) required");
-      const s = panelSlug(url);
-      const clientKeyRef = `ptero/${s}/client`;
-      const appKeyRef = appKey.trim() ? `ptero/${s}/app` : null;
-      await storeCredential(clientKeyRef, clientKey.trim());
-      if (appKeyRef) await storeCredential(appKeyRef, appKey.trim());
-      const r = await pteroConnect({ panelUrl: url, clientKeyRef, appKeyRef });
-      for (const srv of r.servers) {
-        await upsertServer({
-          name: srv.name,
-          panelUrl: url,
-          uuid: srv.uuid,
-          credentialsRef: clientKeyRef,
-          nodeId: srv.nodeId,
-        });
-      }
-      await addAccessPoint({ name: s, panelUrl: url, clientKeyRef, appKeyRef });
-      await refreshServers();
-      if (appKeyRef && r.appKeyError) {
-        fail("Application API key warning (imported client servers only)", new Error(r.appKeyError));
-      }
-    } catch (err) {
-      fail("Panel connect failed", err);
-    }
-  }, [refreshServers, fail]);
-
   const handleCreateSession = useCallback(async () => {
     const server = activeServerRef.current;
     if (!server) return;
@@ -967,7 +931,6 @@ export default function App() {
             servers={servers}
             activeServer={activeServer}
             onSelectServer={setActiveServer}
-            onAddPanel={handleAddPanel}
             sessions={sessions}
             activeSession={activeSession}
             onSelectSession={setActiveSession}

@@ -207,7 +207,6 @@ describe("Composer, Sidebar, and CSS tokens", () => {
             servers={[server]}
             activeServer={server}
             onSelectServer={() => {}}
-            onAddPanel={() => {}}
             sessions={sessions}
             activeSession={sessions[0]}
             onSelectSession={() => {}}
