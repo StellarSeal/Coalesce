@@ -21,8 +21,9 @@ test("OnboardingWizard starts with empty connection/model fields and neutral pla
   const src = readFileSync(join(import.meta.dir, "../src/components/OnboardingWizard.tsx"), "utf8");
   expect(src).toContain('const [llmModel, setLlmModel] = useState("");');
   expect(src).toContain('const [llmBaseUrl, setLlmBaseUrl] = useState("");');
-  expect(src).toContain('const [panelUrl, setPanelUrl] = useState("");');
-  expect(src).toContain('placeholder="https://panel.example.com"');
+  const panel = readFileSync(join(import.meta.dir, "../src/components/PanelForm.tsx"), "utf8");
+  expect(panel).toContain('const [panelUrl, setPanelUrl] = useState("");');
+  expect(panel).toContain('placeholder="https://panel.example.com"');
   expect(src).toContain('placeholder="https://api.openai.com/v1"');
   expect(src).toContain('placeholder="e.g. gpt-4o"');
 });

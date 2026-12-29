@@ -9,7 +9,6 @@ describe("ConnectionsView", () => {
   test("renders access points, external harnesses, and MCP registrations with zero plaintext note", () => {
     const html = renderToStaticMarkup(
       <ConnectionsView
-        onAddPanel={() => {}}
         initialAccessPoints={[
           {
             id: 1,
@@ -90,7 +89,6 @@ describe("ConnectionsView", () => {
       await act(async () => {
         root.render(
           <ConnectionsView
-            onAddPanel={() => {}}
             initialAccessPoints={[
               {
                 id: 7,

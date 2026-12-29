@@ -1,21 +1,17 @@
 import { useEffect, useState } from "react";
-import type { PteroAccessPoint, PteroServerSummary, AgentCliInfo, ServerProfile } from "@coalesce/shared";
+import type { PteroAccessPoint, AgentCliInfo, ServerProfile } from "@coalesce/shared";
+import { PanelForm } from "./PanelForm";
 import { CoalesceMark } from "./Icons";
 import {
   rescanAgents,
   currentAgent,
   agentModels,
   selectAgent,
-  storeCredential,
-  pteroConnect,
   listAccessPoints,
-  addAccessPoint,
   deleteAccessPoint,
   listServers,
-  upsertServer,
   getSftpConfig,
   saveSftpConfig,
-  panelSlug,
   providerConfig,
 } from "../lib/ipc";
 
@@ -52,10 +48,6 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
   const [llmBaseUrl, setLlmBaseUrl] = useState("");
 
   // Step 2: Pterodactyl Bridge
-  const [panelUrl, setPanelUrl] = useState("");
-  const [clientKey, setClientKey] = useState("");
-  const [appKey, setAppKey] = useState("");
-  const [fetched, setFetched] = useState<PteroServerSummary[] | null>(null);
   const [connectMsg, setConnectMsg] = useState("");
   const [connectOk, setConnectOk] = useState<boolean | null>(null);
   const [accessPoints, setAccessPoints] = useState<PteroAccessPoint[]>([]);
@@ -174,62 +166,17 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
     }
   };
 
-  const handleConnect = async () => {
+  const handleDeleteAp = async (id: number) => {
     setBusy(true);
     setConnectMsg("");
-    setConnectOk(null);
-    setFetched(null);
     try {
-      const url = panelUrl.trim().replace(/\/+$/, "");
-      if (!/^https?:\/\//.test(url)) throw new Error("Panel URL must be http(s)");
-      if (!clientKey.trim()) throw new Error("Client API key (ptlc_) required");
-      const s = panelSlug(url);
-      const clientKeyRef = `ptero/${s}/client`;
-      const appKeyRef = appKey.trim() ? `ptero/${s}/app` : null;
-      await storeCredential(clientKeyRef, clientKey.trim());
-      if (appKeyRef) await storeCredential(appKeyRef, appKey.trim());
-      const r = await pteroConnect({ panelUrl: url, clientKeyRef, appKeyRef });
-      setFetched(r.servers);
-      for (const srv of r.servers) {
-        await upsertServer({
-          name: srv.name,
-          panelUrl: url,
-          uuid: srv.uuid,
-          credentialsRef: clientKeyRef,
-          nodeId: srv.nodeId,
-        });
-      }
-      await addAccessPoint({ name: s, panelUrl: url, clientKeyRef, appKeyRef });
-      const [aps, srvs] = await Promise.all([
-        listAccessPoints().catch(() => accessPoints),
-        listServers().catch(() => servers),
-      ]);
-      setAccessPoints(aps);
-      setServers(srvs);
-      if (!sftpServerUuid && srvs[0]) {
-        setSftpServerUuid(srvs[0].uuid);
-        void loadSftpForServer(srvs[0].uuid);
-      }
-      setConnectOk(true);
-      setConnectMsg(
-        appKeyRef && r.appKeyError
-          ? `${r.servers.length} server(s) imported (app key failed: ${r.appKeyError})`
-          : `${r.servers.length} server(s) imported via bridge`
-      );
+      await deleteAccessPoint(id);
+      setAccessPoints((prev) => prev.filter((ap) => ap.id !== id));
     } catch (e) {
       setConnectOk(false);
       setConnectMsg(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleDeleteAp = async (id: number) => {
-    try {
-      await deleteAccessPoint(id);
-      setAccessPoints((prev) => prev.filter((ap) => ap.id !== id));
-    } catch {
-      // offline
     }
   };
 
@@ -370,6 +317,8 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                   <button
                     type="button"
                     className={`setup-toggle-opt ${runtimeMode === "cli" ? "active" : ""}`}
+                    aria-pressed={runtimeMode === "cli"}
+                    disabled={busy}
                     onClick={() => {
                       setRuntimeMode("cli");
                       if (check.status === "fail") setCheck({ status: "idle", detail: "" });
@@ -380,6 +329,8 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                   <button
                     type="button"
                     className={`setup-toggle-opt ${runtimeMode === "native" ? "active" : ""}`}
+                    aria-pressed={runtimeMode === "native"}
+                    disabled={busy}
                     onClick={() => {
                       setRuntimeMode("native");
                       if (check.status === "fail") setCheck({ status: "idle", detail: "" });
@@ -446,7 +397,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                   </div>
 
                   {!agentsOnly && selectedId && (
-                    <div className="setup-field-group" style={{ marginTop: 12 }}>
+                    <div className="setup-field-group">
                       <label className="setup-field-label" htmlFor="onboard-cli-model">
                         Model for {selectedId.toUpperCase()}
                       </label>
@@ -546,68 +497,33 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
           {!agentsOnly && step === "bridge" && (
             <div className="setup-section anim-in">
               <div className="setup-bridge-form">
-                <div className="setup-field-group">
-                  <label className="setup-field-label" htmlFor="onboard-panel-url">Pterodactyl Panel Endpoint</label>
-                  <input
-                    id="onboard-panel-url"
-                    className="setup-field-input"
-                    placeholder="https://panel.example.com"
-                    value={panelUrl}
-                    onChange={(e) => setPanelUrl(e.target.value)}
-                  />
-                </div>
-                <div className="setup-field-row">
-                  <div className="setup-field-group" style={{ flex: 1 }}>
-                    <label className="setup-field-label" htmlFor="onboard-client-key">Client API Key (ptlc_)</label>
-                    <input
-                      id="onboard-client-key"
-                      className="setup-field-input"
-                      type="password"
-                      placeholder="ptlc_..."
-                      value={clientKey}
-                      onChange={(e) => setClientKey(e.target.value)}
-                    />
-                  </div>
-                  <div className="setup-field-group" style={{ flex: 1 }}>
-                    <label className="setup-field-label" htmlFor="onboard-app-key">
-                      Application API Key (ptla_, optional — imports all panel servers as admin)
-                    </label>
-                    <input
-                      id="onboard-app-key"
-                      className="setup-field-input"
-                      type="password"
-                      placeholder="ptla_..."
-                      value={appKey}
-                      onChange={(e) => setAppKey(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="setup-bridge-actions">
-                  <button
-                    type="button"
-                    className="setup-btn-primary"
-                    onClick={() => void handleConnect()}
-                    disabled={busy || !clientKey.trim()}
+                <PanelForm
+                  busy={busy}
+                  setBusy={(connecting) => {
+                    if (connecting) setConnectMsg("");
+                    setBusy(connecting);
+                  }}
+                  onConnected={async (panel, summary) => {
+                    setAccessPoints((prev) => [...prev, panel]);
+                    const srvs = await listServers();
+                    setServers(srvs);
+                    if (!sftpServerUuid && srvs[0]) {
+                      setSftpServerUuid(srvs[0].uuid);
+                      void loadSftpForServer(srvs[0].uuid);
+                    }
+                    setConnectOk(srvs.length > 0);
+                    setConnectMsg(srvs.length ? summary : "No servers found. Check your panel permissions before continuing.");
+                  }}
+                />
+                {connectMsg && (
+                  <div
+                    role={connectOk ? "status" : "alert"}
+                    className="setup-connect-badge"
+                    style={{ color: connectOk ? "var(--success)" : "var(--danger)" }}
                   >
-                    {busy ? "Establishing Link..." : "Sync Panel Infrastructure"}
-                  </button>
-                  {connectMsg && (
-                    <span
-                      className="setup-connect-badge"
-                      style={{ color: connectOk ? "var(--success)" : "var(--danger)" }}
-                    >
-                      {connectMsg}
-                    </span>
-                  )}
-                </div>
-
-                {fetched && fetched.length > 0 && (
-                  <div className="setup-status-text" style={{ color: "var(--success)" }}>
-                    Ready to configure SFTP for {fetched.length} imported server(s).
+                    {connectMsg}
                   </div>
                 )}
-
                 {accessPoints.length > 0 && (
                   <div className="setup-linked-list">
                     <span className="setup-section-subtitle">Connected Nodes & Panels</span>
@@ -618,6 +534,7 @@ export function OnboardingWizard({ onDone, agentsOnly = false }: Props) {
                         <button
                           type="button"
                           className="setup-btn-remove"
+                          disabled={busy}
                           onClick={() => void handleDeleteAp(ap.id)}
                         >
                           Unlink

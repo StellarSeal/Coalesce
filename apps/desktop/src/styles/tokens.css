@@ -387,6 +387,8 @@ button {
 .modal-card {
   width: 520px;
   max-width: 90vw;
+  max-height: 90dvh;
+  overflow-y: auto;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
@@ -831,7 +833,8 @@ button {
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7), 0 0 1px 1px var(--border-subtle);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 .setup-hub-header {
@@ -956,7 +959,7 @@ button {
 
 .setup-hub-body {
   padding: 20px 24px;
-  min-height: 260px;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
 }
@@ -998,7 +1001,7 @@ button {
 
 .setup-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
   gap: 10px;
 }
 
@@ -1007,7 +1010,6 @@ button {
   background: var(--bg-main);
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
-  cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1047,6 +1049,21 @@ button {
   color: var(--text-dim);
 }
 
+.setup-runtime-card details {
+  font-size: var(--fs-caption);
+  color: var(--text-muted);
+}
+
+.setup-runtime-card summary {
+  cursor: pointer;
+}
+
+.setup-runtime-card ul {
+  padding-left: 16px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
 .setup-status-bar {
   display: flex;
   align-items: center;
@@ -1077,10 +1094,23 @@ button {
   border-color: var(--border-strong);
 }
 
+.setup-bridge-form,
+.setup-native-pane,
+.setup-runtime-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
 .setup-field-group {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+}
+
+.setup-field-row > .setup-field-group {
+  flex: 1;
 }
 
 .setup-field-row {
@@ -1089,14 +1119,14 @@ button {
 }
 
 .setup-field-label {
-  font-size: 11px;
+  font-size: var(--fs-caption);
   font-weight: 500;
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--text-muted);
 }
 
 .setup-field-input {
+  width: 100%;
+  min-width: 0;
   padding: 8px 12px;
   background: var(--bg-main);
   border: 1px solid var(--border-subtle);
@@ -1140,8 +1170,8 @@ button {
 }
 
 .setup-connect-badge {
-  font-size: 11px;
-  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  overflow-wrap: anywhere;
 }
 
 .setup-linked-list {
@@ -1198,11 +1228,28 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+.setup-hub-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  margin-left: auto;
+}
+
+.setup-hub-card button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .setup-readiness-indicator {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 11px;
   color: var(--text-dim);

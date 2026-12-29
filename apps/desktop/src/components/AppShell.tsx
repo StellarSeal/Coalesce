@@ -59,7 +59,7 @@ export function AppShell({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (shortcutsDisabled) return;
+      if (shortcutsDisabled || document.querySelector('.modal-card[aria-modal="true"]')) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if (paletteOpen) closePalette();

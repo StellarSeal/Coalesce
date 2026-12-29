@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import type { HarnessInfo, PteroAccessPoint } from "@coalesce/shared";
+import { Modal } from "../components/ui";
+import { PanelForm } from "../components/PanelForm";
 import {
   deleteAccessPoint,
   listAccessPoints,
@@ -23,13 +25,11 @@ function readinessTone(readiness: HarnessInfo["readiness"]): string {
 }
 
 export function ConnectionsView({
-  onAddPanel,
   onServersChanged,
   initialAccessPoints,
   initialHarnesses,
   initialMcpProviders,
 }: {
-  onAddPanel: () => void;
   onServersChanged?: () => void | Promise<void>;
   initialAccessPoints?: PteroAccessPoint[];
   initialHarnesses?: HarnessInfo[];
@@ -40,6 +40,7 @@ export function ConnectionsView({
   const [mcpProviders, setMcpProviders] = useState<McpProviderStatus[]>(initialMcpProviders ?? []);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [addingPanel, setAddingPanel] = useState(false);
 
   // Inline key rotation / update state per access point
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -195,10 +196,26 @@ export function ConnectionsView({
             Pterodactyl panels, external agent harnesses (ACP / CLI), and Coalesce MCP registrations
           </p>
         </div>
-        <button type="button" className="btn-primary" onClick={onAddPanel}>
+        <button type="button" className="btn-primary" disabled={busy} onClick={() => setAddingPanel(true)}>
           Add Panel
         </button>
       </div>
+
+      {addingPanel && (
+        <Modal title="Add Panel" onClose={() => { if (!busy) setAddingPanel(false); }}>
+          <PanelForm
+            busy={busy}
+            setBusy={setBusy}
+            onCancel={() => setAddingPanel(false)}
+            onConnected={async (panel, summary) => {
+              setAccessPoints((current) => current.some((ap) => ap.id === panel.id) ? current : [...current, panel]);
+              setMessage(summary);
+              setAddingPanel(false);
+              await onServersChanged?.();
+            }}
+          />
+        </Modal>
+      )}
 
       {message && (
         <div className="surface-card" role="status" aria-live="polite" style={{ marginBottom: "var(--s-4)", color: "var(--accent-text)" }}>
