@@ -160,6 +160,12 @@ export function sweepStaleRunConfigs(maxAgeMs = 60 * 60 * 1000, dir = runConfigD
   return removed;
 }
 
+/** The only turn variables an ACP agent should pass to its MCP sidecar. */
+export const MCP_ENV_KEYS = new Set([
+  "COALESCE_PANEL_URL", "COALESCE_CRED_REF", "COALESCE_DB_PATH", "COALESCE_RUN_ID",
+  "COALESCE_SERVER_UUID", "COALESCE_PLAN_MODE", "COALESCE_IPC_URL", "COALESCE_TURN_TOKEN",
+]);
+
 function buildMcpEnv(input: TurnBoundaryInput): Record<string, string> {
   const env: Record<string, string> = {};
   if (input.panelUrl && input.credentialsRef) {
@@ -274,7 +280,11 @@ export function turnBoundary(cli: string, input: TurnBoundaryInput): TurnBoundar
         coalesce: {
           command: found,
           args: [],
-          env: mcpEnv,
+          // Claude expands the reference in the child environment. Never write
+          // a live approval grant to disk, even in a temporary configuration.
+          env: mcpEnv.COALESCE_TURN_TOKEN
+            ? { ...mcpEnv, COALESCE_TURN_TOKEN: "${COALESCE_TURN_TOKEN}" }
+            : mcpEnv,
         },
       },
     });

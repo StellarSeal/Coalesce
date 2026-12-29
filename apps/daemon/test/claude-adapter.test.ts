@@ -33,6 +33,7 @@ describe("Claude Code harness adapter", () => {
       turnToken: "tok-normal",
       planMode: false,
     });
+    cleanups.push(() => bNormal.cleanup?.());
     expect(bNormal.gated).toBe(true);
     const normalAllowIdx = bNormal.argv.indexOf("--allowedTools");
     expect(normalAllowIdx).toBeGreaterThan(-1);
@@ -70,7 +71,8 @@ describe("Claude Code harness adapter", () => {
     expect(cfg.mcpServers.coalesce.env.COALESCE_PANEL_URL).toBe("https://panel.test");
     expect(cfg.mcpServers.coalesce.env.COALESCE_PLAN_MODE).toBe("1");
     expect(cfg.mcpServers.coalesce.env.COALESCE_IPC_URL).toBe("http://127.0.0.1:8787");
-    expect(cfg.mcpServers.coalesce.env.COALESCE_TURN_TOKEN).toBe("tok-plan");
+    expect(cfg.mcpServers.coalesce.env.COALESCE_TURN_TOKEN).toBe("${COALESCE_TURN_TOKEN}");
+    expect(readFileSync(cfgPath, "utf8")).not.toContain("tok-plan");
     expect(b.env.COALESCE_TURN_TOKEN).toBe("tok-plan");
   });
 

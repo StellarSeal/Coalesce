@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import type { HarnessCapabilities, HarnessInfo } from "@coalesce/shared";
 import { detectAgents, listAgentModels, resolveCmd, runCliAgent, type AgentCliDef } from "../agent/detect";
 import { backendSessionExists, deleteBackendSession, gooseAcpDelete, resolveRef } from "../agent/cli-session";
-import { findMcpExe, OPENCODE_DENY } from "../agent/boundary";
+import { findMcpExe, MCP_ENV_KEYS, OPENCODE_DENY } from "../agent/boundary";
 import { logger } from "../log";
 import { AcpClient, type AcpMcpServerConfig, type AcpPermissionHandler } from "./acp-client";
 import type { HarnessAdapter, HarnessTurnRequest, HarnessTurnResult } from "./types";
@@ -53,7 +53,7 @@ export function buildMcpServers(
   const mcpExe = findMcp();
   if (!mcpExe || !env?.COALESCE_PANEL_URL || !env?.COALESCE_CRED_REF) return [];
   const forwarded = Object.entries(env)
-    .filter(([k]) => k.startsWith("COALESCE_"))
+    .filter(([k]) => MCP_ENV_KEYS.has(k))
     .map(([name, value]) => ({ name, value }));
   return [{ name: "coalesce", command: mcpExe, args: [], env: forwarded }];
 }

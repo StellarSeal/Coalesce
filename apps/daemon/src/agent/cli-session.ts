@@ -1,6 +1,6 @@
 // Conversation mirroring: 1 Coalesce session = 1 backend agent CLI session.
 // ponytail: goose 1.52.0 + opencode 1.18.33 only; verify other CLIs before adding.
-import { resolveCmd, extractCliError, readRecentCliLog } from "./detect";
+import { resolveCmd, extractCliError, readRecentCliLog, probe } from "./detect";
 import { AcpClient } from "../harness/acp-client";
 
 export const backendName = (sessionId: string) => `coalesce-${sessionId}`;
@@ -16,37 +16,17 @@ export function sessionArgs(cli: string, sessionId: string, ref: string | null):
 async function exec(cmd: string, args: string[], cwd?: string, timeoutMs = 20_000): Promise<string> {
   const path = resolveCmd(cmd);
   if (!path) throw new Error(cmd + " not found");
-  const argv = process.platform === "win32" && /\.(cmd|bat)$/i.test(path) ? ["cmd", "/c", path, ...args] : [path, ...args];
-  const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let finished = false;
-  try {
-    return await Promise.race([
-      (async () => {
-        // Drain stderr without exposing provider/config diagnostics (may contain secrets).
-        const [out, err, code] = await Promise.all([
-          new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited,
-        ]);
-        if (code !== 0) {
-          let detail = extractCliError(err, out);
-          if (!detail) {
-            const logTail = readRecentCliLog(cmd);
-            if (logTail) detail = extractCliError(logTail);
-          }
-          throw new Error(detail ? `${cmd} exited ${code}: ${detail}` : `${cmd} exited ${code}`);
-        }
-        finished = true;
-        return out;
-      })(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(cmd + " timed out")), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-    if (!finished) proc.kill();
-    await proc.exited;
+  const { code, stdout, stderr } = await probe([path, ...args], timeoutMs, cwd);
+  if (code === null) throw new Error(cmd + " timed out");
+  if (code !== 0) {
+    let detail = extractCliError(stderr, stdout);
+    if (!detail) {
+      const logTail = readRecentCliLog(cmd);
+      if (logTail) detail = extractCliError(logTail);
+    }
+    throw new Error(detail ? `${cmd} exited ${code}: ${detail}` : `${cmd} exited ${code}`);
   }
+  return stdout;
 }
 
 async function listSessions(cli: string, cwd?: string): Promise<{ id: string; name: string }[]> {

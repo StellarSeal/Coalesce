@@ -168,7 +168,9 @@ describe("CLI execution boundary", () => {
       expect(claudeB.argv.join(" ")).not.toContain(secretInput.credentialsRef);
       expect(claudeB.argv.join(" ")).not.toContain(secretInput.ipcUrl);
       const parsedCfg = JSON.parse(readFileSync(cfgFile, "utf8")) as { mcpServers?: { coalesce?: { env?: Record<string, string> } } };
-      expect(parsedCfg.mcpServers?.coalesce?.env?.COALESCE_TURN_TOKEN).toBe(secretInput.turnToken);
+      expect(parsedCfg.mcpServers?.coalesce?.env?.COALESCE_TURN_TOKEN).toBe("${COALESCE_TURN_TOKEN}");
+      expect(readFileSync(cfgFile, "utf8")).not.toContain(secretInput.turnToken);
+      expect(claudeB.env.COALESCE_TURN_TOKEN).toBe(secretInput.turnToken);
       claudeB.cleanup?.();
       expect(existsSync(cfgFile)).toBe(false);
 

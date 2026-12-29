@@ -261,10 +261,10 @@ export function resolveCmd(cmd: string): string | null {
  * decide what that means. The old spawnSync blocked the event loop ~0.5-1s
  * per CLI and stalled every concurrent request with it.
  */
-export async function probe(cmd: string[], timeoutMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+export async function probe(cmd: string[], timeoutMs: number, cwd?: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
   // cmd /c shim: npm installs ship .cmd wrappers Bun.spawn can't exec directly.
   const argv = process.platform === "win32" && /\.(cmd|bat)$/i.test(cmd[0]) ? ["cmd", "/c", ...cmd] : cmd;
-  const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", cwd, env: scrubCoalesceEnv() });
   let timedOut = false;
   // Kill the tree, not just the root: a shim's grandchild keeps our pipes open.
   const timer = setTimeout(() => {
@@ -273,8 +273,8 @@ export async function probe(cmd: string[], timeoutMs: number): Promise<{ code: n
   }, timeoutMs);
   let grace: ReturnType<typeof setTimeout> | undefined;
   try {
-    const read = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]).then(
-      async ([out, err]) => ({ code: timedOut ? null : await proc.exited, stdout: out, stderr: err }),
+    const read = Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]).then(
+      ([out, err, code]) => ({ code: timedOut ? null : code, stdout: out, stderr: err }),
     );
     // Never wait past the deadline, even if an unkillable descendant holds the pipes.
     const giveUp = new Promise<{ code: null; stdout: string; stderr: string }>((resolve) => {
@@ -469,12 +469,12 @@ function killOrphanChildren(pid: number): void {
 }
 
 /** Scrub Coalesce credentials and unsafe override flags from child CLI env. */
-const SENSITIVE_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|CRED_REF|IPC_TOKEN|JWT_SECRET|DATA_KEY|MCP_ALLOW_DESTRUCTIVE|DEV_NO_AUTH))$/i;
+const TURN_ONLY_COALESCE = /^COALESCE_(CRED_REF|TURN_TOKEN)$/i;
 const RAW_SECRET_COALESCE = /^(COALESCE_(LLM_API_KEY|PTERO_KEY|IPC_TOKEN|JWT_SECRET|DATA_KEY|MCP_ALLOW_DESTRUCTIVE|DEV_NO_AUTH))$/i;
 export function scrubCoalesceEnv(sourceEnv: Record<string, string | undefined> = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(sourceEnv)) {
-    if (SENSITIVE_COALESCE.test(k) || v === undefined) continue;
+    if (TURN_ONLY_COALESCE.test(k) || RAW_SECRET_COALESCE.test(k) || v === undefined) continue;
     env[k] = v;
   }
   return env;

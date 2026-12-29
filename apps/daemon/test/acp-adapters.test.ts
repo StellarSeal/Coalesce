@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AGENT_CLIS, type CliStreamEvent } from "../src/agent/detect";
 import { gooseAcpDelete } from "../src/agent/cli-session";
-import { createAcpHarnessAdapter } from "../src/harness/acp-adapters";
+import { buildMcpServers, createAcpHarnessAdapter } from "../src/harness/acp-adapters";
 import { turnBoundary } from "../src/agent/boundary";
 
 const prevDisableAcp = process.env.COALESCE_DISABLE_ACP;
@@ -72,6 +72,24 @@ function makeMockScript(subdir = "Goose Spaced Path"): { dir: string; scriptPath
 }
 
 describe("Goose and OpenCode ACP adapters", () => {
+  test("MCP receives only the explicit turn settings, never daemon secrets or overrides", () => {
+    const turn = {
+      COALESCE_PANEL_URL: "https://panel.test",
+      COALESCE_CRED_REF: "ptero/p1/client",
+      COALESCE_DB_PATH: "test.db",
+      COALESCE_SERVER_UUID: "server",
+      COALESCE_RUN_ID: "run",
+      COALESCE_PLAN_MODE: "1",
+      COALESCE_IPC_URL: "http://127.0.0.1:8787",
+      COALESCE_TURN_TOKEN: "test-turn",
+    };
+    const [server] = buildMcpServers({
+      ...turn, COALESCE_IPC_TOKEN: "test-ipc", COALESCE_MCP_ALLOW_DESTRUCTIVE: "1",
+      COALESCE_PTERO_KEY: "test-key", COALESCE_UNRELATED: "unrelated",
+    }, () => "mock-mcp");
+    expect(Object.fromEntries(server.env!.map(({ name, value }) => [name, value]))).toEqual(turn);
+  });
+
   test("runs full ACP turn, streams events, and returns sessionRef", async () => {
     const { dir, scriptPath } = makeMockScript();
     const def = AGENT_CLIS.find((c) => c.id === "goose")!;
